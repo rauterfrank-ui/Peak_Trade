@@ -1,0 +1,404 @@
+---
+docs_token: DOCS_TOKEN_SOLO_PAPER_ROLES_V1
+authority: NONE
+runtime_authorization_effect: NONE
+---
+
+# Einpersonenbetrieb · Rollen und Schlüsselprobe
+
+**Etappe 1 ist eine Offline-Prüfung.** Eine Person trägt die Verantwortung und
+bestimmt den zulässigen Rahmen. Drei Programme erfüllen getrennte Aufgaben.
+Alle drei unterliegen derselben Verwaltung. Organisatorisch unabhängige
+Verwahrung bleibt unbelegt. Der bestehende [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py)
+und die bisherigen Anforderungen an externe Bestätigungen bleiben unverändert.
+Es gibt keinen automatischen Wechsel zwischen beiden Verfahren.
+
+## Verantwortlichkeiten im vorgesehenen Ablauf
+
+| Stelle | Aufgabe | Grenzen |
+|---|---|---|
+| Betreiber | Bestätigt separat den Rahmen, die Programmstände und öffentlichen Schlüssel. Kann die Bestätigung jederzeit zurückziehen. | Keine stillschweigende Verlängerung durch Lernsoftware. |
+| Mandatsdienst | Prüft Kalender und die konkrete Anfrage nach der Instrumentauswahl gegen den bestätigten Plan. | Keine Blankofreigabe, keine Bestätigung der eigenen Ergebnisse. |
+| Produzent | Dokumentiert Herkunft, Zeitfolge, Originale, Abschluss und Sequenzende. | Keine Mandatserteilung und keine Änderung der Regeln. |
+| Prüfdienst | Rekonstruiert die Anfrage und die Messung direkt aus den Originalen. Prüft den ersten zulässigen Messpunkt, Lücken, Anzahl und Ende. | Lesezugriff auf Originale. Bei Abweichung keine Gegenzeichnung. |
+| Wächter | Kann den Ablauf auch ohne Signatur oder Auswertung stoppen. | Sein Heartbeat ersetzt keine Rollenbestätigung. |
+
+Für einen später genehmigten Einzellauf wären Mandat und Prüfung gemeinsam
+für Kalender und Paper-Anfrage zuständig. Produzent und Prüfung wären gemeinsam
+für Abschluss und Sequenzende zuständig. Die zulässige erste Beobachtung
+umfasst Shadow 1 und 4 sowie Paper 2 und 5 mit `wait` und `OBSERVE`.
+Die Probe erteilt keine dieser Befugnisse. Sie lässt keine automatische
+Folge, kein Training, keine Übernahme, kein Testnet, kein Live und keine
+Orders zu. Ein erfolgreiches Ergebnis beendet die Probe.
+
+## Ausführbarer Vertrag
+
+Der [Prüfer](../../../scripts/ops/offline_solo_roles_v1.py) verarbeitet ein
+öffentliches Register. Der Betreiberbezug und der Studienplan sind jeweils
+durch einen vorab bestimmten SHA-256-Wert bezeichnet. Dazu kommen die
+vollständige Git-Revision, drei verschiedene öffentliche Ed25519-Schlüssel,
+drei verschiedene SHA-256-Werte der Programme und eine Gültigkeit in ganzen
+Unix-Sekunden. Der Anfang zählt, das Ende ist ausgeschlossen. Die Prüfsumme
+über das kanonische Register bindet auch die Rollenverteilung. Private
+Schlüssel und Entsperrdaten gehören weder ins Register noch ins Protokoll.
+
+1. Der Aufrufer stellt den aktuell bestätigten Registerwert, die Revision,
+   den Plan, die gemessenen Programme und die Zeit separat bereit. Diese
+   Angaben müssen bei einer späteren Integration aus vertrauenswürdigen
+   Quellen außerhalb der eingereichten Daten stammen. Die Tests simulieren
+   diese Quellen. Das Berechnen der Prüfsumme allein bestätigt keinen Betreiber.
+2. Vor der ersten Anfrage und nach jeder Antwort prüft das Modul die Bindung,
+   Gültigkeit und den Widerruf. Ein fehlender aktiver Wert bedeutet Entzug.
+   Ein Zeitrücksprung, ein abweichendes Programm oder eine fehlende Antwort
+   verhindert einen Erfolgsbeleg.
+3. Pro Versuch wird eine neue Zufallsanforderung erzeugt. Jedes Programm
+   signiert ausschließlich `solo.possession.v1` mit eigener Rolle,
+   Registerwert, Zufallsanforderung und `authority=NONE`. Die vorhandene
+   [Signaturprüfung](../../../scripts/ops/offline_paper_study_v1.py) prüft
+   alle drei Antworten. Eine Wiederholung braucht frische Nachweise.
+4. Der Rückgabewert dokumentiert Schlüsselbesitz zur Probe und weist die
+   gemeinsame Verwaltung aus. Die Zeiten sind Beobachtungen des Aufrufers.
+   Der Beleg ist kein Kalender, kein Auftrag und kein unabhängiger Zeitstempel.
+
+Ein Änderungs- oder Verlustfall beendet die Gültigkeit des bisherigen
+Registers. Erneuerung benötigt ein neu bestätigtes Register und neue
+Nachweise. Alte Originale und öffentliche Schlüssel bleiben der damaligen
+Generation zugeordnet. Bei Schlüsselwechsel bleibt die laufende Reihe
+gesperrt. Die [Folgeprüfung](../../../scripts/ops/paper_evidence_v1/progression.py)
+verlangt dieselben Schlüssel für zusammengehörige Vorschauen.
+
+## Isolierte Abnahme
+
+Die [Tests](../../../tests/ops/test_offline_solo_roles_v1.py) prüfen den
+Vertrag mit künstlichen Daten. Der macOS-Test benötigt Swift und führt den
+[Helfer](../../../tests/ops/fixtures/solo_store_v1.swift) in einem temporären
+privaten Ordner aus. Er benutzt ausschließlich den dortigen Dateischlüsselbund.
+Die Benutzerauswahl wird vor und nach der Probe verglichen. Zugriffsabfragen
+sind abgeschaltet. Jede Funktion läuft in einem neuen Prozess. Ein verweigerter
+Fremdzugriff zählt nur bei einer Ablehnung durch macOS. Fehlende Programme,
+fehlende Einträge und Fehler des Helfers zählen nicht als solcher Nachweis.
+
+Die Steuerung des Versuchs hält ein einmaliges Entsperrgeheimnis im Speicher
+und übergibt es dem Verwaltungshilfsprogramm über die Standardeingabe.
+Nach der Probe wird die Ablage entfernt. Es gibt keine automatische
+Entsperrung nach Verlust dieses Geheimnisses. Die verwendeten älteren
+Dateischlüsselbund-APIs dienen ausschließlich der isolierten Probe.
+[Apple beschreibt die Grenzen der beiden Schlüsselbundvarianten](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains).
+
+Ein gemeinsam verwalteter Mac bleibt eine gemeinsame Vertrauensgrenze.
+Die Probe belegt weder Schutz vor dem Administrator noch Schreibschutz der
+Originale, verlässliche externe Zeit, unbeaufsichtigte Entsperrung nach
+Anmeldung oder Wiederaufnahme nach Rechner- und Stromausfall. Vor der
+Dienstanbindung sind diese Grenzen und die sichere Schlüsselbereitstellung
+gesondert zu prüfen. Bei fehlender Bestätigung bleibt die Anlage pausiert.
+
+## Etappe 2 · Drei Rollendienste im Offline-Verfahren
+
+Die [beiden Aufrufe](../../../scripts/ops/solo_paper_v1/__init__.py) arbeiten
+auf einem isolierten Prüfbestand. Sie brauchen keine Börsenverbindung und
+schreiben keine Aufträge, Zertifikate oder Startmarker. Die Dienste sind
+aufrufbare Funktionen. Die getrennten Signierprogramme im macOS-Test werden
+für jeden Vorgang neu gestartet. Es gibt keine laufenden Hintergrunddienste.
+
+### Was von außen vorliegen muss
+
+Der [Fall](../../../scripts/ops/solo_paper_v1/common.py) bindet das öffentliche
+Register aus Etappe 1 an die Prüfsumme der Kalendervorschau, Messdauer und
+maximale Lücke in Sekunden. Zeit und Programmstände kommen aus einer separat
+übergebenen Zustandsabfrage. Der Aufrufer liefert den ursprünglichen Lauf,
+den Empfängerordner im Prüfbestand und den vorab gesicherten Anfragewert.
+Bei Abschluss kommen die Prüfsummen von Auftrag und Abschlussanfrage hinzu.
+Die Testdaten sind künstlich. Die Angaben zum Betriebszustand und die
+Bestätigung durch den Betreiber sind im Test nachgebildet.
+
+Der vorhandene Kalender und der archivierte Paper-Auftrag behalten ihre
+ursprünglichen Signaturen. Die Bindung an die Vorschau schützt die
+Zuordnung dieser Archivschlüssel. Die neuen Schlüssel bestätigen nur das
+Ergebnis der nachstehenden Prüfung. Eine Einzelbestätigung enthält Rolle,
+Prüfphase, Registerwert, Zeitpunkt, Prüfsumme des Gegenstands und
+`authority=NONE` im Format `solo.decision.v1`.
+
+### Ablauf je Paper-Slot
+
+1. **Anfrage** · `assess_request` lässt [Mandatsdienst](../../../scripts/ops/solo_paper_v1/mandate.py)
+   und [Prüfdienst](../../../scripts/ops/solo_paper_v1/reviewer.py) die
+   signierte Vorschau und die konkrete Anfrage jeweils erneut lesen. Beide
+   rekonstruieren die Anfrage mit dem gemeinsamen Fachvertrag aus Lauf,
+   Profil, veröffentlichter N5-Auswahl, Plan und Journalbezug. Die frühere
+   Auswahl muss zum Anfragezeitpunkt und beim Entscheid gültig sein.
+   Die Anfrage darf nur zum ersten Entwicklungstermin für Slot 2 oder 5
+   gehören. Ein fremdes Instrument wird abgelehnt. Es gibt keine Ersatzwahl.
+2. **Abschluss** · `assess_capture` setzt beide Anfragebestätigungen
+   und einen getrennt bereitgestellten, signierten Archivauftrag voraus.
+   Der [Produzent](../../../scripts/ops/solo_paper_v1/producer.py) liest die
+   Paketkette vom Ende zum Anfang und prüft die gespeicherten Ergebnisse.
+   Die Abschlussbestätigung bindet die komplette Abschlussanfrage, das
+   Sequenzende, die Messpunkte und beide vorherigen Bestätigungen.
+3. **Gegenprüfung** · Der Prüfdienst geht vorwärts vom Auftrag aus.
+   Er rekonstruiert die Marktbeobachtungen mit dem bestehenden
+   [Replay](../../../scripts/ops/paper_evidence_v1/replay.py) aus den
+   ursprünglichen Antwortbytes. Er prüft die Eingaben, die zeitliche
+   Reihenfolge, die größte Messlücke und beide Uhren. Zusätzlich gilt der
+   [gemeinsame Abschlussvertrag](../../../scripts/ops/solo_paper_v1/capture.py).
+   Er verlangt unter anderem den ersten gespeicherten Ergebnisbeleg, das
+   ursprüngliche Zeitfenster und ein zum Instrument passendes, unbelastetes
+   Paper-Konto. Die Prüfung benötigt kein bereits fertiges Host-Zertifikat.
+4. **Rücklesen** · `reviewer.readback` prüft die Originale und beide
+   Unterschriftenpaare erneut ohne Signierzugriff. Erst dann liefert
+   `assess_capture` die Belege und den Bericht zurück. Der Bericht
+   bestätigt einen einzelnen geprüften Paper-Fall. Er erteilt keine
+   Freigabe und schließt die Gesamtserie nicht ab.
+
+### Gültigkeit und Grenzen
+
+Vor und nach der Signatur werden die Originale erneut ausgewertet. Zeit,
+Widerruf, Programmwechsel und Gültigkeit werden auch bei der Rückgabe
+geprüft. Scheitert ein Schritt, bleibt das Ergebnis unbestätigt. Eine
+einzelne Signatur genügt nie. Bei Verlust einer Quelle gibt es keine
+automatische Reparatur. Die [Tests](../../../tests/ops/test_solo_paper_services_v1.py)
+umfassen unter anderem einen nachträglich veränderten Markpreis mit
+konsistenter Belegkette und gültiger Produzentensignatur.
+
+Dieser erste Prüfpfad akzeptiert vollständige Beobachtungen mit
+`EVALUATED`, ohne abgewiesene Pakete, Positionen oder Fills. Der
+Auftragsablauf entspricht dem Ende des reservierten Fensters. Die
+Abschlussprüfung muss vor dem festgelegten Auswertungstermin fertig sein.
+Die Signierer bestätigen lokale Zeiten ohne externen Zeitstempel.
+Wiederholte Prüfungen derselben Originale sind möglich. Eine einmalige
+operative Verwendung, die Anfrageausstellung nach N5 und die Veröffentlichung
+des Host-Zertifikats bleiben gesonderte Integrationsschritte. Die in
+Etappe 1 beschriebenen Grenzen der Schlüsselverwaltung bleiben bestehen.
+
+## Etappe 3 · Einmalige Ausstellung nach N5 im isolierten Versuch
+
+Der [Aussteller](../../../scripts/ops/solo_paper_v1/issuance.py) übernimmt die
+konkrete Paper-Anfrage des [Empfängers](../../../scripts/ops/paper_evidence_v1/scope.py).
+Er stellt je Slot 2 und 5 höchstens einen Beobachtungsauftrag für den ersten
+Entwicklungstermin aus. Jeder Slot hat einen eigenen Verbrauchsbeleg. Kein
+Auftrag erlaubt einen Kauf, Verkauf, Folgestart oder Zugriff auf Testnet.
+
+### Übergabe und Isolation
+
+Der Aufrufer übergibt an `issue_once` den Fall aus Etappe 2 mit der direkt
+beim Schreiben von `request.json` erhaltenen Prüfsumme, eine unabhängige
+Zustandsabfrage und die beiden Signierfunktionen. Der ursprüngliche Wert muss
+außerhalb der nachträglich lesbaren Anfrage übernommen werden. Die
+[Integrationstests](../../../tests/ops/test_solo_issuance_v1.py) greifen
+diesen Wert am Schreiber ab und rufen den Aussteller im Wartefenster auf.
+Im installierten Empfänger ist kein solcher Aufruf hinterlegt.
+
+Für diese Probe müssen das bestätigte Rollenregister und der signierte
+Kalender dieselben drei öffentlichen Schlüssel enthalten. Der Kalender
+bindet als Empfänger die Prüfsumme einer inerten Beschreibung des privaten
+Testpfads aus `rehearsal_receiver`. Dieser Beschreibung fehlt die vom
+[Installationsprüfer](../../../scripts/ops/offline_paper_study_v1.py)
+verlangte Programmrevision. Nur im simulierten Empfang wird diese Prüfung
+ersetzt. Eine gesonderte Gegenprobe prüft die Ablehnung am Originalprüfer.
+Das Feld `PUBLIC` bezeichnet hier das Eingabeformat der künstlichen Testdaten.
+
+### Entscheidung und Wiederaufnahme
+
+1. Der Aussteller prüft die Originale, die aktuelle N5-Bindung und das
+   Zeitfenster. Im isolierten Journal müssen Lauf, Studienkennung, Sitzung
+   und Frist passen. Der Slot muss vor der Anfrage in `PREPARING` stehen
+   und noch ohne Startbindung sein. Beide Pausen des Testbestands,
+   ein geschlossener Termin oder ein vorhandener Übergabebeleg sperren die
+   Ausstellung.
+2. Im Serienordner wird das Verzeichnis je Slot exklusiv angelegt und
+   sein Eintrag synchronisiert. Schon das Verzeichnis sperrt weitere
+   Versuche. Darin bindet `intent.json` die Anfrage an Sitzung und Register.
+   Mandat und Prüfung bewerten die Anfrage wie in Etappe 2. Die beiden
+   Antworten werden in `decisions.json` festgehalten.
+3. Aus den Originalen entsteht der genaue Auftrag mit `wait` und
+   `authority=NONE`. Mandat und Prüfung signieren ihn getrennt. Nach jeder
+   Signatur werden Zustand, Auswahl, ursprüngliche Anfrage und Auftrag
+   erneut geprüft. `publication.json` bindet die Prüfsummen beider
+   Entscheidungen und der vorgesehenen Ausgabedatei. Erst danach erscheint
+   `release.json` über den [Schreiber ohne Überschreiben](../../../scripts/ops/autonomy_control_v1/entwicklungsakte.py).
+   Der vorhandene Empfänger prüft selbst und speichert den Auftragswert.
+4. Bei unklarer Rückmeldung prüft `inspect_issue` die gespeicherten
+   Originale, beide Signaturpaare und die tatsächlich erschienene Datei
+   ohne Schreib- und Signierzugriff. Dabei gelten Registergültigkeit und
+   Widerruf weiter. Das Ergebnis belegt die historische Ausstellung.
+   Aktuelle Startberechtigung, Annahme durch den Empfänger und erfolgreicher
+   Abschluss benötigen eigene Belege. Ein fehlender oder widersprüchlicher
+   Beleg bleibt ein Klärfall. Kein Löschen der Sperre oder erneutes Signieren.
+
+Die Einmaligkeit setzt den Erhalt des Serienordners voraus. Dateisystem,
+Journal und Widerruf bilden keine gemeinsame Transaktion. Eine Änderung
+nach der letzten Prüfung ist am Empfänger erneut zu bewerten. Der Versuch
+ersetzt weder einen dauerhaft geschützten Speicher noch eine unabhängige
+Wächterprüfung. Die Tests simulieren Zeit, Programme, Vorabzustimmung und
+Betriebszustand. Die automatische Veröffentlichung der Abschlusszertifikate
+und die Anbindung an einen Betrieb bleiben gesonderte Schritte.
+
+Für die Auftragsunterschriften verwendet die Probe flüchtige Schlüssel
+der vorhandenen Python-Bibliothek PyNaCl. Der ältere macOS-Test prüft
+Schlüsselbesitz und Rollenentscheidungen. Die dauerhafte Schlüsselablage
+und die Signatur vollständiger Aufträge durch macOS-Dienste sind offen.
+
+## Etappe 4 · Abschlussbescheinigung vor der Auswertung
+
+Die [Bescheinigung](../../../scripts/ops/solo_paper_v1/certification.py)
+verbindet die geprüfte Ausstellung aus Etappe 3 mit der Gegenprüfung aus
+Etappe 2. Die Eingaben sind der ursprüngliche Fall, die Auftragsprüfsumme
+und der Rückgabewert von [Capture.freeze](../../../scripts/ops/paper_evidence_v1/host.py).
+Die Ablaufsteuerung muss diesen Wert bei der Übergabe festhalten. Die
+Bescheinigung eines einzelnen Paper-Slots startet keine Auswertung.
+
+### Voraussetzungen
+
+- Der Empfänger ist die signierte Testbeschreibung aus Etappe 3. Die
+  Ausstellung, die Annahme durch den Empfänger und der gespeicherte
+  Startbeleg müssen zu derselben Anfrage und demselben Auftrag gehören.
+- Das isolierte Journal belegt den Lauf, den ursprünglichen Start und
+  die Rückkehr. Die Prüfung verwendet die [bestehende Zuordnung der
+  Ereignisse](../../../scripts/ops/paper_evidence_v1/handover.py).
+  Bei ungeklärtem Ausgang, verändertem Profil oder einem Abschluss vor
+  dem Sequenzende bleibt der Slot unbestätigt.
+- Zulässig ist die erste vollständige Beobachtung ohne Ausführung,
+  Position oder Permit. Der gespeicherte Abschluss und das Journal müssen
+  beide `WINDOW_ENDED_BEFORE_FIRST_FILL` belegen. Auftragswiderruf,
+  Registerentzug oder das Erreichen von `review_at` sperren die Abnahme.
+
+### Ausstellung und Rücklesen
+
+1. `certify_once` beansprucht einen eigenen Versuch je Termin und Slot.
+   Die Datei `intent.json` bindet das Register, die Ausstellung, den
+   Abschluss und die Rückkehrbelege. Der Versuch bleibt auch nach einem
+   Prozessabbruch verbraucht.
+2. Produzent und Prüfdienst prüfen die gespeicherten Ergebnisse und die
+   ursprünglichen Antwortbytes. Erst nach beiden Rollenentscheidungen
+   und dem erneuten Lesen signiert jede Rolle die Abschlussanfrage und
+   das Sequenzende getrennt. Nach jeder dieser Unterschriften werden
+   Auftrag, Journal, Messung und Entscheidungen erneut geprüft.
+3. Der [gemeinsame Bericht](../../../scripts/ops/paper_evidence_v1/audit.py)
+   berechnet die Host-Bescheinigung. Der reguläre Einstieg `audit.certify`
+   behält seine Prüfung der Installation. Der isolierte Einstieg verlangt
+   stattdessen den vorab bestätigten Testempfänger. Er speichert die
+   erwarteten Prüfsummen in `publication.json` und veröffentlicht
+   `host.json` zuletzt im vorhandenen Archivformat.
+4. `inspect_certificate` rekonstruiert den Bericht ohne Signierzugriff.
+   Eine unterbrochene Veröffentlichung wird weder ergänzt noch ersetzt.
+   `inspect_pair` verlangt beide Paper-Slots desselben Laufs. Nach dem
+   zweiten Rücklesen prüft die Funktion beide Auftragsbindungen und
+   Bescheinigungen nochmals. Erst dann liefert sie die beiden Prüfwerte.
+5. Die [bestehende Auswertung](../../../scripts/ops/paper_evidence_v1/service.py)
+   ermittelt die Prüfwerte aus den Archiven selbst. Am Auswertungstermin
+   prüft der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py)
+   die Zertifikate, die Abschaltung, die Journalereignisse und die beiden
+   Shadow-Fenster. Die unabhängige Abschaltung bleibt von der Ausstellung
+   getrennt. Ein Teilergebnis darf sie nicht verzögern.
+
+### Reichweite der Probe
+
+Der [Integrationstest](../../../tests/ops/test_solo_certification_v1.py)
+verwendet temporäre Schlüssel, künstliche Marktdaten und eine simulierte
+Zeitachse. Er prüft die Übergabe bis zu zwei gemessenen Beobachtungen
+im Vier-Slot-Bericht. Installation, Wächterübergabe, Stillstand und
+Teile der Host-Abschlussprüfung sind simuliert. Die Probe belegt weder
+einen zweistündigen Betrieb noch eine organisatorisch unabhängige Prüfung.
+Die Unterschriften betreffen die Messung und das Sequenzende. Die
+Journalzuordnung und der Veröffentlichungsbeleg sind lokale Nachweise.
+Sie benötigen einen unveränderten Speicher. Die Dateischritte und der
+Widerruf sind keine gemeinsame Transaktion. Eine spätere Änderung muss
+der jeweilige Verbraucher erneut prüfen. Keine Trainingsfreigabe, kein
+Folgetermin und keine Änderung an Testnet oder Live.
+
+## Etappe 5 · Vom Termin bis zur abgeschalteten Vier-Slot-Auswertung
+
+Der [isolierte Gesamttest](../../../tests/ops/test_solo_rehearsal_v1.py)
+verbindet die vier vorherigen Etappen mit dem bestehenden
+[Dienst](../../../scripts/ops/paper_evidence_v1/service.py), dem
+[Wächter](../../../scripts/ops/paper_evidence_v1/supervisor.py) und der
+[Abschaltung](../../../scripts/ops/paper_evidence_v1/handover.py).
+Der Dienst kann eine fehlende Bescheinigung im isolierten Einpersonenversuch
+abschließend behandeln. Die Installation bleibt unverändert. Die Änderung
+erteilt keine Betriebsfreigabe.
+
+### Versuchsaufbau
+
+- Der [Dienstsimulator](../../../tests/ops/test_paper_service_v1.py)
+  verarbeitet die Dienstbefehle in einem privaten temporären Ordner.
+  Die Zustände der sechs Dienste, die Pausen und die beiden Startmarker
+  liegen nur dort. Slot 3 bleibt deaktiviert. Die Testdaten enthalten
+  keine persönlichen Schlüssel oder Börsenzugänge.
+- Der Test übernimmt vorab registrierte Pläne und veröffentlicht künstliche
+  N5-Daten. Er prüft Schlüsselbesitz, signierten Heartbeat, gehaltene
+  Dateisperre, Bereitschaft und die Übergabe nach `POLL_OK`. Nur im
+  Testjournal spielt der Test die einmalige Anforderung nach. Der
+  installierte manuelle Start erhält keine Automatik.
+- Die Uhr liefert reproduzierbare Zeitpunkte an den laufenden Wächter.
+  Im vollständigen Versuch erzeugt und prüft der vorhandene Schreiber
+  alle 734 Heartbeats des Testplans im Abstand von 15 simulierten
+  Sekunden. Die Fehlerfälle überspringen ruhige Abschnitte. Der
+  Zeitraffer trifft keine Aussage über reale Antwortzeiten.
+- Shadow 1 und 4 liefern Messfenster. Paper 2 und 5 durchlaufen die
+  Ausstellung, die aufgezeichnete Beobachtung, den Abschluss und die
+  Gegenzeichnung. Für den zweiten Abschluss und den Wächter stehen
+  getrennte Ausführungsstränge bereit. Der Wächter wartet beim Stopp
+  auf keine Unterschrift.
+- Vor der ersten Deaktivierung müssen beide Pausen bestehen. Der Test
+  prüft alle sechs Deaktivierungen und alle sechs Entladungen, die
+  tatsächliche Rückmeldung des Simulators, das Journal und die
+  unveränderte Archivierung der Startmarker. Erst danach erreicht die
+  Uhr den Auswertungstermin.
+
+### Ergebnisse, die der Test verlangt
+
+| Fall | Geprüfte Wirkung |
+|---|---|
+| Vollständig | Ein Vier-Slot-Bericht mit der ursprünglichen Übergabe und den zwei unabhängig nachgelesenen Zertifikatswerten. Beide Beobachtungen sind gemessen. Keine Ausführung, kein Training, kein automatischer Folgestart. |
+| Abschlussanfrage von Slot 5 fehlt | Der Aussteller fordert keine Signatur an. Die Abschaltung gelingt. Es entsteht kein vollständiger Bericht. |
+| Prüfdienst fällt nach dem Stopp aus | Eine rechtzeitige Ersatzantwort zum selben Gegenstand ermöglicht die vollständige Auswertung ohne Neustart der Messung. |
+| Prüfdienst fällt erneut aus | Der Aussteller gibt den Fehler zurück. Der unabhängige Dienst schließt die unvollständige Serie zum Auswertungstermin selbst aus. |
+| Unterbrechung nach dem Ausschluss | Der wieder aufgerufene Dienst prüft den Ausschluss und ergänzt die fehlende Dienstmeldung. |
+| Prüfdienst wartet und die Wanduhr steht | Die monotone Frist stoppt die Dienste. Eine nach dem Auswertungstermin eintreffende Antwort kann das Zertifikat nicht nachreichen. |
+| Ungeklärter Slot 5 | Beide Pausen und alle Dienststopps greifen. Das offene Journal verhindert die Bestätigung des Stillstands und die Archivierung. Der Eintrag bleibt ungeklärt. |
+| Heartbeat bleibt aus | Bei 89 Sekunden gibt es noch keinen Stopp. Bei 90 Sekunden stoppt der Wächter vorzeitig. Der frühere Heartbeat verliert seinen Eigentumsnachweis. |
+
+### Automatischer Abschluss ohne Bedienereingriff
+
+Die [Ausstellung](../../../scripts/ops/solo_paper_v1/certification.py)
+erlaubt nach den zwei gespeicherten Rollenentscheidungen genau eine
+weitere Anfrage je ausgefallener Gegenzeichnung. Das gilt bei gemeldetem
+Prozessverlust, gebrochener Verbindung oder Zeitüberschreitung
+(`ChildProcessError`, `BrokenPipeError`, `TimeoutError`). Der Aufrufer
+muss den Fehler melden und beim nächsten Aufruf wieder einen Prüfer
+bereitstellen können. Der Aussteller rekonstruiert vorher den Gegenstand
+und prüft Originale, Entscheidungen, Widerruf und Frist. Eine fachliche
+Ablehnung, ein Fehler des Produzenten oder eine ungültige Unterschrift
+löst keine Wiederholung aus. Der einmalige Anspruch aus Etappe 4 bleibt
+verbraucht. Es gibt keine zweite Messung und keine Fristverlängerung.
+
+Die [Abschlussprüfung](../../../scripts/ops/solo_paper_v1/settlement.py)
+greift ausschließlich beim vorab gebundenen Offline-Empfänger des ersten
+Entwicklungstermins. Der Wächter wartet weder auf einen Prozessfehler
+noch auf den Ersatzversuch. Nach bestätigter Abschaltung und ab dem
+Auswertungstermin prüft der Dienst Vorschau, Inventar, archivierte
+Startmarker, ursprüngliche Übergabe, Rückkehr aller vier Aufträge und
+beide Paper-Auftragsbindungen. Das geschieht vor der Auswertungsabsicht.
+
+Fehlt eine Bescheinigung im vorhandenen Archiv, sichert der Dienst
+`excluded.json` mit Generation, Inventar, Übergabe, vorhandenen Prüfwerten
+und fehlenden Slots. Er meldet `EXCLUDED_INCOMPLETE` und bindet die
+Prüfsumme des Ausschlusses an das Dienstergebnis. Die Serie ist damit
+abgeschlossen. Weder Bedienerbestätigung noch Nachsignatur sind erforderlich.
+Sie liefert keinen Lernbeleg, keine Trainingsfreigabe und keinen Folgestart.
+Die Abschlussprüfung bescheinigt dabei nur die Unvollständigkeit. Sie
+prüft keine wirtschaftliche Qualität der übrigen Messungen.
+
+Veröffentlichung und Ausschluss verwenden dieselbe kurze Dateisperre.
+Bei belegter Sperre scheitert der Zugriff sofort. Die reguläre Auswertung
+lehnt einen Ausschluss ab. Bei einem Wiederaufruf nach gesicherter
+Dienstmeldung muss der Ausschluss unverändert lesbar sein. Ein nachträglich
+eingesetztes Zertifikat oder ein verlorener Beleg führt zum Fehler.
+Ein offener Journalzustand, eine fremde Generation oder eine bereits
+begonnene Auswertung mit unbekannter Wirkung dürfen durch diese Regel
+nicht abgeschlossen werden. Die bisherigen Sperren bleiben dafür bestehen.
+
+Die Probe ersetzt Installation, Systemdienstverwaltung, externe
+Freigabedaten, reale Marktzeit und Teile der Host-Abschlussprüfung.
+Sie prüft die fachliche Verarbeitung der Testdaten und die Reihenfolge
+der Übergänge. Dauerhafte Schlüsselbereitstellung, getrennte Schreibrechte,
+echte Systemneustarts und ein unbeaufsichtigter Dauerbetrieb bleiben offen.

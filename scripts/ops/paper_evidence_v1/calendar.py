@@ -299,23 +299,19 @@ def shadow_window(folder, facts, duration, gap):
     )
 
 
-def review(trust, certificates, *, anchors, preview_pin):
-    """One cold four-slot report. Missing or partial runs remain closed."""
+def closed_inventory(trust, *, anchors, preview_pin):
+    """Require the original calendar, shutdown, markers and all four claims."""
     from time import time
-    from . import maintenance, audit, scope
-    from scripts.ops.scheduled_test_slots_v1 import host, manual
-    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+    from . import maintenance, handover
 
     maintenance.stopped()
-    from . import handover, replay, supervisor
-
     batch = verify(trust)
     require(
         trust["keys"] == anchors
         and checked(Path(trust["preview"]) / "preview.json", preview_pin)["trust"] == trust,
         "ANCHORS",
     )
-    require(time() >= trust["review_at"] and set(certificates) == {"2", "5"}, "REVIEW")
+    require(time() >= trust["review_at"], "REVIEW")
     root = Path(trust["series"])
     inventory = checked(root / "inventory.json", close(root, batch))
     require(inventory["all_claimed"], "PARTIAL")
@@ -333,6 +329,20 @@ def review(trust, certificates, *, anchors, preview_pin):
     )
     for k, v in handover.markers(trust).items():
         require(maintenance._file(root / "shutdown" / k) == v, "ARCHIVE")
+    return inventory
+
+
+def review(trust, certificates, *, anchors, preview_pin):
+    """One cold four-slot report. Missing or partial runs remain closed."""
+    from . import maintenance, audit, scope, handover, replay, supervisor
+    from scripts.ops.scheduled_test_slots_v1 import host, manual
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    require(set(certificates) == {"2", "5"}, "REVIEW")
+    inventory = closed_inventory(trust, anchors=anchors, preview_pin=preview_pin)
+    batch = trust["batch"]
+    root = Path(trust["series"])
+    require(not os.path.lexists(root / "excluded.json"), "REVIEW")
     report = {}
     with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
         run = manual._read(db, batch["run"], batch["revision"])

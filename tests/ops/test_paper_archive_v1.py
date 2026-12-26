@@ -43,7 +43,6 @@ def capture(trust, facts, keys, index, monkeypatch, *, pair=None):
     name = facts["session"]
     entry = trust["candidates"][str(lane)][0]
     root = Path(entry["archive"])
-    plan = checked(root / "plan.json", entry["plan"])
     folder = root / "requests" / name
     batch = trust["batch"]
     request = retain(
@@ -82,7 +81,29 @@ def capture(trust, facts, keys, index, monkeypatch, *, pair=None):
     if pair is not None:
         order["observation_pair"] = pair
     ctl.dump(folder / "release.json", dict(order=order, signatures=sign(keys, order)))
-    _, release = scope.read_order(trust, facts, cold=True)
+    return capture_issued(trust, facts, keys, index, monkeypatch)
+
+
+def capture_issued(trust, facts, keys, index, monkeypatch):
+    root, release, pin, account = freeze_issued(trust, facts, index, monkeypatch)
+    body = checked(root / "capture" / digest(release.order) / "closure-request.json", pin)
+    roles = ("producer", "reviewer")
+    return audit.certify(
+        root,
+        release,
+        pin,
+        signatures=sign(keys, body, roles),
+        end_signatures=sign(keys, body["completion"], roles),
+        account_root=account,
+    )
+
+
+def freeze_issued(trust, facts, index, monkeypatch):
+    lane, name, batch = facts["slot"], facts["session"], trust["batch"]
+    entry = trust["candidates"][str(lane)][0]
+    root, release = scope.read_order(trust, facts, cold=True)
+    order = release.order
+    plan = checked(root / "plan.json", entry["plan"])
     stream = s.Stream(root, plan, name, (), release)
     account = manual.BASE / "receiver" / name
     cap = host.Capture.__new__(host.Capture)
@@ -148,16 +169,7 @@ def capture(trust, facts, keys, index, monkeypatch, *, pair=None):
             cap.after(market, now + 0.05, path, result, arm.account.to_durable_dict())
         wall += 2
         pin = cap.freeze()
-    body = checked(stream.directory / "closure-request.json", pin)
-    roles = ("producer", "reviewer")
-    return audit.certify(
-        root,
-        release,
-        pin,
-        signatures=sign(keys, body, roles),
-        end_signatures=sign(keys, body["completion"], roles),
-        account_root=account,
-    )
+    return root, release, pin, account
 
 
 def build(
@@ -171,6 +183,7 @@ def build(
     completed=None,
     on_preview=None,
     forecasts=None,
+    sources=None,
 ):
     keys = {}
     template = generation(tmp_path, signers=keys, short=False)
@@ -224,7 +237,8 @@ def build(
         candidate = template["candidates"][cfg["lane"][-1]][0]
         return None, registration.reconstruct(candidate).slot
 
-    monkeypatch.setattr(ranked, "read_ranked_paper_slot_v1", selection)
+    if sources is None:
+        monkeypatch.setattr(ranked, "read_ranked_paper_slot_v1", selection)
     now = START - 1
     monkeypatch.setattr(time, "time", lambda: now)
     journal = manual.Journal(ctl.receiver / "receiver")
@@ -250,7 +264,7 @@ def build(
             on_preview(refs, Path(trust["preview"]), pin, trust, keys)
         if i == completed:
             break
-        now = start + 3
+        now = start + (3 if sources is None else 1)
         with journal.transaction() as db:
             manual._request(db, journal, key, rev, True)
         run = manual.checked(batch["run"], rev)
@@ -267,6 +281,8 @@ def build(
                 authority="NONE",
                 n5_source=dict(repository_sha=rev),
             )
+            if sources is not None and slot in (2, 5):
+                cfg = manual.host.selection(run, slot, sources)
             profile = manual.host.profile_path(path)
             profile.parent.mkdir(parents=True)
             ctl.dump(profile, cfg)

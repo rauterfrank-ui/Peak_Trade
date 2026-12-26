@@ -107,8 +107,17 @@ def make_job(tmp_path, monkeypatch):
     with j.transaction() as db:
         db.execute(manual.SCHEMA)
     trust = generation(base, lambda body: body.update(checkout=str(Path.cwd())), short=False)
+    return stage_job(base, monkeypatch, trust, b"receiver")
+
+
+def stage_job(base, monkeypatch, trust, receiver_bytes):
+    assert isinstance(ctl.command, Launch) and ctl.command.base == base
+    assert (ctl.receiver, ctl.learning, ctl.directory, ctl.agents) == tuple(
+        base / name for name in ("receiver", "learning", "directory", "agents")
+    )
+    assert ctl.sha(receiver_bytes) == trust["receiver_sha256"]
     pin = calendar.stage(base / "preview", trust, trust["package"], anchors=trust["keys"])
-    ctl.save(ctl.receiver / "receiver_host.py", b"receiver")
+    ctl.save(ctl.receiver / "receiver_host.py", receiver_bytes)
     ctl.dump(
         ctl.receiver / "receiver/active-slots.json",
         dict(slots=[1, 2, 4, 5], revision=trust["revision"]),
