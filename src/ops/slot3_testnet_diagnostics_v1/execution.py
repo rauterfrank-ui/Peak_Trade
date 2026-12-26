@@ -178,10 +178,20 @@ def history_row(s, proof, kind, opening):
 
 
 def sequence(s, timeline):
-    reservation = one(s.state["reservations"], "RESERVATION_AMBIGUOUS")
+    reservation = one(
+        [
+            h
+            for h in s.state["reservations"]
+            if h["terminal_reason"] != "VERIFIED_UNSENT_DEMO_ENTRY"
+        ],
+        "RESERVATION_AMBIGUOUS",
+    )
     rid = reservation["reservation_id"]
     link = s.state["execution_links"][rid]
-    entry = one([e for e in s.events if e["stage"] == "entry_plan_bound"], "ENTRY_PLAN_MISSING")
+    entry = one(
+        [e for e in s.events if e["stage"] == "entry_plan_bound" and e["reservation"] == rid],
+        "ENTRY_PLAN_MISSING",
+    )
     cycle = entry["cycle"]
     card = one(
         [
@@ -381,15 +391,28 @@ def execution(s, timeline):
     result = dict(
         orders=[], net_usdc=None, fees_usdc=None, funding_usdc=None, account_return_claim=False
     )
+    from .unsent import verified_unsent
+
+    if s.reg.single_signal_probe:
+        entries = [r["snapshot_digest"] for r in bookings.values() if r["kind"] == "entry"]
+        require(
+            entries == ([s.reg.first_booking_source] if s.reg.first_booking_utc else []),
+            "PROBE_BOOKING",
+        )
+    unsent = verified_unsent(s, plans, bookings)
+    if unsent:
+        result["verified_unsent_entries"] = len(unsent)
+        plans = {k: v for k, v in plans.items() if k not in unsent}
     if s.control["phase"] == "COMPLETED_NO_ENTRY":
+        from src.ops.btc_demo_runtime_no_entry_v1 import validate_flat_inventory_v1
+
         proof = s.read(s.root / "no-entry-confirmation.json")
         outcome = s.progress["result"]
         require(
             s.progress["status"] == "CONFIRMED_NO_ENTRY"
             and not plans
             and not bookings
-            and not s.state["reservations"]
-            and not s.state["execution_links"]
+            and len(unsent) == len(s.state["reservations"]) == len(s.state["execution_links"])
             and s.control["no_entry_receipt"] == proof
             and proof["registration_digest"] == s.registration
             and outcome["orders_sent"] == outcome["confirmed_trades"] == 0
@@ -398,6 +421,8 @@ def execution(s, timeline):
             == digest({k: v for k, v in proof.items() if k != "proof_digest"}),
             "NO_ENTRY_CONTRADICTION",
         )
+        if unsent:
+            validate_flat_inventory_v1(s.reg, proof)
         return result
     if s.control["phase"] != "CLOSED":
         s.gaps.add("CLOSE_UNCONFIRMED")

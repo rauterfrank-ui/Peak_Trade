@@ -315,13 +315,28 @@ def run_first_entry_mark_cycle_v2(
         # distinct-observation acceptor). Its identity is the venue Mark here.
         # The finalized bar/price series retains its separate input and clock.
         lane_cycle_id = f"{cycle_id}:{lane_id}"
+        probe = False
+        if review_testnet_card is not None and getattr(
+            review_testnet_card.runtime.registration, "single_signal_probe", False
+        ):
+            from src.ops.slot3_entry_probe_v1 import require_probe
+
+            require_probe(review_testnet_card, bound, lane_id, budget_binding)
+            probe = True
         if card_review is not None:
             from src.ops.bounded_peaktrade_system_composition_v1.paper_card_deferral_v1 import (
                 deferred_paper_cursor_v1,
             )
 
             review = card_review(mark_event, provenance.mark_px)
-            if cursor is None:
+            if probe:
+                # The card remains a source and risk check. It cannot reset
+                # directional progress or determine the entry signal.
+                if not review["sides"] or review.get("reasons"):
+                    return FirstEntryMarkCycleV2(
+                        mark_event, candle_open, None, "WAITING_FOR_LIQUID_MARKET"
+                    )
+            elif cursor is None:
                 if not any(row["eligible"] for row in review["sides"].values()):
                     return FirstEntryMarkCycleV2(
                         mark_event, candle_open, None, "WAITING_FOR_LIQUID_MARKET"
@@ -370,9 +385,10 @@ def run_first_entry_mark_cycle_v2(
             bound_instrument=bound, store_root=lane_root, cycle_id=lane_cycle_id
         )
         # This bounded start runs the original decision and cursor owners.
-        # Paper and Testnet evaluate the stored SideState with the same entry policy.
+        # Only an explicitly registered standalone Demo probe uses one directional observation.
         cycle = run_current_productive_master_v2_runtime_cycle_v1(
             simulated_entry_sizing=True,
+            slot3_demo_card_entry=probe,
             paper_card_entry=review_paper_card is not None or paper_card_prechecked,
             bound_instrument=bound,
             cycle_id=lane_cycle_id,

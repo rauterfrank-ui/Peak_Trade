@@ -1195,6 +1195,7 @@ def _check_rotated_global_slot(
     scheduled=False,
     replace_booking=False,
     river_depth=None,
+    standalone_id=None,
 ):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
@@ -1272,7 +1273,9 @@ def _check_rotated_global_slot(
     def config(selected, rank_root):
         receipt = load_completed_selection_publication_v1(topology)
         return dict(
-            session_id=f"scheduled-124-s{count}"
+            session_id=standalone_id
+            if standalone_id
+            else f"scheduled-124-s{count}"
             if scheduled
             else f"solo-{native}"
             if solo

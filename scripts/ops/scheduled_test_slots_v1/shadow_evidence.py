@@ -24,9 +24,74 @@ def _exists(path):
     return path.is_symlink() or path.exists()
 
 
+def independent_measurement(evidence, session, slot):
+    """Read the sealed independent clock and both original booking ledgers."""
+    from src.ops.independent_shadow_clock_v1 import MAXIMUM, MEASURE, SEARCH, scope
+
+    timing = _read(evidence / "planned_actual_timestamps.json")
+    if timing.get("planned_duration_seconds") != MAXIMUM:
+        require(not _exists(evidence / "shadow-measurement.json"), "SHADOW_UNEXPECTED_MEASUREMENT")
+        return None
+    require(
+        scope(session) and slot in (1, 4) and session.startswith(f"pt-s{slot}-"),
+        "SHADOW_CLOCK_SCOPE",
+    )
+    pins = _read(evidence / "integrity_manifest.json")["digests"]
+
+    def sealed(name):
+        raw = _bytes(evidence / name)
+        require(sha256(raw).hexdigest() == pins[name], "SHADOW_CLOCK_UNSEALED")
+        return raw
+
+    require(json.loads(sealed("planned_actual_timestamps.json")) == timing, "SHADOW_CLOCK_CHANGED")
+    row = json.loads(sealed("shadow-measurement.json"))
+    start = timing["started_wall"]
+    require(
+        row["session"] == session
+        and row["lane"] == f"LANE_{slot}"
+        and row["search_started"] == start
+        and start + MAXIMUM <= timing["expires_at"]
+        and row["authority"] == "NONE",
+        "SHADOW_CLOCK_CHANGED",
+    )
+    ledger = sealed("bridge_fill_ledger.jsonl")
+    require(ledger == sealed("simulated_fills.jsonl"), "SHADOW_BOOKING_CHANGED")
+    if not ledger:
+        require(
+            row["status"] == "SEARCH_ENDED_NO_FILL"
+            and row["first_booking"] is None
+            and row["elapsed"] == 0
+            and row["deadline"] == start + SEARCH
+            and not _exists(evidence / "first-shadow-booking.json"),
+            "SHADOW_UNPROVEN_SEARCH",
+        )
+    else:
+        first = json.loads(sealed("first-shadow-booking.json"))
+        require(
+            first == row["first_booking"]
+            and first["session"] == session
+            and first["lane"] == row["lane"]
+            and first["fill"] == json.loads(ledger.splitlines()[0])["fill_id"]
+            and first["authority"] == "NONE"
+            and first["decision"]
+            and start <= first["at"] < start + SEARCH
+            and row["deadline"] == first["at"] + MEASURE
+            and row["elapsed"] == MEASURE
+            and row["status"] == "TWO_HOURS_FROM_FILL",
+            "SHADOW_FIRST_BOOKING_NOT_PROVEN",
+        )
+    return row
+
+
 def shadow_end(evidence, session, slot):
     """Read the recorded monotonic outages from the verified observation."""
     timing = _read(evidence / "planned_actual_timestamps.json")
+    from src.ops.independent_shadow_clock_v1 import MAXIMUM
+
+    if timing.get("planned_duration_seconds") == MAXIMUM:
+        row = independent_measurement(evidence, session, slot)
+        require(row["status"] == "TWO_HOURS_FROM_FILL", "SHADOW_NO_MEASURED_TRADE")
+        return row["deadline"]
     started = timing["started_wall"]
     end = started + DURATION
     path = evidence / "connectivity_events.jsonl"

@@ -7,6 +7,8 @@ import json
 import re
 
 SLOT3_TESTNET_DURATION_SECONDS = 7200
+ENTRY_PROBE_ACTION = "START_SLOT3_DEMO_SINGLE_SIGNAL_FROM_FILL"
+SEARCH_SECONDS = 3600
 _LEGACY_DURATION_SECONDS = 3600
 CLOSE_CONFIRMATION_TIMEOUT_SECONDS = 120
 
@@ -37,6 +39,9 @@ class BoundedDemoSessionRegistrationV1:
     # Keep the original identity stable for grants, fills and earlier cost receipts.
     interruptions: tuple[tuple[str, str, str], ...] = ()
     clock_digest: str | None = None
+    single_signal_probe: bool = False
+    first_booking_utc: str | None = None
+    first_booking_source: str | None = None
 
     def __post_init__(self):
         if type(self.interruptions) is list:
@@ -46,16 +51,41 @@ class BoundedDemoSessionRegistrationV1:
 
     def original_v1(self):
         record = asdict(self)
-        del record["interruptions"], record["clock_digest"]
+        del (
+            record["interruptions"],
+            record["clock_digest"],
+            record["first_booking_utc"],
+            record["first_booking_source"],
+        )
+        if not self.single_signal_probe:
+            del record["single_signal_probe"]
         return record
 
     def record_v1(self):
-        return json.loads(json.dumps(asdict(self))) if self.interruptions else self.original_v1()
+        record = self.original_v1()
+        if self.interruptions or self.first_booking_utc is not None:
+            record.update(
+                interruptions=[list(item) for item in self.interruptions],
+                clock_digest=self.clock_digest,
+            )
+        if self.first_booking_utc is not None:
+            record.update(
+                first_booking_utc=self.first_booking_utc,
+                first_booking_source=self.first_booking_source,
+            )
+        return record
 
     def _clock_digest(self):
         return sha256(
             json.dumps(
-                [self.original_v1(), self.interruptions], sort_keys=True, separators=(",", ":")
+                [self.original_v1(), self.interruptions]
+                + (
+                    [self.first_booking_utc, self.first_booking_source]
+                    if self.single_signal_probe
+                    else []
+                ),
+                sort_keys=True,
+                separators=(",", ":"),
             ).encode()
         ).hexdigest()
 
@@ -81,9 +111,29 @@ class BoundedDemoSessionRegistrationV1:
         previous = utc_v1(self.started_at_utc)
         end = previous + timedelta(seconds=self.duration_seconds)
         if type(self.interruptions) is not tuple or self.clock_digest != (
-            self._clock_digest() if self.interruptions else None
+            self._clock_digest() if self.interruptions or self.first_booking_utc else None
         ):
             raise ValueError("SLOT3_CLOCK_CHANGED")
+        if type(self.single_signal_probe) is not bool:
+            raise ValueError("SLOT3_CLOCK_CHANGED")
+        if self.single_signal_probe:
+            if (
+                self.interruptions
+                or self.duration_seconds != SLOT3_TESTNET_DURATION_SECONDS
+                or self.session_id.lower().startswith("slot3-demo-scheduled-")
+            ):
+                raise ValueError("SLOT3_PROBE_SCOPE")
+            limit = previous + timedelta(seconds=SEARCH_SECONDS)
+            if self.first_booking_utc is not None:
+                booked = utc_v1(self.first_booking_utc)
+                if not previous <= booked < limit or not _DIGEST.fullmatch(
+                    self.first_booking_source or ""
+                ):
+                    raise ValueError("SLOT3_PROBE_CLOCK")
+                return booked + timedelta(seconds=self.duration_seconds)
+            end = limit
+        if self.first_booking_utc is not None or self.first_booking_source is not None:
+            raise ValueError("SLOT3_PROBE_CLOCK")
         seen = set()
         for start, resume, head in self.interruptions:
             begin, until = utc_v1(start), utc_v1(resume)
@@ -175,6 +225,8 @@ def validate_session_control_v1(owner, record):
     )
 
     selected = owner._demo_bound
+    if registration.single_signal_probe and not isinstance(selected, RankedDemoBoundV1):
+        raise ValueError("SLOT3_PROBE_SCOPE")
     if isinstance(selected, RankedDemoBoundV1):
         if (
             not validate_ranked_budget_binding_v1(selected, account=registration.account_identity)
@@ -235,6 +287,7 @@ def register_session_locked_v1(owner, registration, *, expected_head, now_utc):
     registration.validate_v1()
     if (
         registration.interruptions
+        or registration.first_booking_utc is not None
         or registration.duration_seconds != SLOT3_TESTNET_DURATION_SECONDS
     ):
         raise ValueError("BTC_DEMO_SESSION_REGISTRATION_SCOPE_INVALID")

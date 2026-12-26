@@ -394,7 +394,13 @@ def issue_productive_preregistration_v1(
     # End = start + duration; expires_at must cover session window + small auth skew.
     duration = int(planned_duration_seconds)
     duration_class = classify_productive_planned_duration_v1(duration)
-    if not allow_noncanonical_duration and productive_duration_requires_test_only_flag_v1(duration):
+    from src.ops.independent_shadow_clock_v1 import MAXIMUM, requested
+
+    if duration == MAXIMUM and requested(sid):
+        duration_class = "INDEPENDENT_SHADOW_FIRST_FILL"
+    elif not allow_noncanonical_duration and productive_duration_requires_test_only_flag_v1(
+        duration
+    ):
         blockers.append(PRODUCTIVE_DURATION_BLOCKER)
     if duration <= 0 or duration > DEFAULT_MAX_SESSION_DURATION_SECONDS:
         blockers.append("PLANNED_DURATION_OUT_OF_BOUNDS")

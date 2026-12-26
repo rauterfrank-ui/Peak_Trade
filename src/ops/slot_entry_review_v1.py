@@ -149,6 +149,16 @@ _offline = ContextVar("isolated_measured_paper", default=None)
 def measured_paper_input_v1(inp):
     run = _offline.get()
     candidate = _candidate.get()
+    if run is not None and candidate is not None and candidate[2] == "RANKED_SHADOW":
+        from scripts.ops.independent_shadow_model_v1 import ShadowEntry
+
+        if type(run) is not ShadowEntry:
+            raise ValueError("SHADOW_SESSION_REQUIRED")
+        card, review, _ = candidate
+        binding = run.prepare(inp, card, review)
+        if binding is not None:
+            _candidate.set(None)
+        return binding
     if run is None or candidate is None or candidate[2] != "PAPER":
         return None
     card, review, _ = candidate

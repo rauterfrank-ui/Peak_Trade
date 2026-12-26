@@ -411,7 +411,19 @@ def market(s):
         # A decision can fail capital admission before any reservation exists.
         # Only the bound cycle can seed replay. sequence() checks its original
         # reservation, envelope, decision and execution against the journal.
-        plan = one([e for e in s.events if e["stage"] == "entry_plan_bound"], "ENTRY_PLAN_MISSING")
+        released = {
+            h["reservation_id"]
+            for h in s.state["reservations"]
+            if h["terminal_reason"] == "VERIFIED_UNSENT_DEMO_ENTRY"
+        }
+        plan = one(
+            [
+                e
+                for e in s.events
+                if e["stage"] == "entry_plan_bound" and e["reservation"] not in released
+            ],
+            "ENTRY_PLAN_MISSING",
+        )
         entries = [r for r in entries if r["cycle"] == plan["cycle"]]
     entry = one(entries, "ENTRY_REFERENCE_REQUIRED")
     prior = entry["scope"]

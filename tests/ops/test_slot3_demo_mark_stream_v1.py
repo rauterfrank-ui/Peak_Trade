@@ -54,13 +54,35 @@ def frames(stream, venue, price):
 
 
 @pytest.mark.parametrize(
-    "interrupt", ["continuous", "queued", "plan_bound", "partial_after_timeout", "expired_sources"]
+    "interrupt",
+    [
+        "continuous",
+        "single_signal",
+        "queued",
+        "plan_bound",
+        "partial_after_timeout",
+        "expired_sources",
+    ],
 )
 def test_two_flips_from_queued_demo_marks_and_terminal_readback(
     runtime_case, interrupt, monkeypatch
 ):
     fixture, start, venue = runtime_case
     config = dict(fixture.config, schema="btc_demo_bounded_host_preparation.v2")
+    probe = interrupt == "single_signal"
+    if probe:
+        from src.ops.btc_demo_session_control_v1 import ENTRY_PROBE_ACTION, utc_v1
+
+        start = replace(start, action=ENTRY_PROBE_ACTION)
+        interrupt = "continuous"
+
+    def end():
+        return (
+            utc_v1(runtime.registration.deadline_utc).timestamp()
+            if probe
+            else venue.start + 7200 + lost
+        )
+
     lost = 65 if interrupt == "scheduled" else 0
     if lost:
         from copy import deepcopy
@@ -94,7 +116,7 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             if len(clocks) > 15:
                 pytest.fail("occupied reader did not complete two reversals")
             if venue.net_count >= 2:
-                venue.clock = venue.start + 7200 + lost
+                venue.clock = end()
                 return None
             if not self.pending:
                 episode = restore_layered_core_episode_v1(
@@ -146,7 +168,7 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
         if venue.position is None and not venue.net_count:
             venue.mark += venue.direction * venue.initial_mark * Decimal("0.009375")
         if venue.net_count >= 2:
-            venue.clock = max(venue.start + 7200 + lost, venue.clock)
+            venue.clock = max(end(), venue.clock)
         if 45 + lost < venue.clock - venue.start < 3500:
             pytest.fail((runtime.root / "bounded-host-progress.json").read_text())
         if venue.clock - venue.start > 3700:
@@ -265,6 +287,11 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             sleep=advance,
         )
         assert result["status"] == "CONFIRMED_CLOSED", result
+        if probe:
+            reg = runtime.registration
+            assert reg.single_signal_probe and reg.first_booking_source
+            assert 0 < utc_v1(reg.first_booking_utc).timestamp() - venue.start < 3600
+            assert end() == utc_v1(reg.first_booking_utc).timestamp() + 7200
         if lost:
             from src.ops.btc_demo_session_control_v1 import utc_v1
 

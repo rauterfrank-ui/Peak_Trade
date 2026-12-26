@@ -221,7 +221,9 @@ def parse_authorization_artifact_v2(raw: Mapping[str, Any]) -> AuthorizationArti
         raise AuthorizationArtifactV2Error(";".join(top_level_blockers))
     try:
         expires_at = validate_expires_at_present_v1(raw)
-        duration = validate_mandatory_session_duration_v1(raw["session_duration_seconds"])
+        duration = validate_mandatory_session_duration_v1(
+            raw["session_duration_seconds"], session=raw["preregistration_id"]
+        )
         safety = validate_mandatory_safety_boundaries_v1(raw["safety_boundaries"])
         venue, network_scope = validate_mandatory_venue_and_network_scope_fields_v1(raw)
         session_config_digest = validate_mandatory_session_config_digest_binding_v1(

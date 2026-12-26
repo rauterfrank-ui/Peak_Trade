@@ -122,7 +122,10 @@ class Windows:
                 pair = self.read(key)
                 require(key == digest([self.key, pair]))
                 receipt, _ = observation_from_points(
-                    dict(target=target, development=self.completed), key, pair
+                    dict(target=target, development=self.completed),
+                    key,
+                    pair,
+                    shadow=b["lane"] in ("LANE_1", "LANE_4"),
                 )
                 require(receipt["row"] is not None)
                 rows.append(receipt["row"])

@@ -149,15 +149,27 @@ def consume_authorization_artifact_v2(
         authorization_id=artifact.authorization_id,
         owner="consume_authorization_artifact_v2",
     )
+    # Different evidence roots can still refer to the same one-use file.
+    # A stable sibling survives the atomic replacement of the artifact.
+    resolved = artifact_path.resolve(strict=True)
+    artifact_lock = AuthorizationLifecycleLockV1(
+        lock_path=resolved.with_name(f".{resolved.name}.consume.lock"),
+        authorization_id=artifact.authorization_id,
+        owner="consume_authorization_artifact_v2",
+    )
     try:
-        lock.acquire()
-    except LifecycleLockError as exc:
-        return ConsumptionGateResultV1(ok=False, blockers=[str(exc)], notes=notes)
-
-    try:
+        try:
+            lock.acquire()
+            artifact_lock.acquire()
+        except LifecycleLockError as exc:
+            return ConsumptionGateResultV1(ok=False, blockers=[str(exc)], notes=notes)
         lock.assert_held()
-        # Re-read under lock (TOCTOU).
+        artifact_lock.assert_held()
         raw2 = json.loads(artifact_path.read_text(encoding="utf-8"))
+        if raw2 != raw or resolved != artifact_path.resolve(strict=True):
+            return ConsumptionGateResultV1(
+                ok=False, blockers=["AUTHORIZATION_ARTIFACT_CHANGED"], notes=notes
+            )
         artifact = parse_authorization_artifact_v2(raw2)
 
         config_match = True
@@ -248,6 +260,8 @@ def consume_authorization_artifact_v2(
         record_path = (
             Path(evidence_root) / "authorization_consumptions_v1" / f"{consumption_id}.json"
         )
+        lock.assert_held()
+        artifact_lock.assert_held()
         atomic_write_json(path=artifact_path, payload=consumed_artifact.to_dict())
         atomic_write_json(path=record_path, payload=record)
 
@@ -260,4 +274,9 @@ def consume_authorization_artifact_v2(
             notes=notes + ["CONSUMPTION_COMPLETE"],
         )
     finally:
-        lock.release()
+        try:
+            if artifact_lock.acquired:
+                artifact_lock.release()
+        finally:
+            if lock.acquired:
+                lock.release()

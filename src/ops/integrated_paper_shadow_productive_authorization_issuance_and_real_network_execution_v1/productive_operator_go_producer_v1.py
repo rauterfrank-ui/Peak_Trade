@@ -229,7 +229,11 @@ def issue_productive_authorization_v1(
     blockers.extend(gr.blockers)
 
     duration = go.planned_duration_seconds
-    if duration not in ALLOWED_PRODUCTIVE_DURATIONS:
+    from src.ops.independent_shadow_clock_v1 import MAXIMUM, requested
+
+    if duration not in ALLOWED_PRODUCTIVE_DURATIONS and not (
+        duration == MAXIMUM and requested(go.session_id)
+    ):
         if duration > REQUIRED_SESSION_DURATION_SECONDS:
             blockers.append("SESSION_DURATION_REJECTED")
         duration = REQUIRED_SESSION_DURATION_SECONDS

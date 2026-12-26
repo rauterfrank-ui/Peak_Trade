@@ -1781,6 +1781,16 @@ class RankedShadowFirstPurchaseV1:
             loss,
             lane=slot,
         )
+        proof = getattr(self, "_shadow_proof", None)
+        if proof is not None:
+            measured = proof.review["shadow_measurement"]["prediction"]
+            if (
+                measured["side"] != side
+                or measured["choice"] != "ENTER"
+                or Decimal(measured["quantity"]) > cap
+            ):
+                raise ValueError("SHADOW_MEASURED_CAPACITY_CHANGED")
+            cap = Decimal(measured["quantity"])
         context = default_offline_replay_capital_context_v0(
             instrument_id=state.instrument_id,
             reference_price=mark,
@@ -1837,6 +1847,9 @@ class RankedShadowFirstPurchaseV1:
             receipt["reason_codes"] = list(reasons)
             return
         qty = size.final_quantity
+        if proof is not None:
+            proof.verify_size(market, side, qty)
+            receipt["measured_shadow"] = proof.review["shadow_measurement"]
         nominal = size.post_sizing_risk.resulting_notional
         exact = costs(qty)
         if (

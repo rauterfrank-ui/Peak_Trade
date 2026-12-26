@@ -1149,6 +1149,31 @@ class WallclockSessionRuntimeV1:
                 return self._finalize_result(
                     session_id=session_id, incomplete=True, ranked_slot=ranked_slot
                 )
+        from src.ops.independent_shadow_clock_v1 import ShadowClock, MAXIMUM, requested
+
+        fill_clock = None
+        if go.planned_duration_seconds == MAXIMUM or requested(session_id):
+            if not (
+                requested(session_id)
+                and duration
+                == go.planned_duration_seconds
+                == prereg.planned_duration_seconds
+                == MAXIMUM
+                and shadow_capital is not None
+                and ranked_entry is not None
+                and shadow_restart is None
+                and session_id.startswith("pt-s" + ranked_slot.lane_id[-1] + "-")
+                and ranked_entry.assignment.supports_net_reversal(session_id)
+                and self.started_wall + MAXIMUM <= min(go.expires_at, prereg.expires_at)
+            ):
+                self._abort("INVARIANT_VIOLATION", "INDEPENDENT_SHADOW_SCOPE")
+                return self._finalize_result(
+                    session_id=session_id, incomplete=True, ranked_slot=ranked_slot
+                )
+            fill_clock = ShadowClock(
+                session_id, ranked_slot.lane_id, self.started_wall, self.started_mono
+            )
+            ranked_entry.session_ends_at = fill_clock.deadline
         last_tick: ObservationMarketTickV1 | None = None
         last_market_event = None
         ranked_event_prices = set()
@@ -1173,6 +1198,8 @@ class WallclockSessionRuntimeV1:
 
         def window_open(wall, mono):
             # Keep polling during a recoverable outage, never beyond the grant.
+            if fill_clock is not None:
+                return fill_clock.open(wall, mono)
             if interrupted is None:
                 return wall - self.started_wall < duration
             return (
@@ -1919,6 +1946,14 @@ class WallclockSessionRuntimeV1:
                                     self._retain_shadow_booking_v1(
                                         ranked_slot, session_id, cycle, now_wall
                                     )
+                                    if fill_clock is not None and fill_clock.booking is None:
+                                        fill_clock.confirm(
+                                            cycle, self.clock_wall(), self.clock_mono()
+                                        )
+                                        self.writer.write_immutable_json(
+                                            "first-shadow-booking.json", fill_clock.booking
+                                        )
+                                        ranked_entry.session_ends_at = fill_clock.deadline
                             append_productive_cycle_evidence_streams_v2(
                                 append_event=self.writer.append_event,
                                 session_id=session_id,
@@ -2007,6 +2042,10 @@ class WallclockSessionRuntimeV1:
         except WallclockStateMachineError as exc:
             self._abort("INVARIANT_VIOLATION", str(exc))
 
+        if fill_clock is not None:
+            self.writer.write_immutable_json(
+                "shadow-measurement.json", fill_clock.finish(self.clock_wall(), self.clock_mono())
+            )
         if measured_start is not None:
             from .measurement_v1 import finish
 
