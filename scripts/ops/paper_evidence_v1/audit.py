@@ -168,6 +168,16 @@ def assess(root, plan_key, development, releases, results, certificates):
             host_fills=cert["host_fills"],
             contrast=row["contrast"],
         )
+    # Reopen the pinned evidence after the independent host checks. Never replace
+    # a missing report or publish a verdict on inputs that have since changed.
+    report = study.read_comparison(
+        root,
+        digest(report),
+        plan_key=plan_key,
+        development=development,
+        releases=releases,
+        results=results,
+    )
     return retain(
         root / (digest(report) + ".host-comparison"),
         dict(

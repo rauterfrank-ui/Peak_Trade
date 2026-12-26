@@ -3,12 +3,14 @@
 import json
 import math
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from scripts.ops import offline_trial_cycle_v1 as trial
+from scripts.ops import offline_trial_meta_b_v1 as meta_b
 from scripts.ops import scheduled_research_market_data_v1 as public
 from src.experiments import canonical_native_research_measurements_v1 as native
 from src.experiments import canonical_native_research_session_v1 as session
@@ -153,6 +155,84 @@ def minute(plan, i, trend):
     )
 
 
+def next_search(search):
+    return replace(
+        search,
+        budget=1,
+        created_at="2026-09-03T02:00:00Z",
+        search_space=SearchSpaceV1(
+            "native.measured.v1",
+            (SearchAxisV1("fast_window", (3, 4, 5, 6, 7, 8)), SearchAxisV1("slow_window", (50,))),
+        ),
+    )
+
+
+def check_pair(pair, request, trend, answer):
+    assert pair["task"] == answer["task"]
+    assert pair["authority"] == "NONE" and pair["additional_benefit"] is None
+    assert (
+        pair["training_allowed"]
+        is pair["registration_allowed"]
+        is pair["productive_apply_authorized"]
+        is False
+    )
+    neutral = pair["control"]
+    assert not neutral["search_inputs"]["meta_learning_signals"]
+    counts = []
+    priorities = []
+    for arm in ("without_reply", "with_reply"):
+        feedback = pair[arm]["feedback"]
+        assert (
+            feedback["experiment_execution_performed"]
+            is feedback["productive_apply_authorized"]
+            is False
+        )
+        binding = feedback["meta_input_binding"]
+        record = binding["meta_learning_record"]
+        assert record["meta_learning_authority"] == "RESEARCH_ONLY"
+        lineage = record["input_lineage"]
+        assert lineage["reality_gap_record_ids"] == (
+            [answer["ready"]["gap"]] if arm == "with_reply" else []
+        )
+        (question,) = [
+            q
+            for q in record["questions"]
+            if q["question_id"] == meta_b.meta.QUESTION_HYPOTHESIS_KIND_POOR_RESULTS
+        ]
+        assert pair[arm]["hypothesis_evidence"] == "COMPUTED"
+        assert pair[arm]["findings"] == question["findings"]
+        counts.append(question["findings"][0]["failed_count"])
+        guided = feedback["next_search_record"]
+        assert guided["budget"] == neutral["budget"] == request.budget == 1
+        assert guided["input_lineage"]["meta_learning_identity"] == record["meta_learning_identity"]
+        assert (
+            guided["search_inputs"]["identity_template"]
+            == neutral["search_inputs"]["identity_template"]
+        )
+        assert [c["experiment_id"] for c in guided["candidates"]] == [
+            c["experiment_id"] for c in neutral["candidates"]
+        ]
+        assert [c["status"] for c in guided["candidates"]] == ["ALREADY_MEASURED"] * 3 + [
+            "BUDGET_EXCLUDED",
+            "PROPOSED",
+            "BUDGET_EXCLUDED",
+        ]
+        chosen = guided["candidates"][4]
+        assert chosen["experiment_id"] == pair["selected"]
+        assert chosen["matched_meta_learning_proposal_ids"]
+        priorities.append(chosen["search_priority_score"])
+    assert pair["changed_by_meta"] is pair["changed_by_reply"] is False
+    assert counts == [1, 1 if trend == "strong" else 2]
+    assert priorities == [20, 20 if trend == "strong" else 0]
+    assert pair["priorities_changed_by_reply"] is (trend != "strong")
+    assert len(pair["tied_at_top"]) == 3 and pair["selected"] in pair["tied_at_top"]
+    assert chosen["hypothesis_id"] == min(
+        c["hypothesis_id"]
+        for c in guided["candidates"]
+        if c["experiment_id"] in pair["tied_at_top"]
+    )
+
+
 @pytest.mark.parametrize("trend", ["flat", "moderate", "strong"])
 def test_native_to_return(offline_cycle, trend):
     root, _, _, key, _, _, profile = offline_cycle
@@ -194,6 +274,25 @@ def test_native_to_return(offline_cycle, trend):
     with pytest.raises(ValueError, match="OFFLINE_ORDER"):
         trial.dispatch(root, dict(order, tolerance=1.0), trusted=trusted)
     plan = trial.dispatch(root, order, trusted=trusted)
+    request = next_search(search)
+
+    def freeze(req=request, at="2026-09-03T01:00:00Z"):
+        return meta_b.freeze(root, search, req, trusted_order=trusted, meta_at=at)
+
+    for bad in (
+        replace(request, budget=2),
+        replace(
+            request, identity_template=replace(request.identity_template, fee_model_digest="b" * 64)
+        ),
+        replace(request, seed=request.seed + 1),
+    ):
+        with pytest.raises(ValueError, match="META_B_PLAN"):
+            freeze(bad)
+    with pytest.raises(ValueError, match="META_B_PLAN"):
+        freeze(at="2026-09-02T22:03:00Z")
+    with pytest.raises(ValueError, match="META_B_FAMILY"):
+        freeze(replace(request, search_space=search.search_space))
+    frozen = freeze() if trend != "moderate" else None
     rows = [minute(plan, i, trend) for i in range(plan["count"])]
     pins = [trial.digest(x) for x in rows]
 
@@ -224,6 +323,19 @@ def test_native_to_return(offline_cycle, trend):
         send([dict(rows[2], recorded="2026-09-02T18:06:01Z")], 3, rows[3]["close"])
     with pytest.raises(ValueError, match="SHADOW_MINUTE"):
         send([dict(rows[2], received=rows[3]["close"])], 3, rows[3]["close"])
+    if frozen is None:
+        with pytest.raises(ValueError, match="META_B_ALREADY_STARTED"):
+            freeze()
+    else:
+        with pytest.raises(ValueError, match="META_B_INPUT"):
+            meta_b.compare(
+                root,
+                request,
+                first,
+                trusted_plan=frozen,
+                trusted_answer=trial.digest(first),
+                trusted_rows=pins[:2],
+            )
     answer = send(rows[2:], len(rows))
     assert answer["status"] == "VERIFIED" and send([], len(rows)) == answer
     assert not answer["task"]["training_allowed"]
@@ -233,22 +345,87 @@ def test_native_to_return(offline_cycle, trend):
     else:
         assert answer["task"]["action"] == "INVESTIGATE_MODEL_DIVERGENCE"
         assert answer["ready"]["failure"]
+    if frozen:
+        receipt = trial.digest(answer)
+
+        def compare(req=request, reply=answer, plan_pin=frozen, tape=pins):
+            return meta_b.compare(
+                root, req, reply, trusted_plan=plan_pin, trusted_answer=receipt, trusted_rows=tape
+            )
+
+        with pytest.raises(ValueError, match="META_B_INPUT"):
+            compare(plan_pin=trusted)
+        with pytest.raises(ValueError, match="META_B_INPUT"):
+            compare(reply=dict(answer, task=dict(answer["task"], route="C")))
+        with pytest.raises(ValueError, match="META_B_INPUT"):
+            compare(req=replace(request, created_at="2026-09-03T02:01:00Z"))
+        with pytest.raises(ValueError, match="META_B_PARENT"):
+            compare(tape=pins[:-1])
+        with pytest.raises(ValueError, match="PREFIX"):
+            compare(tape=[pins[1], *pins[1:]])
+        late = dict(
+            answer, task=dict(answer["task"], issued_ns=trial._utc("2026-09-03T01:00:00Z").value)
+        )
+        with pytest.raises(ValueError, match="META_B_INPUT"):
+            meta_b.compare(
+                root,
+                request,
+                late,
+                trusted_plan=frozen,
+                trusted_answer=trial.digest(late),
+                trusted_rows=pins,
+            )
+        wrong = dict(answer, task=dict(answer["task"], route="C"))
+        with pytest.raises(ValueError, match="META_B_PARENT"):
+            meta_b.compare(
+                root,
+                request,
+                wrong,
+                trusted_plan=frozen,
+                trusted_answer=trial.digest(wrong),
+                trusted_rows=pins,
+            )
+        with (
+            meta_b.offline_test_intake_v1("TESTNET"),
+            pytest.raises(ValueError, match="MIXED_TEST_ARCHIVES"),
+        ):
+            compare()
+        assert not (work / "meta-b/result.json").exists()
+        assert frozen == freeze()
+        pair = compare()
+        check_pair(pair, request, trend, answer)
+        assert trial.read_v1(work / "meta-b/result.json") == pair
     program = """
 import sys,json
 from pathlib import Path
 from scripts.ops.offline_trial_cycle_v1 import supply
-root,order,pins,end=json.load(sys.stdin)
-print(json.dumps(supply(Path(root),[],trusted_order=order,trusted_rows=pins,as_of=end)))
+root,order,pins,end,frozen=json.load(sys.stdin)
+answer=supply(Path(root),[],trusted_order=order,trusted_rows=pins,as_of=end)
+if frozen:
+    from tests.ops.test_offline_trial_cycle_v1 import inputs, next_search, trial, meta_b
+    job=trial.read_v1(trial._root(Path(root))/"job.json")
+    original,_=inputs({"content_hash":job["learning"]},job["instrument"])
+    pair=meta_b.compare(Path(root),next_search(original),answer,trusted_plan=frozen,trusted_answer=trial.digest(answer),trusted_rows=pins)
+    print(trial.digest(pair))
+print(json.dumps(answer))
 """
     cold = subprocess.run(
         ["./scripts/pt", "-B", "-c", program],
-        input=json.dumps([str(root), trusted, pins, rows[-1]["close"]]),
+        input=json.dumps([str(root), trusted, pins, rows[-1]["close"], frozen]),
         capture_output=True,
         text=True,
         timeout=90,
         check=True,
     )
     assert json.loads(cold.stdout.splitlines()[-1]) == answer
+    if frozen:
+        assert cold.stdout.splitlines()[-2] == trial.digest(pair)
+        stored = work / "meta-b/result.json"
+        saved = stored.read_bytes()
+        stored.write_text(json.dumps(dict(body=answer, sha256=receipt)))
+        with pytest.raises(ValueError, match="IMMUTABLE_CONFLICT"):
+            compare()
+        stored.write_bytes(saved)
     pins[0] = trial.digest("revised")
     with pytest.raises(ValueError, match="PREFIX"):
         send([], len(rows))

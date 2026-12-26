@@ -5,14 +5,17 @@ from dataclasses import dataclass
 from decimal import Decimal as D
 from hashlib import sha256
 from math import isfinite
-from statistics import mean, stdev
 import json
 
 from scripts.ops import offline_flat_originals_v1 as originals
 from scripts.ops.offline_flat_originals_v1 import checked, digest, require, retain, tape_key
 from src.ops.filegate_recovery_authority_v1 import _verify, is_digest_v1
 from src.ops.instrument_card_stream_v1 import plain
-from scripts.ops.offline_flat_paper_v1 import accounting_decimal_context_v1
+from scripts.ops.offline_flat_paper_v1 import (
+    accounting_decimal_context_v1,
+    paired_delta,
+    paired_margin,
+)
 
 ROLES = ("mandate", "producer", "reviewer")
 ARMS = ("wait", "before", "after")
@@ -463,6 +466,14 @@ def _check_development(root, proof, keys):
         points, _ = _points(path, end["body"])
         o = order["order"]
         name = o["session"]
+        if "population" in proof:
+            require(
+                proof["plan"] == o["plan"]
+                and proof["population"] == [o["source"], o["lane"], o["keys"]]
+                and o["development"] is None
+                and o["authority"] == "NONE",
+                "LINEAGE",
+            )
         require(item["session"] == name and points[0]["lane"] == o["lane"], "TRAINING_SOURCE")
         plan = checked(root / "plan.json", o["plan"])
         receipt, _ = originals.observation_from_points(plan, name, points)
@@ -518,6 +529,27 @@ def develop(root, plan_key, batches):
     return evidence
 
 
+def check_lineage(root, plan, development, release, versions):
+    """Match the full signed calendar to the two independently reconstructed models."""
+    order = release.order
+    proof = checked(root / (development + ".lineage"), order["lineage"])
+    history = proof["history"]
+    require(
+        proof["authority"] == "NONE"
+        and proof["plan"] == order["plan"] == digest(plan)
+        and proof["development"] == order["development"] == development
+        and proof["population"] == [order["source"], order["lane"], order["keys"]]
+        and proof["versions"] == [m["version"] for m in versions]
+        and digest(proof["estimates"]) == digest([m["versions"][-1] for m in versions])
+        and [row["session"] for row in history] == plan["development"]
+        and digest([row["row"] for row in history if row["row"] is not None])
+        == digest(versions[1]["rows"]),
+        "LINEAGE",
+    )
+    _check_development(root, proof, release.keys)
+    return proof
+
+
 def drive(root, plan_key, development, name, packets, *, release, assignments, arm):
     """Read each packet only when the previous evaluation has been persisted."""
     from scripts.ops import offline_paper_cycle_v1 as cycle
@@ -533,17 +565,8 @@ def drive(root, plan_key, development, name, packets, *, release, assignments, a
         and (assignments or o["source"] == "FIXTURE"),
         "RELEASE",
     )
-    proof = checked(root / (development + ".lineage"), o["lineage"])
     a, b = originals.models(root, plan_key, development)
-    require(
-        proof["plan"] == plan_key
-        and proof["development"] == development
-        and proof["versions"] == [a["version"], b["version"]]
-        and proof["estimates"] == [m["versions"][-1] for m in (a, b)]
-        and proof["population"] == [o["source"], o["lane"], o["keys"]],
-        "LINEAGE",
-    )
-    _check_development(root, proof, release.keys)
+    check_lineage(root, plan, development, release, (a, b))
     version = dict(wait=None, before=a["version"], after=b["version"])[arm]
     if assignments:
         from src.ops.ranked_slot_run_source_v1 import (
@@ -782,11 +805,57 @@ def _points(path, body):
     return points[::-1], packet["received"]
 
 
+def _phase(plan, phase, sessions):
+    """Keep both paired baselines on the same eligible sessions, in calendar order."""
+    deltas = {"before": [], "wait": []}
+    reasons = []
+    included = []
+    for name in plan[phase]:
+        arms = sessions[name]["arms"]
+        problems = [name + ":" + arm + ":" + p for arm in ARMS for p in arms[arm]["problems"]]
+        if not all(arms[k]["forecasts"] for k in ("before", "after")):
+            problems.append(name + ":NO_FORECAST")
+        reasons.extend(problems)
+        if D(arms["after"]["drawdown"]) > D(plan["max_drawdown"]):
+            # A risk breach blocks the proposal but must not remove a losing observation.
+            reasons.append(name + ":DRAWDOWN")
+        if problems:
+            continue
+        included.append(name)
+        for key in deltas:
+            deltas[key].append(paired_delta(arms["after"]["net"], arms[key]["net"]))
+    stats = {}
+    for key, values in deltas.items():
+        if len(values) < 2:
+            reasons.append(key + ":COVERAGE")
+            continue
+        stats[key] = dict(n=len(values), **paired_margin(values, plan))
+        if not stats[key]["above_minimum"]:
+            reasons.append(key + ":MARGIN")
+    return dict(
+        planned=plan[phase],
+        included=included,
+        deltas={k: list(map(str, v)) for k, v in deltas.items()},
+        stats=stats,
+        reasons=reasons,
+    )
+
+
 @accounting_decimal_context_v1()
-def compare(root, plan_key, development, releases, results):
-    """Compare actual E4 accounts. Reference and replication are separate calendars."""
+def _comparison(root, plan_key, development, releases, results):
+    """Reconstruct the report from the signed inputs without publishing it."""
     originals.workspace(root)
     plan = checked(root / "plan.json", plan_key)
+    originals.check_design(
+        plan["revision"],
+        plan["development"],
+        plan["comparison"],
+        plan["replication"],
+        D(plan["minimum_delta"]),
+        D(plan["max_drawdown"]),
+        D(plan["uncertainty"]),
+        D(plan["limit"]),
+    )
     versions = originals.models(root, plan_key, development)
     names = plan["comparison"] + plan["replication"]
     require(set(releases) == set(results) == set(names), "INVENTORY")
@@ -794,17 +863,11 @@ def compare(root, plan_key, development, releases, results):
     sessions = {}
     phases = {}
     for phase in ("comparison", "replication"):
-        deltas = {"before": [], "wait": []}
-        reasons = []
         for name in plan[phase]:
             release = releases[name]
             order = release.verify(plan, name)
-            proof = checked(root / (development + ".lineage"), order["lineage"])
-            require(
-                proof["population"] == [order["source"], order["lane"], order["keys"]], "POPULATION"
-            )
-            _check_development(root, proof, release.keys)
-            require(order["development"] == development and set(results[name]) == set(ARMS), "ARMS")
+            proof = check_lineage(root, plan, development, release, versions)
+            require(set(results[name]) == set(ARMS), "ARMS")
             events = {}
             arms = {}
             closure = None
@@ -812,7 +875,6 @@ def compare(root, plan_key, development, releases, results):
                 events[arm], c, arms[arm] = _read_arm(root, results[name][arm], arm, order, version)
                 require(closure is None or c == closure, "UNEQUAL_TAPE")
                 closure = c
-                reasons.extend(name + ":" + arm + ":" + p for p in arms[arm]["problems"])
             first = audit_capture(root, release, plan, closure, events["wait"])
             require(last < first and last < events["wait"][0]["point"]["event"], "OVERLAP")
             last = closure["end"]
@@ -826,28 +888,29 @@ def compare(root, plan_key, development, releases, results):
                     "ESTIMATE",
                 )
             effect = _contrast(events["before"], events["after"])
-            sessions[name] = dict(arms=arms, contrast=effect, tape=closure["tape"])
-            if not all(arms[k]["forecasts"] for k in ("before", "after")):
-                reasons.append(name + ":NO_FORECAST")
-            if D(arms["after"]["drawdown"]) > D(plan["max_drawdown"]):
-                reasons.append(name + ":DRAWDOWN")
-            if not any(a["problems"] for a in arms.values()):
-                for key in deltas:
-                    deltas[key].append(D(arms["after"]["net"]) - D(arms[key]["net"]))
-        stats = {}
-        for key, values in deltas.items():
-            if len(values) < 2:
-                reasons.append(key + ":COVERAGE")
-                continue
-            error = stdev(values) / D(len(values)).sqrt()
-            lower = mean(values) - D(plan["uncertainty"]) * error
-            stats[key] = dict(
-                n=len(values), mean=str(mean(values)), standard_error=str(error), lower=str(lower)
+            require(
+                all(
+                    row["account"]["contract"]["quote_currency"] == plan["quote"]
+                    and row["account"]["contract"] == row["point"]["contract"]
+                    for rows in events.values()
+                    for row in rows
+                ),
+                "ACCOUNT_CONTRACT",
             )
-            if lower <= D(plan["minimum_delta"]):
-                reasons.append(key + ":MARGIN")
-        phases[phase] = dict(stats=stats, reasons=reasons)
-    report = dict(
+            sessions[name] = dict(
+                arms=arms,
+                contrast=effect,
+                tape=closure["tape"],
+                order=digest(order),
+                first=first,
+                end=last,
+                phase=phase,
+            )
+        phases[phase] = _phase(plan, phase, sessions)
+    return dict(
+        lineage=digest(proof),
+        versions=proof["versions"],
+        criteria={k: plan[k] for k in ("minimum_delta", "max_drawdown", "uncertainty")},
         source=proof["population"][0],
         quote=plan["quote"],
         plan=plan_key,
@@ -859,5 +922,21 @@ def compare(root, plan_key, development, releases, results):
         proposal_only=all(not v["reasons"] for v in phases.values()),
         authority="NONE",
     )
+
+
+def compare(root, plan_key, development, releases, results):
+    """Compare actual E4 accounts. Reference and replication are separate calendars."""
+    report = _comparison(root, plan_key, development, releases, results)
     retain(root / (digest(report) + ".comparison"), report)
+    return report
+
+
+def read_comparison(root, key, *, plan_key, development, releases, results):
+    """Require the original pinned report and recheck both phases without repairing files."""
+    originals.workspace(root)
+    require(is_digest_v1(key), "COMPARISON")
+    report = checked(root / (key + ".comparison"), key)
+    with originals.verify_existing():
+        expected = _comparison(root, plan_key, development, releases, results)
+    require(digest(expected) == key, "COMPARISON")
     return report

@@ -36,16 +36,8 @@ def load_model(root, plan_key, plan, release):
     require(o["arm"] in ("before", "after"), "ARM")
     key = o["development"]
     a, b = models(root, plan_key, key)
-    proof = checked(root / (key + ".lineage"), o["lineage"])
-    require(
-        proof["plan"] == plan_key
-        and proof["development"] == key
-        and proof["versions"] == [a["version"], b["version"]]
-        and proof["population"] == ["PUBLIC", o["lane"], o["keys"]]
-        and [row["session"] for row in proof["history"]] == plan["development"],
-        "HISTORY",
-    )
-    study._check_development(root, proof, release.keys)
+    require(o["source"] == "PUBLIC", "HISTORY")
+    study.check_lineage(root, plan, key, release, (a, b))
     result = a if o["arm"] == "before" else b
     require(result["version"] == o["model"], "MODEL")
     return result

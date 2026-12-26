@@ -1,11 +1,11 @@
 """Isolated Paper comparison. Replay from the original prefix, never resume a mutable host."""
 
 from dataclasses import replace
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from statistics import mean, stdev
+from fractions import Fraction
 
 from scripts.ops.offline_flat_originals_v1 import (
     checked,
@@ -372,10 +372,21 @@ def replay(root, plan_key, development, name, samples, *, trusted):
     )
     versions = models(root, plan_key, development)
     require(all(v["plan"] == plan["target"] for v in versions), "PLAN")
+    return _replay_arms(root, plan_key, development, name, samples, trusted, plan, versions)
+
+
+@accounting_decimal_context_v1()
+def _replay_arms(
+    root, plan_key, development, name, samples, trusted, plan, versions, *, journal=None
+):
+    """Shared accounting for an already admitted calendar and its exact model pair."""
+    publish = journal.publish if journal else retain
+    workspace(root)
+    require(samples and tape_key(name, samples) == trusted, "HOLDOUT")
     address = root / name
     require(address.resolve() == address and address.parent == root, "ROOT")
     previous = None
-    parent = retain(
+    parent = publish(
         address / "session.json",
         dict(plan=plan_key, development=development, session=name, tape=trusted, authority="NONE"),
     )
@@ -393,21 +404,21 @@ def replay(root, plan_key, development, name, samples, *, trusted):
                 arm.measure(sample)
             proposals = {k: a.step(sample, source) for k, a in arms.items()}
             proposals = {
-                k: project(address / f"{i}.{k}.owner", row, fill)
+                k: project(address / f"{i}.{k}.owner", row, fill, journal=journal)
                 for k, (row, fill) in proposals.items()
             }
             rows = {
                 k: dict(**row, fill=fill.to_dict() if fill else None)
                 for k, (row, fill) in proposals.items()
             }
-            decision = retain(
+            decision = publish(
                 address / f"{i}.decision", dict(parent=parent, sample=sample.evidence(), arms=rows)
             )
             states = {k: a.apply(*proposals[k], m, source) for k, a in arms.items()}
-            parent = retain(address / f"{i}.account", dict(decision=decision, states=states))
+            parent = publish(address / f"{i}.account", dict(decision=decision, states=states))
             previous = sample
         reports = {k: a.report() for k, a in arms.items()}
-    return retain(
+    return publish(
         address / "result.json",
         dict(
             plan=plan_key,
@@ -421,6 +432,42 @@ def replay(root, plan_key, development, name, samples, *, trusted):
             arms=reports,
             authority="NONE",
         ),
+    )
+
+
+def paired_delta(after, reference):
+    """Align the two booked quote amounts before subtracting, including a carry digit."""
+    a, b = D(after), D(reference)
+    require(a.is_finite() and b.is_finite(), "AMOUNT")
+    with localcontext() as ctx:
+        ctx.prec = (
+            max(a.adjusted(), b.adjusted()) - min(a.as_tuple().exponent, b.as_tuple().exponent) + 2
+        )
+        return a - b
+
+
+def paired_margin(values, plan):
+    """Compare mean minus uncertainty times standard error strictly to the minimum."""
+    n = len(values)
+    factor, minimum = D(plan["uncertainty"]), D(plan["minimum_delta"])
+    require(
+        n >= 2 and factor.is_finite() and factor > 0 and minimum.is_finite() and minimum >= 0,
+        "DESIGN",
+    )
+    exact = [Fraction(x) for x in values]
+    average = sum(exact) / n
+    variance_of_mean = sum((x - average) ** 2 for x in exact) / (n * (n - 1))
+    # Compare before rounding either square root. Squaring preserves the strict
+    # ordering only after ruling out zero and negative headroom.
+    headroom = average - Fraction(minimum)
+    passed = headroom > 0 and headroom**2 > Fraction(factor) ** 2 * variance_of_mean
+    with localcontext() as ctx:
+        ctx.prec *= 2
+        center = D(average.numerator) / D(average.denominator)
+        error = (D(variance_of_mean.numerator) / D(variance_of_mean.denominator)).sqrt()
+        lower = center - factor * error
+    return dict(
+        mean=str(+center), standard_error=str(+error), lower=str(+lower), above_minimum=passed
     )
 
 
@@ -483,21 +530,14 @@ def evaluate(root, plan_key, development, results):
             if D(arms["after"]["drawdown"]) > D(plan["max_drawdown"]):
                 reasons.append(name + ":DRAWDOWN")
             for k, values in deltas.items():
-                values.append(D(arms["after"]["net"]) - D(arms[k]["net"]))
+                values.append(paired_delta(arms["after"]["net"], arms[k]["net"]))
         stats = {}
         for k, values in deltas.items():
             if len(values) < 2:
                 reasons.append(k + ":COVERAGE")
                 continue
-            error = stdev(values) / D(len(values)).sqrt()
-            lower = mean(values) - D(plan["uncertainty"]) * error
-            stats[k] = dict(
-                count=len(values),
-                mean=str(mean(values)),
-                standard_error=str(error),
-                lower=str(lower),
-            )
-            if lower <= D(plan["minimum_delta"]):
+            stats[k] = dict(count=len(values), **paired_margin(values, plan))
+            if not stats[k]["above_minimum"]:
                 reasons.append(k + ":MARGIN")
         phases[phase] = dict(stats=stats, reasons=reasons)
     return dict(
@@ -511,7 +551,7 @@ def evaluate(root, plan_key, development, results):
     )
 
 
-def project(path, row, fill):
+def project(path, row, fill, *, journal=None):
     """Retain the first owner's output verbatim. Compare economic content across fresh replay seals."""
     if "attempts" not in row:
         return row, fill
@@ -529,10 +569,15 @@ def project(path, row, fill):
         )
 
     actual = dict(row=row, fill=fill.to_dict() if fill else None)
-    if not path.exists():
-        retain(path, actual)
-    first = study.read_v1(path)
+    if journal:
+        first = journal.owner(path, actual)
+    else:
+        if not path.exists():
+            retain(path, actual)
+        first = study.read_v1(path)
     require(terms(first) == terms(actual), "REPLAY_DRIFT")
+    if journal:
+        journal.publish(path, first)
     if fill:
         fill = replace(fill, fill_id=first["fill"]["fill_id"])
     return dict(first["row"], owner=digest(first)), fill

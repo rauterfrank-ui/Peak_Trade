@@ -48,7 +48,12 @@ def test_serve_rechecks_stop_without_exiting(env, approved, monkeypatch, capsys)
 
     monkeypatch.setattr(cli, "preflight", preflight)
     monkeypatch.setattr(cli, "poll", lambda *a: seen.append("poll"))
-    monkeypatch.setattr(cli.time, "sleep", sleep, raising=False)
+    # The receiver owns the idle wait. Keep the actual wait logic and
+    # substitute only its clock, without changing sleep for other modules.
+    from scripts.ops.autonomy_control_v1 import empfang
+
+    monkeypatch.setattr(env.clock, "sleep", sleep, raising=False)
+    monkeypatch.setattr(empfang, "time", env.clock)
     with pytest.raises(KeyboardInterrupt):
         cli.main(
             [
