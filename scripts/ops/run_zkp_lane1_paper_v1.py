@@ -1613,6 +1613,10 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
             ).strip()
             if standalone_lane and ranked_config["n5_source"]["repository_sha"] != revision:
                 raise ValueError(f"{scope}_PAPER_PREPARATION_REVISION_CHANGED")
+            if standalone_lane:
+                from src.ops.independent_slot_occupancy_v1 import occupy
+
+                resources.enter_context(occupy(int(standalone_lane[-1]), slot.native_id))
             funding_reader = None
             if (
                 ranked_config

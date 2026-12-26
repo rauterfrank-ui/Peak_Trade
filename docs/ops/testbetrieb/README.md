@@ -6,6 +6,12 @@ Die Testphase umfasst Testnet, Paper-Test und Shadow-Test. Eine Abnahme ist an d
 
 Der Operator wählt den Slot und den Startzeitpunkt für jede Sitzung einzeln. Jeder Einstieg prüft seine eigenen Quellen und Freigaben. Mehrere Einzelaufträge dürfen sich zeitlich überschneiden. Der Start eines Slots löst keinen anderen aus.
 
+Die aktualisierten Einzelstarter gleichen auf demselben Rechner und unter demselben macOS-Benutzer die vollständige OKX-Kontraktkennung auch über verschiedene Arbeitskopien hinweg ab. Zwei Laufzeiten desselben Basiswerts bleiben verschiedene Kontrakte. Bei einer neuen Vorbereitung überspringen Shadow und Paper einen belegten Kontrakt in der gültigen Rangliste. Die Ersatzwahl erhält eine eigene geprüfte N5-Zuordnung. Die ursprüngliche Frist wird dabei nicht verlängert. Slot 3 schließt belegte Kontrakte vor der Demo-Eignungsprüfung aus. Die Demo-Freigaben bleiben unverändert.
+
+Beim Start und bei der Wiederaufnahme prüft der Starter die Belegung erneut. Ist der vorbereitete Kontrakt inzwischen vergeben, startet keine zweite Sitzung damit. Eine bereits gebundene Sitzung wechselt das Instrument nicht. Eine neue Auswahl erfordert eine neue Vorbereitung. Die Prozesssperre endet mit dem letzten zugehörigen Dateideskriptor. Sie sagt nichts über den Abschluss offener Demo-Positionen aus. Für diese gelten weiterhin die Testnet-Prüfungen.
+
+Beim Versionswechsel die laufenden Sitzungen des alten Stands auslaufen lassen, bevor Einzelstarts mit der neuen Version beginnen. Alte Prozesse melden ihre Belegung nicht rückwirkend. Die Sperrdateien während des Betriebs unverändert lassen.
+
 - **Slot 1 · Shadow.** Der [Einzelstarter](../../../scripts/ops/shadow_slot1_single_run_v1/controller.py) bietet Vorbereitung, Start, Status und Stopp für den eigenen Sitzungsordner. Die vorbereitete Beobachtung läuft 120 Minuten.
 - **Slot 2 · Paper.** Der [Paper-Einstieg](../../../scripts/ops/slot2_paper_v1.py) bindet das veröffentlichte Instrument an das virtuelle Konto. Beim Start bestimmt `--duration-seconds` das Sitzungsfenster.
 - **Slot 3 · BTC-Demo/Testnet.** Der [Demo-Host](../../../scripts/ops/run_btc_demo_bounded_host_v1.py) prüft seine Konfiguration separat. Zur Ausführung braucht er den ausdrücklichen, sitzungsgebundenen Operator-Startbeleg.

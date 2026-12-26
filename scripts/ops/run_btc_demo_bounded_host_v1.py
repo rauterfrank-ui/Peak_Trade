@@ -178,7 +178,10 @@ def main(argv=None):
         Path(config["testnet_root"]) / "testnet-state/budget-owner/owner/reservations.sqlite3"
     ).is_file():
         start.validate_v1(config=config, now_unix=time.time())
-    with macos_demo_signer_v1(config) as handle:
+    from src.ops.independent_slot_occupancy_v1 import occupy
+
+    bound = configured_demo_bound_v1(config)
+    with occupy(3, bound.venue_native_id), macos_demo_signer_v1(config) as handle:
         runtime = BtcDemoRuntimeV1(config=config, signing_handle=handle)
         if args.funding_websocket:
             runtime.funding_websocket = True

@@ -152,10 +152,37 @@ def prepare(check, *, folder=None, evidence_base=None):
 
 
 def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
-    source = cfg["paper_entry_admission"]
-    lane, session = cfg["lane"], cfg["session_id"]
     admission = read_paper_entry_admission_v1(cfg, origin)
     admission.require_current_v1(time())
+    # Only the standalone Paper starters use the session state directly for
+    # a global assignment. Scheduled generations already carry a fixed digest.
+    if origin.global_assignment and binding_state == state and cfg["lane"] in ("LANE_2", "LANE_5"):
+        from scripts.ops.independent_slot_selection_v1 import available_config
+
+        candidate = dict(cfg)
+        source = candidate.pop("paper_entry_admission")
+        selected = available_config(candidate, now=time())
+        if selected is not candidate:
+            origin, slot = read_ranked_paper_slot_v1(selected)
+            cfg = dict(
+                selected,
+                paper_entry_admission=dict(
+                    source,
+                    occupancy=origin.reference(),
+                    selection_root=str(origin.selection_root),
+                    selection_digest=origin.selection.integrity_digest,
+                ),
+            )
+            admission = read_paper_entry_admission_v1(cfg, origin)
+            admission.require_current_v1(time())
+    return _bind_verified_paper_entry(
+        cfg, origin, slot, admission, target=target, state=state, binding_state=binding_state
+    )
+
+
+def _bind_verified_paper_entry(cfg, origin, slot, admission, *, target, state, binding_state):
+    source = cfg["paper_entry_admission"]
+    lane, session = cfg["lane"], cfg["session_id"]
     # Bind an explicit request to exactly one standalone prepare. Start and
     # resume use only the immutable profile, never a process-wide preference.
     requested = os.environ.get("PT_INDEPENDENT_PAPER_FUNDING_WS_SESSION")

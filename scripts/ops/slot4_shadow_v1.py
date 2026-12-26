@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from time import time
 
+from scripts.ops.independent_slot_selection_v1 import available_config
+from src.ops.independent_slot_occupancy_v1 import occupy
 from scripts.ops import prepared_five_slot_run_v1 as runner
 from src.ops.shadow_slot4_market_binding_v1 import valid_session
 from scripts.ops.ranked_start_companion_v1 import RankedStartCompanion
@@ -54,6 +56,7 @@ def start(
         revision=code.git_sha,
         **sources,
     )
+    cfg = available_config(cfg, now=time())
     if expected_config_digest is not None and canonical_digest_v1(cfg) != expected_config_digest:
         raise ValueError("SLOT4_SCHEDULED_PUBLICATION_CHANGED")
     assignment = read_ranked_run_slot_v1(cfg)
@@ -72,6 +75,24 @@ def start(
         read_ranked_run_slot_v1(cfg).prepared_slot4_session == root.name,
         "SLOT4_PREPARED_POSITION_BINDING_MISMATCH",
     )
+    with occupy(4, cfg["native_instrument_id"]) as lease:
+        return _observe(
+            root,
+            cfg,
+            code,
+            duration,
+            operator,
+            approval,
+            with_restart,
+            websocket,
+            funding_websocket,
+            lease,
+        )
+
+
+def _observe(
+    root, cfg, code, duration, operator, approval, with_restart, websocket, funding_websocket, lease
+):
     root.mkdir(mode=0o700)
     profile = root / "slot-gebunden.json"
     immutable_json_v1(profile, cfg)
@@ -133,6 +154,7 @@ def start(
         runner.command(producer["module"], producer["arguments"], producer["mode"]),
         cwd=runner.REPO,
         env={**os.environ, "GIT_WORK_TREE": str(runner.REPO), REAL_NETWORK_ENV: "1"},
+        pass_fds=(lease,),
         check=False,
     ).returncode
 
