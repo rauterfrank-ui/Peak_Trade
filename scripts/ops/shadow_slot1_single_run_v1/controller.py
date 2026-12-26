@@ -16,6 +16,8 @@ from time import sleep, time
 from types import SimpleNamespace
 from uuid import uuid4
 
+from scripts.ops.independent_slot_selection_v1 import available_config
+from src.ops.independent_slot_occupancy_v1 import occupy
 from scripts.ops import prepared_five_slot_run_v1 as runner
 from scripts.ops import run_i17_shadow_learning_companion_v1 as observer
 from scripts.ops.ranked_start_companion_v1 import RankedStartCompanion, invoke
@@ -48,6 +50,7 @@ def prepare_folder(folder, source, session):
     config.update(
         session_id=session, shadow_entry_cost_limit_usdc="25", independent_shadow_cycle=True
     )
+    config = available_config(config)
     assignment = read_ranked_run_slot_v1(config)
     runner.require(assignment.independent_shadow_session == session, "SLOT1_PREPARATION_CHANGED")
     seed = seed_record(config, assignment)
@@ -294,7 +297,11 @@ class Slot1Control:
             from src.ops.shadow_slot1_ws_v1 import require_ws_environment
 
             require_ws_environment()
-        with exclusive_v1(self.control / "start.lock"), self._record_failure():
+        with (
+            exclusive_v1(self.control / "start.lock"),
+            self._record_failure(),
+            occupy(1, self.config["native_instrument_id"]),
+        ):
             runner.require(
                 not self.state.exists() and not self.stop_path.exists(),
                 "SLOT1_NEW_SESSION_REQUIRED",

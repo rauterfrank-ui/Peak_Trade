@@ -2086,6 +2086,22 @@ SHADOW_FUNDING_REFRESH_DELTAS = {
 }
 
 
+INDEPENDENT_OCCUPANCY_DELTAS = {
+    "scripts/ops/inspect_slot3_demo_nomination_v1.py": (
+        "044cebf0d685c0090bec18e0ddb5998abb501df83054b6df9e3f8e8d3a651d95",
+        "e208f066bc5770e35babb6e17d151d1fa839610b97ec2eb5c01a2b5784463ffd",
+    ),
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "f58929245c57250542cb5ec0ca8f10c3f181356be0515fb6d72e3c8cc62a3d10",
+        "df953bb6ea49a60100ec230e93360ed9993d1591b1201314fd05391f401c7b77",
+    ),
+    "src/ops/independent_slot_occupancy_v1.py": (
+        None,
+        "7dbe0bb746e120702f03928117726dd7ab42a468aaf15df3ffad777a6fbfeb2c",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
@@ -2312,6 +2328,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
         for path, (_, after) in SHADOW_FUNDING_REFRESH_DELTAS.items()
     ):
         parent = _exact_double_play_successor(parent, SHADOW_FUNDING_REFRESH_DELTAS)
+    if any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in INDEPENDENT_OCCUPANCY_DELTAS.items()
+    ):
+        if full_inventory:
+            for path, (before, _) in INDEPENDENT_OCCUPANCY_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, INDEPENDENT_OCCUPANCY_DELTAS)
     return parent
 
 

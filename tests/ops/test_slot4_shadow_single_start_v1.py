@@ -89,7 +89,17 @@ def test_start_slot4_from_published_lane_alone(
     monkeypatch.setattr(cli, "time", SimpleNamespace(time=lambda: solo.time()))
     monkeypatch.setattr(companion, "invoke", offline)
     authorize = Mock(side_effect=issue)
-    launch = Mock(return_value=SimpleNamespace(returncode=0))
+
+    def dispatch(*args, pass_fds, **kwargs):
+        import os
+        from src.ops import independent_slot_occupancy_v1 as leases
+
+        (claim,) = pass_fds
+        assert os.path.samestat(os.fstat(claim), (leases._root() / "4").stat())
+        assert leases.active_contracts() == {4: "LINK-USDT-SWAP"}
+        return SimpleNamespace(returncode=0)
+
+    launch = Mock(side_effect=dispatch)
     monkeypatch.setattr(solo.RankedStartCompanion, "authorize_shadow", authorize)
     monkeypatch.setattr(solo.subprocess, "run", launch)
     root = folder / "einzel-4"
@@ -143,6 +153,8 @@ def test_start_slot4_from_published_lane_alone(
         from src.ops import shadow_slot1_market_worker_v1 as w1, shadow_slot1_funding_ws_v1 as f1
         from src.ops import shadow_slot4_market_worker_v1 as w4, shadow_slot4_funding_ws_v1 as f4
 
+        from src.ops import independent_funding_ws_v1 as continuous
+
         opened = []
 
         def inspect_host(**kw):
@@ -150,20 +162,27 @@ def test_start_slot4_from_published_lane_alone(
             assert one.current_stream() is None
             assert w1._ACTIVE.get() is f1._ACTIVE.get() is None
             worker = w4._ACTIVE.get()
-            probe = f4._ACTIVE.get()
+            assert f4._ACTIVE.get() is None
+            active = continuous._shadow.get()
             assert worker.process is None and not worker.closed
             assert worker.bound.session == kw["prereg"].session_id == root.name
             assert worker.bound.assignment.prepared_slot4_session == root.name
             assert worker.identity[-1] == profile["native_instrument_id"]
             assert (client is not None) == websocket
-            assert (probe is not None) == funding
+            assert (active is not None) == funding
             if client:
                 assert client.bound is worker.bound and client.thread is None
                 assert client.native == profile["native_instrument_id"]
-            if probe:
-                assert probe.bound is worker.bound and probe.thread is None
-                assert probe.path == kw["evidence_root"].parent / "shadow4-funding-ws.json"
-            opened.append((client, worker, probe))
+            feed = None
+            if active:
+                bound, feed = active
+                assert bound is worker.bound
+                assert feed.thread is None and not feed.stop.is_set()
+                assert feed.identity["session"] == root.name
+                assert feed.identity["lane"] == "LANE_4"
+                assert feed.identity["native"] == profile["native_instrument_id"]
+                assert feed.identity["revision"] == revision
+            opened.append((client, worker, feed))
             return SimpleNamespace(ok=True, to_dict=lambda: {})
 
         monkeypatch.setattr(observer, "run_productive_wallclock_session_v1", inspect_host)
@@ -171,13 +190,14 @@ def test_start_slot4_from_published_lane_alone(
         assert observer.main([*args[3:], "--restart-worker", "original"]) == 2
         assert not opened
         assert observer.main(args[3:]) == 0
-        ((client, worker, probe),) = opened
+        ((client, worker, feed),) = opened
         assert worker.closed and worker.process is None
         assert w4._ACTIVE.get() is f4._ACTIVE.get() is four.current_stream() is None
         if client:
             assert client.closed
-        if probe:
-            assert json.loads(probe.path.read_bytes())["status"] == "NO_CAPTURE"
+        assert continuous._shadow.get() is None
+        if feed:
+            assert feed.stop.is_set() and feed.current is None and feed.thread is None
             assert observer.main([a for a in args[3:] if a != "--slot4-market-worker"]) == 2
             assert len(opened) == 1
     if with_restart:

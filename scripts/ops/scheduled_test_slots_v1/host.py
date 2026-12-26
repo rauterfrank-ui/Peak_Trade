@@ -14,6 +14,7 @@ import subprocess
 import time
 from time import monotonic_ns
 
+from scripts.ops.independent_slot_selection_v1 import available_config
 from scripts.ops.report_paper_shadow_247_preflight_status import (
     build_paper_shadow_247_preflight_status,
 )
@@ -143,7 +144,9 @@ def selection(run, slot, sources):
     )
     if slot == 5:
         template["independent_slot5_session"] = run.session(slot)
-    cfg = current_global_run_config_v1(template, revision=run.sha, **sources)
+    cfg = available_config(
+        current_global_run_config_v1(template, revision=run.sha, **sources), now=time.time()
+    )
     if slot in (2, 5):
         assignment, _ = read_ranked_paper_slot_v1(cfg)
     else:

@@ -117,6 +117,14 @@ def main():
         for s in topology["slots"]
         if s["lane_id"] != "LANE_3" and s["occupancy"] == "OCCUPIED"
     }
+    from src.ops.independent_slot_occupancy_v1 import active_contracts
+
+    busy = set(active_contracts().values())
+    occupied.update(
+        item.canonical_instrument_id
+        for item in universe.snapshot.instruments
+        if item.venue_native_inst_id.upper() in busy
+    )
     config = validate_btc_demo_host_config_v1(json.loads(args.demo_config.read_bytes()))
     with macos_demo_signer_v1(config) as handle:
         reader = btc_demo_entry_reader_v1(signing_handle=handle)
