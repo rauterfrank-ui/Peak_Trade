@@ -8,6 +8,7 @@ from pathlib import Path
 from scripts.ops.offline_flat_originals_v1 import (
     checked,
     digest,
+    preview_outputs,
     retain,
     study,
     verify_existing,
@@ -34,8 +35,21 @@ def rehearsal(trust):
     return trust["receiver_sha256"] == rehearsal_receiver(manual.BASE / "receiver")
 
 
+def _scope(record, claim):
+    trust = record["trust"]
+    require(
+        rehearsal(trust)
+        and trust["batch"]["key"] == trust["calendar"]["development"][0]
+        and claim == dict(schedule=digest(record), generation=digest(trust), authority="NONE"),
+        "ACK_SCOPE",
+    )
+    for key in ("series", "supervisor"):
+        workspace(Path(trust[key]))
+
+
 def acknowledge(record, claim, *, existing=None):
     """Recover only the service receipt of an already published four-slot report."""
+    _scope(record, claim)
     trust = record["trust"]
     root = Path(trust["series"])
     supervisor_root = Path(trust["supervisor"])
@@ -44,14 +58,6 @@ def acknowledge(record, claim, *, existing=None):
     intent = supervisor_root / "review-intent.json"
     schedule = digest(record)
     generation = digest(trust)
-    require(
-        rehearsal(trust)
-        and trust["batch"]["key"] == trust["calendar"]["development"][0]
-        and claim == dict(schedule=schedule, generation=generation, authority="NONE"),
-        "ACK_SCOPE",
-    )
-    workspace(root)
-    workspace(supervisor_root)
     # Take the timer's own lock plus the stop and publication locks. Neither
     # a new timer nor a concurrent finalization can supply missing originals.
     with maintenance.locked(
@@ -103,6 +109,15 @@ def acknowledge(record, claim, *, existing=None):
                 checked(folder / "host.json", certificates[label])
         require(actual == pin and witnesses() == original, "ACK_CHANGED")
         checked(report, pin)
+        plan = supervisor_root / "review-plan.json"
+        published = supervisor_root / "review-published.json"
+        draft = supervisor_root / "review-draft.json"
+        if any(os.path.lexists(path) for path in (plan, draft, published)):
+            expected = _plan(record, inventory, original, certificates)
+            checked(plan, digest(expected))
+            checked(draft, digest(_publication(expected, pin)))
+            if os.path.lexists(published):
+                checked(published, digest(_publication(expected, pin)))
         receipt = dict(claim, status="REVIEW_CALLED", review=pin)
         if existing is not None:
             maintenance._file(result)
@@ -175,6 +190,9 @@ def exclude(record):
         missing = sorted(label for label, pin in hosts.items() if pin is None)
         if not missing:
             require(not os.path.lexists(target), "EXCLUDED")
+            supervisor_root = Path(trust["supervisor"])
+            require(not os.path.lexists(supervisor_root / "review-published.json"), "PUBLISHED")
+            retain(supervisor_root / "review-plan.json", _plan(record, inventory, handoff, hosts))
             return None
         maintenance.stopped()
         return retain(
@@ -192,3 +210,144 @@ def exclude(record):
                 learning=False,
             ),
         )
+
+
+def _plan(record, inventory, handoff, hosts):
+    return dict(
+        schema="solo.review.v1",
+        schedule=digest(record),
+        generation=digest(record["trust"]),
+        inventory=digest(inventory),
+        handoff=handoff,
+        certificates=hosts,
+        authority="NONE",
+        automatic_followup=False,
+    )
+
+
+def _publication(plan, pin):
+    return dict(plan=digest(plan), review=pin, authority="NONE")
+
+
+def _outputs(trust, captures):
+    for label in ("2", "5"):
+        folder = captures[label]
+        archive = folder.parents[1]
+        name = f"scheduled-{trust['batch']['run']}-s{label}"
+        yield folder / "end.json"
+        yield archive / (name + ".start")
+        yield archive / (name + ".observation")
+        yield folder / "export.json"
+    yield Path(trust["series"]) / "review.json"
+
+
+def finish(record, claim, *, restart):
+    """Complete only the immutable derivatives of the planned offline observation."""
+    _scope(record, claim)
+    trust = record["trust"]
+    root = Path(trust["series"])
+    directory = Path(trust["supervisor"])
+    plan = directory / "review-plan.json"
+    published = directory / "review-published.json"
+    intent = directory / "review-intent.json"
+    start = root / "review-started"
+    report = root / "review.json"
+    schedule = directory / "schedule.json"
+    # The normal callback already holds the schedule lock in supervisor.serve.
+    draft = directory / "review-draft.json"
+    held = [schedule] if restart else []
+    if os.path.lexists(intent):
+        held.append(intent)
+    with maintenance.locked(
+        *held,
+        plan,
+        directory / "service-claim.json",
+        directory / "handoff.json",
+        root / "batch.json",
+        root / "shutdown.json",
+    ) as locks:
+
+        def guard():
+            locks()
+            maintenance.stopped()
+            maintenance.ctl.idle()
+            require(
+                not any(
+                    os.path.lexists(p)
+                    for p in (
+                        root / "excluded.json",
+                        directory / "recovery-blocked.json",
+                        directory / "service-result.json",
+                        published,
+                        report,
+                    )
+                )
+                and supervisor._schedule(directory, claim["schedule"]) == record,
+                "REVIEW_BLOCKED",
+            )
+            checked(directory / "service-claim.json", digest(claim))
+            with verify_existing():
+                inventory, handoff, captures = _closed(record)
+            require(
+                study.read_v1(directory / "handoff.json")["schedule"] == claim["schedule"],
+                "HANDOFF",
+            )
+            hosts = {k: digest(study.read_v1(p / "host.json")) for k, p in captures.items()}
+            expected = _plan(record, inventory, handoff, hosts)
+            checked(plan, digest(expected))
+            return expected, tuple(_outputs(trust, captures))
+
+        expected, paths = guard()
+        witness = dict(generation=claim["generation"], authority="NONE")
+        if not os.path.lexists(intent):
+            # A crash can also precede the start directory or the second witness.
+            require(
+                restart and not any(os.path.lexists(p) for p in (*paths, draft)), "REVIEW_INTENT"
+            )
+            start.mkdir(mode=0o700, exist_ok=True)
+            workspace(start)
+            handover.ins._sync(root)
+            retain(intent, witness)
+
+        def check_start():
+            workspace(start)
+            checked(intent, digest(witness))
+
+        def compute():
+            return calendar.review(
+                trust,
+                expected["certificates"],
+                anchors=trust["keys"],
+                preview_pin=record["preflight"]["preview"],
+            )
+
+        check_start()
+        with preview_outputs(paths) as outputs:
+            pin = compute()
+        require(tuple(outputs) == paths and pin == digest(outputs[report]), "REVIEW_OUTPUTS")
+        # A previous attempt can only have published a contiguous prefix.
+        count = 0
+        for index, path in enumerate(paths):
+            if os.path.lexists(path):
+                require(index == count and path != report, "REVIEW_GAP")
+                checked(path, digest(outputs[path]))
+                count += 1
+        require(guard() == (expected, paths), "REVIEW_CHANGED")
+        check_start()
+        seal = _publication(expected, pin)
+        if count or os.path.lexists(draft):
+            checked(draft, digest(seal))
+        else:
+            retain(draft, seal)
+        for path in paths[count:-1]:
+            retain(path, outputs[path])
+        # Now require every file on disk except the report itself. A lost
+        # input during publication must not be hidden by the in-memory draft.
+        with preview_outputs([report]):
+            require(compute() == pin, "REVIEW_CHANGED")
+        require(guard() == (expected, paths), "REVIEW_CHANGED")
+        check_start()
+        checked(draft, digest(seal))
+        retain(report, outputs[report])
+        retain(published, seal)
+        return pin

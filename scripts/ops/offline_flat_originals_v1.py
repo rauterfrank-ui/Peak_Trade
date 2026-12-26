@@ -184,12 +184,32 @@ def verify_existing():
         _verify_existing.reset(token)
 
 
+_draft = ContextVar("offline_flat_draft", default=None)
+
+
+@contextmanager
+def preview_outputs(paths):
+    """Compute specified derivatives in memory. All other retains require originals."""
+    require(not _verify_existing.get() and _draft.get() is None, "PREVIEW")
+    outputs = {}
+    token = _draft.set((frozenset(paths), outputs))
+    try:
+        yield outputs
+    finally:
+        _draft.reset(token)
+
+
 def retain(path, value):
     if path.name == "plan.json":
         workspace(path.parent)
-    if _verify_existing.get():
+    draft = _draft.get()
+    if _verify_existing.get() or draft is not None:
         pin = digest(value)
-        checked(path, pin)
+        if not _verify_existing.get() and path in draft[0]:
+            require(path not in draft[1], "DUPLICATE_OUTPUT")
+            draft[1][path] = value
+        else:
+            checked(path, pin)
         return pin
     study.publish_v1(path, value)
     require(study.read_v1(path) == value, "READBACK")
@@ -197,7 +217,11 @@ def retain(path, value):
 
 
 def checked(path, anchor):
-    value = study.read_v1(path)
+    draft = _draft.get()
+    if not _verify_existing.get() and draft is not None and path in draft[1]:
+        value = draft[1][path]
+    else:
+        value = study.read_v1(path)
     require(digest(value) == anchor, "ANCHOR")
     return value
 

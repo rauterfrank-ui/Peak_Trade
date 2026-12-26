@@ -457,3 +457,64 @@ keine gemeinsame Transaktion über alle Dateien und das Journal.
 Ein erfolgreicher Wiederaufruf bestätigt die frühere Auswertung.
 Er startet weder einen neuen Termin noch Training, Testnet oder Live.
 Die Probe installiert keinen Dienst und belegt keinen Rechnerneustart.
+
+## Etappe 7 · Eine unterbrochene Auswertung automatisch abschließen
+
+Für neue isolierte Einpersonenversuche am ersten Entwicklungstermin
+gilt eine eng begrenzte Ergänzung zur Regel aus Etappe 6. Fehlt der
+Bericht, darf der Dienst die begonnene Auswertung fortsetzen, wenn ihr
+Prüfplan und die Originale noch nachweisbar sind. Für Altbestände ohne
+Prüfplan gilt bei bereits gesetzter Prüfabsicht die bisherige Sperre.
+
+### Vor dem ersten Auswertungsschritt
+
+Nach der bestätigten Abschaltung prüft der Dienst weiterhin zuerst,
+ob ein Ausschluss wegen fehlender Bescheinigungen erforderlich ist.
+Sind beide vorhanden, bindet er in `review-plan.json` den Termin, die
+Generation, das abgeschlossene Inventar, die Übergabe und die Prüfsummen
+beider Bescheinigungen. Der Plan liegt vor der Startmarke und der
+Prüfabsicht vor. Der Dienst darf einen Abbruch zwischen diesen Schritten
+nur fortsetzen, solange weder Entwurf noch Auswertungsergebnisse vorliegen.
+
+### Berechnung und Wiederaufnahme
+
+Der [Zeitdienst](../../../scripts/ops/paper_evidence_v1/service.py) nutzt
+bei einem Neustart und beim Wiederaufruf nach der Anmeldung dieselbe
+[Abschlussprüfung](../../../scripts/ops/solo_paper_v1/settlement.py).
+Vor einer Fortsetzung müssen der Stillstand, das freie Journal, die
+Zuordnung zur ursprünglichen Übergabe und die Sperren bestätigt sein.
+Der Neustart erwirbt die Terminsperre selbst. Im regulären Aufruf hält
+sie bereits der Wächter.
+
+1. Der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py)
+   berechnet beide Shadow-Fenster und die beiden Paper-Beobachtungen.
+   Die [Vorschau](../../../scripts/ops/offline_flat_originals_v1.py)
+   sammelt ausschließlich die neun vorgesehenen Ergebnisse im Speicher.
+   Alle übrigen Schreibaufrufe müssen bereits vorhandene Belege bestätigen.
+   Eine verschachtelte Nur-Lese-Prüfung liest weiterhin von der Platte.
+2. Der Dienst bindet die Prüfsumme des erwarteten Berichts an den Plan
+   in `review-draft.json`. Je Paper-Slot folgen der signierte Abschluss
+   aus der vorhandenen Bescheinigung, der Beobachtungsbeginn, die
+   abgeleitete Beobachtung und ihr Export. Slot 2 kommt vor Slot 5.
+   Bereits gespeicherte Teile müssen lückenlos ab dem ersten Ergebnis
+   vorliegen und mit der erneuten Berechnung übereinstimmen.
+3. Der Kalender liest alle acht Ergebnisse samt Originalen erneut von
+   der Platte und berechnet den Bericht zum Vergleich. Nur dessen Inhalt
+   bleibt dabei im Speicher. Nach der erneuten Prüfung von Stillstand,
+   Sperren, Widerrufen, Startmarke und Auftragsbindung veröffentlicht
+   der Dienst `review.json` und bestätigt die Veröffentlichung in
+   `review-published.json`. Die Dienstmeldung folgt gemäß Etappe 6.
+
+Ein gespeicherter Bericht führt direkt zur Prüfung aus Etappe 6.
+Bei belegter Veröffentlichung und verlorenem Bericht bleibt die Sperre
+bestehen. Ein fehlendes Original, eine fremde Generation, ein Ausschluss
+oder ein Widerspruch verhindert die Erfolgsmeldung. Der Dienst erweitert
+weder das Messfenster noch fordert er Signaturen oder Marktdaten an.
+Es entstehen keine neuen Aufträge, Trainingsläufe oder Betriebsrechte.
+
+Die [Ausfallproben](../../../tests/ops/test_solo_rehearsal_v1.py) decken
+wiederholte Abbrüche, die Wiederaufnahme bei der Anmeldung, verlorene
+Originale, widersprüchliche Ergebnisse und Altbestände ab. Sie setzen
+einen erneuten Dienstaufruf voraus. Die getrennten Dateischreibvorgänge
+bilden keine gemeinsame Transaktion. Ein Prozessabbruch ersetzt weder
+eine Abmeldung noch einen Systemneustart oder einen Stromausfall.

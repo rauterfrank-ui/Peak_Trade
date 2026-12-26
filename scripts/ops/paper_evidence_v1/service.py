@@ -356,12 +356,21 @@ def run(root, pin, generation, abort, *, resume_only=False):
             "SERVICE_RESULT",
         )
         return saved["status"]
-    if recovery and os.path.lexists(Path(trust["series"]) / "review.json"):
+    if recovery:
         from scripts.ops.solo_paper_v1 import settlement
 
-        # Bypass the normal archive writer and the one-shot review callback.
         if settlement.rehearsal(trust):
-            return settlement.acknowledge(record, claim)
+            if os.path.lexists(Path(trust["series"]) / "review.json"):
+                return settlement.acknowledge(record, claim)
+            if os.path.lexists(root / "review-published.json"):
+                # A known publication has disappeared. Never replace it.
+                retain(result, dict(claim, status="MANUAL_REVIEW"))
+                return "MANUAL_REVIEW"
+            if os.path.lexists(root / "review-plan.json") or os.path.lexists(
+                root / "review-draft.json"
+            ):
+                settlement.finish(record, claim, restart=True)
+                return settlement.acknowledge(record, claim)
     if not recovery:
         require(
             _file(root / "service.plist") == plistlib.dumps(spec)
@@ -384,9 +393,10 @@ def run(root, pin, generation, abort, *, resume_only=False):
     def review():
         from scripts.ops.solo_paper_v1 import settlement
 
-        report = _review(record)
         if settlement.rehearsal(trust):
-            receipt["review"] = report
+            receipt["review"] = settlement.finish(record, claim, restart=False)
+        else:
+            _review(record)
 
     def exclude():
         from scripts.ops.solo_paper_v1 import settlement

@@ -572,10 +572,15 @@ def lost_receipt(rehearsal, monkeypatch):
             raise InterruptedError("AFTER_REPORT")
         return save(path, value)
 
+    return _interrupted(x, monkeypatch, service, interrupt)
+
+
+def _interrupted(x, monkeypatch, module, interrupt):
     with supervising(x) as (_, task, _release):
         handoff(x, task)
         slots.shadow(x, 1)
         left = slots.freeze(x, 2)
+        x.left = left
         slots.shadow(x, 4)
         x.right = slots.freeze(x, 5)
         run_until(x, task, x.start + 130, every_pulse=False)
@@ -585,12 +590,12 @@ def lost_receipt(rehearsal, monkeypatch):
         x.clock.expect("stopped", task)
         assert_stopped(x)
         with monkeypatch.context() as mp:
-            mp.setattr(service, "retain", interrupt)
+            mp.setattr(module, "retain", interrupt)
             x.clock.send(x.trust["review_at"])
-            with pytest.raises(InterruptedError, match="AFTER_REPORT"):
+            with pytest.raises(InterruptedError, match="REVIEW_CUT|AFTER_REPORT"):
                 task.result(timeout=30)
 
-    assert not x.result.exists() and x.intent.exists()
+    assert not x.result.exists()
     monkeypatch.setattr(service, "_review", pytest.fail)
     monkeypatch.setattr(supervisor, "_lease", pytest.fail)
     monkeypatch.setattr(supervisor, "_watch", pytest.fail)
@@ -747,3 +752,184 @@ def test_receipt_requires_same_generation_and_exclusive_timer(lost_receipt):
             jobs.recover(p)
     assert inputs.snapshot_files(x.root) == before
     assert jobs.recover(p) == "REVIEW_CALLED"
+
+
+def interrupt_review(x, monkeypatch, at):
+    x.result = x.p.root / "service-result.json"
+    x.intent = x.p.root / "review-intent.json"
+    x.report = x.p.folder / "review.json"
+    x.plan = x.p.root / "review-plan.json"
+    x.draft = x.p.root / "review-draft.json"
+    x.published = x.p.root / "review-published.json"
+    module = calendar if at == "compute" else settlement
+    save = module.retain
+
+    def interrupt(path, value):
+        if at == "compute" and path == x.report:
+            x.pin = digest(value)
+            raise InterruptedError("REVIEW_CUT")
+        pin = save(path, value)
+        if path.name == at:
+            raise InterruptedError("REVIEW_CUT")
+        return pin
+
+    _interrupted(x, monkeypatch, module, interrupt)
+    assert x.plan.exists()
+    monkeypatch.setattr(handover, "archive", pytest.fail)
+    monkeypatch.setattr(certification, "certify_once", pytest.fail)
+    return x
+
+
+@pytest.mark.parametrize("cut", ["review-plan.json", "compute", "export.json", "review.json"])
+def test_finish_interrupted_review(rehearsal, monkeypatch, cut):
+    x = interrupt_review(rehearsal, monkeypatch, cut)
+    assert x.intent.exists() == (cut != "review-plan.json")
+    assert x.draft.exists() == (cut in ("export.json", "review.json"))
+    assert x.report.exists() == (cut == "review.json")
+    assert not x.published.exists()
+    restart = jobs.recover
+    if cut == "compute":
+        jobs.login(x.p)
+        restart = jobs.resume
+    before = inputs.snapshot_files(x.root)
+    assert restart(x.p) == "REVIEW_CALLED"
+    result = study.read_v1(x.result)
+    assert result == dict(
+        service._claim(x.p.schedule, x.p.gen),
+        status="REVIEW_CALLED",
+        review=study.read_v1(x.draft)["review"],
+    )
+    if cut == "compute":
+        assert x.pin == result["review"]
+    report = checked(x.report, result["review"])
+    assert report["authority"] == "NONE" and not report["automatic_followup"]
+    for lane in ("2", "5"):
+        assert not report["slots"][lane]["learning"]["trained"]
+    after = inputs.snapshot_files(x.root)
+    assert before.items() <= after.items()
+    assert restart(x.p) == "REVIEW_CALLED"
+    assert inputs.snapshot_files(x.root) == after
+    service.m.stopped()
+
+
+def test_finish_across_repeated_interruptions(rehearsal, monkeypatch):
+    x = interrupt_review(rehearsal, monkeypatch, "compute")
+    save = settlement.retain
+    for target in (x.draft, x.left.archive / "end.json", x.right.archive / "export.json"):
+
+        def cut(path, value):
+            pin = save(path, value)
+            if path == target:
+                raise InterruptedError("CUT")
+            return pin
+
+        with monkeypatch.context() as mp:
+            mp.setattr(settlement, "retain", cut)
+            with pytest.raises(InterruptedError, match="CUT"):
+                jobs.recover(x.p)
+        assert target.exists() and not x.report.exists() and not x.result.exists()
+    assert jobs.recover(x.p) == "REVIEW_CALLED"
+    checked(x.report, x.pin)
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("plan", "ANCHOR"),
+        ("draft", "ANCHOR"),
+        ("missing_plan", "review-plan.json"),
+        ("gap", "REVIEW_GAP"),
+        ("conflict", "ANCHOR"),
+        ("decision", "decision.json"),
+        ("missing_intent", "REVIEW_INTENT"),
+        ("revoked", "ORDER"),
+        ("late_loss", "0.packet"),
+        ("excluded", "REVIEW_BLOCKED"),
+        ("busy", "temporarily unavailable"),
+    ],
+)
+def test_interrupted_review_fails_closed(rehearsal, monkeypatch, fault, reason):
+    import fcntl
+    from contextlib import ExitStack
+
+    x = interrupt_review(rehearsal, monkeypatch, "export.json")
+    with ExitStack() as stack:
+        if fault in ("plan", "draft"):
+            slots.rewrite(getattr(x, fault), dict(authority="NONE"))
+        elif fault == "missing_plan":
+            x.plan.unlink()
+        elif fault == "gap":
+            (x.left.archive / "end.json").unlink()
+        elif fault == "conflict":
+            slots.rewrite(x.left.archive / "export.json", dict(authority="NONE"))
+        elif fault == "decision":
+            (x.right.archive / "decision.json").unlink()
+        elif fault == "missing_intent":
+            x.intent.unlink()
+        elif fault == "revoked":
+            service.retain(x.p.folder / (x.left.archive.name + ".revoked"), dict(authority="NONE"))
+        elif fault == "excluded":
+            service.retain(x.p.folder / "excluded.json", dict(authority="NONE"))
+        elif fault == "busy":
+            lock = stack.enter_context((x.p.root / "schedule.json").open("rb"))
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            save = settlement.retain
+
+            def lose(path, value):
+                pin = save(path, value)
+                if path == x.right.archive / "export.json":
+                    (x.left.archive / "0.packet").unlink()
+                return pin
+
+            monkeypatch.setattr(settlement, "retain", lose)
+        before = inputs.snapshot_files(x.root)
+        with pytest.raises((ValueError, FileNotFoundError, BlockingIOError), match=reason):
+            jobs.recover(x.p)
+        assert not x.result.exists() and not x.report.exists() and not x.published.exists()
+        if fault != "late_loss":
+            assert before == inputs.snapshot_files(x.root)
+        else:
+            assert not (x.left.archive / "0.packet").exists()
+        service.m.stopped()
+
+
+def test_preview_is_local_and_never_relaxes_readback(tmp_path):
+    from scripts.ops import offline_flat_originals_v1 as originals
+
+    path = tmp_path / "export.json"
+    body = dict(authority="NONE")
+    with originals.preview_outputs([path]) as outputs:
+        pin = originals.retain(path, body)
+        assert checked(path, pin) == body and outputs == {path: body}
+        with pytest.raises(ValueError, match="DUPLICATE_OUTPUT"):
+            originals.retain(path, body)
+        with pytest.raises(FileNotFoundError):
+            originals.retain(tmp_path / "host.json", body)
+        with originals.verify_existing():
+            with pytest.raises(FileNotFoundError):
+                checked(path, pin)
+            with pytest.raises(FileNotFoundError):
+                originals.retain(path, body)
+            with pytest.raises(ValueError, match="PREVIEW"), originals.preview_outputs([path]):
+                pytest.fail()
+    assert not path.exists()
+    with pytest.raises(FileNotFoundError):
+        checked(path, pin)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_preplan_legacy_review(lost_receipt, complete):
+    """Old series have neither a plan nor the two publication witnesses."""
+    x = lost_receipt
+    for name in ("review-plan.json", "review-draft.json", "review-published.json"):
+        (x.p.root / name).unlink()
+    if not complete:
+        x.report.unlink()
+    before = inputs.snapshot_files(x.root)
+    expected = "REVIEW_CALLED" if complete else "MANUAL_REVIEW"
+    assert jobs.recover(x.p) == expected
+    assert study.read_v1(x.result)["status"] == expected
+    after = inputs.snapshot_files(x.root)
+    after.pop(x.result.relative_to(x.root))
+    assert before == after
