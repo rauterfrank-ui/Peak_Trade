@@ -2046,6 +2046,38 @@ SLOT3_TESTNET_RECOVERY_DELTAS = {
 }
 
 
+INDEPENDENT_FUNDING_DELTAS = {
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "92e34c37e1e4208c348eb7334e05e7b5b39ef714e92f2b8116ae43608c79115d",
+        "f58929245c57250542cb5ec0ca8f10c3f181356be0515fb6d72e3c8cc62a3d10",
+    ),
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "4c8dbddc4776b163cc15755a83757a845598c5584718155dae77a0c7695b49bd",
+        "2d00857c4102e2eaf6614f3512baf187ecc81c100e626d58eb5d37494982b750",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "2a3f2d0e44e2b5c279ae7e32d6817496d02786d2c8d3ec04233ee5e6f34db6f1",
+        "8958de0fc81d870de039b98a7c0c4e1048e20c1cd21cf02a0c62adbe4f2a0958",
+    ),
+    "src/ops/independent_funding_ws_v1.py": (
+        None,
+        "584739fe125918c94486e75b1d53dd3dc7e2f6ad6a755ae397060b05de015400",
+    ),
+    "src/ops/opening_funding_ws_v1.py": (
+        "7989fb47c2100c945aabaea005043811fbe365857402797615f1517b04a62b7f",
+        "88d8288f51963aa4192234575535e3dcd21dab8cddf7389dd4f6bbe2bcc2b221",
+    ),
+    "src/ops/slot3_demo_card_market_v1.py": (
+        "12a45edcec37faf942a784a5906cc9fc9081a1b348e2d0d4b70ff01971620227",
+        "504c1ce83e05040836036c73bf048db3e6d2496cce73438188283fb5a22831e0",
+    ),
+    "src/ops/slot3_demo_mark_stream_v1.py": (
+        "77629fbb33dda13065ed289c6a54226bc79f8b360d7365345766c52007ea0f40",
+        "784d363bbcb8463893bf1a0e0819657c504a427335140eaad9f19ddedcf42103",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
@@ -2259,6 +2291,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_DIAGNOSTIC_DELTAS)
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_RECOVERY_DELTAS)
+    if any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in INDEPENDENT_FUNDING_DELTAS.items()
+    ):
+        if full_inventory:
+            for path, (before, _) in INDEPENDENT_FUNDING_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, INDEPENDENT_FUNDING_DELTAS)
     return parent
 
 

@@ -790,3 +790,16 @@ def test_reconnect_after_failed_ack(local, monkeypatch):
     from tests.ops.test_paper_market_supply_v1 import assert_reconnect
 
     assert_reconnect(local, monkeypatch, sys.modules[__name__])
+
+
+@pytest.mark.parametrize(
+    "mode", ["session", "session-restart", "stale", "tamper", "corrupt", "disconnect"]
+)
+def test_independent_primary_funding(env, approved, monkeypatch, mode):
+    import sys
+    from tests.ops.test_slot5_paper_preparation_v1 import preparation_inputs
+    from tests.ops.test_scheduled_funding_source_v1 import assert_paper
+
+    case = preparation_inputs(env, approved, monkeypatch, independent=True)
+    monkeypatch.setattr(ws, "time_ns", lambda: round(case.clock.time() * ws.NS))
+    assert_paper(case, monkeypatch, sys.modules[__name__], mode, independent=True)

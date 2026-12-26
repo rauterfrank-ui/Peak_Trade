@@ -184,6 +184,10 @@ class BtcEntryCardV1:
             self.bound.check_private_row(private)
             delivery_expiry_v1(private, native, now_utc)
         else:
+            if "demo_ws" in sources["funding"]:
+                from src.ops.slot3_demo_card_market_v1 import checked_funding_frame
+
+                checked_funding_frame(card, now)
             _funding_event_clock_v2(row("funding")["ts"], sources["funding"]["received"], now_utc)
         _require(row("book").get("instId", native) == native, "BTC_CARD_FOREIGN_BOOK")
         _require(
@@ -589,6 +593,11 @@ class BtcEntryCardReviewV1:
                 original_hex=raw.hex(),
             )
 
+            if label == "funding":
+                from src.ops.independent_funding_ws_v1 import DemoPush
+
+                if isinstance(receipt, DemoPush):
+                    sources[label]["demo_ws"] = receipt.metadata()
         revision = rt.first.budget.budget_revision_ref_v1()
         _, assignment = _card_assignment(
             demo._LANE, rt.bound if isinstance(rt.bound, RankedDemoBoundV1) else None, None

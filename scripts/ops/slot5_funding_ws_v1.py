@@ -72,6 +72,11 @@ def _scope(root, config, slot, phase):
     """No discovery, new selection, or implicit permission via a session name."""
     from src.ops.ranked_slot_run_source_v1 import _global_paper_slot
 
+    from src.ops.opening_funding_ws_v1 import independent_paper, independent_profile
+
+    if independent_paper(root, config):
+        independent_profile(root, config, slot, phase)
+        return dict(_identity(root, config, slot, phase, None), independent=True)
     run_id = slot5_run_id(root.name)
     source = config["n5_source"]
     require(
@@ -449,7 +454,11 @@ class FundingHints:
 
 @contextmanager
 def observe(root, config, slot, phase):
-    if slot5_run_id(root.name) is None or root.parent != RECEIVER:
+    from src.ops.opening_funding_ws_v1 import independent_paper
+
+    if not independent_paper(root, config) and (
+        slot5_run_id(root.name) is None or root.parent != RECEIVER
+    ):
         yield None
         return
     hints = FundingHints(root, config, slot, phase)

@@ -88,7 +88,8 @@ def test_period_boundaries_and_negative_rate():
 
 
 @pytest.mark.parametrize("fault", ["stale", "foreign", "session", "valid", "push", "fallback"])
-def test_one_funding_get_first_or_no_contact(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize("session", ["scheduled-123-s1", "independent-one"])
+def test_one_funding_get_first_or_no_contact(tmp_path, monkeypatch, fault, session):
     slot = binding().assignment
     cfg = dict(
         lane="LANE_1",
@@ -136,7 +137,7 @@ def test_one_funding_get_first_or_no_contact(tmp_path, monkeypatch, fault):
         from tests.ops.test_scheduled_funding_source_v1 import install
 
         cfg.update(
-            session_id="scheduled-123-s1",
+            session_id=session,
             n5_source=dict(
                 repository_sha="a" * 40, transition_id="transition", selection_digest="b" * 64
             ),

@@ -220,6 +220,8 @@ class BtcDemoRuntimeV1:
         self.root = Path(config["testnet_root"])
         self.first = self.portfolio = self.post_owner = None
         self.registration = None
+        self.funding_websocket = False
+        self._funding_feed = None
         self.reads = None
         self.transport = None
         self.inventory = None
@@ -431,6 +433,25 @@ class BtcDemoRuntimeV1:
                 dict(instId=self.bound.venue_native_id, instType="FUTURES"),
             )
         originals = {}
+        pushed = None
+        if not delivery and getattr(self, "funding_websocket", False):
+            from src.ops.independent_funding_ws_v1 import Subscription, demo_identity, verify_demo
+
+            identity = demo_identity(self.registration)
+            if (
+                self.transport.execution_environment != "TESTNET"
+                or identity["native"] != self.bound.venue_native_id
+                or identity["canonical"] != self.bound.instrument_id
+                or identity["session"] != self.config["session_id"]
+            ):
+                raise ValueError("SLOT3_DEMO_FUNDING_BINDING")
+            if self._funding_feed is None:
+                self._funding_feed = Subscription(identity, self.clock)
+                self._funding_feed.start()
+                self._funding_feed.ready.wait(3)
+            pushed = self._funding_feed.take(identity, acquisition)
+            if pushed:
+                queries.pop("funding")
 
         def read(item):
             name, (path, query) = item
@@ -457,6 +478,9 @@ class BtcDemoRuntimeV1:
         with ThreadPoolExecutor(max_workers=7, thread_name_prefix="btc-demo-market") as worker:
             rows = dict(worker.map(read, queries.items()))
         now = self.clock()
+        if pushed:
+            rows["funding"], originals["funding"] = pushed
+            verify_demo(*pushed, identity, acquisition, now)
         bid, ask, volume, _ = _demo_ticker_fields_v1(
             rows["ticker"].payload, native_id=self.bound.venue_native_id
         )
@@ -1330,6 +1354,8 @@ class BtcDemoRuntimeV1:
         )
 
     def close(self):
+        if getattr(self, "_funding_feed", None) is not None:
+            self._funding_feed.close()
         self._opening_g17_replay = None
         self._occupied_ddo_writer = None
         self._stop_advance_reads_v1()

@@ -158,7 +158,7 @@ def main(argv=None):
     parser.add_argument(
         "--slot4-funding-websocket",
         action="store_true",
-        help="Ein eigener öffentlicher Funding-Vergleich für Shadow 4, ohne Orderwirkung",
+        help="Öffentliches WebSocket-Funding ab Bereitschaft des Shadow-4-Workers",
     )
     parser.add_argument("--expected-config-digest")
     args = parser.parse_args(argv)

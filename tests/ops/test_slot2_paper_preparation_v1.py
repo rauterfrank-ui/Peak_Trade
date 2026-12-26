@@ -22,6 +22,11 @@ pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 @pytest.fixture
 def queued_job(env, approved, monkeypatch):
+    env.j.enqueue(env.run)
+    return preparation_inputs(env, approved, monkeypatch)
+
+
+def preparation_inputs(env, approved, monkeypatch, *, independent=False):
     clock = env.clock
     monkeypatch.setattr(markets, "C1", NOW // 60 * 60)
     clock.now = markets.C1 + 62.2
@@ -31,15 +36,21 @@ def queued_job(env, approved, monkeypatch):
     monkeypatch.setattr(solo, "inspect_code_provenance_v1", lambda _: env.clean)
     monkeypatch.setenv("PT_SLOT2_FUNDING_EXCLUSIVE_RECEIVER", str(env.j.root))
     j, run = env.j, env.run
-    j.enqueue(run)
     roots = approved.sources(j)
     cfg = host.selection(run, 2, roots)
     _, slot = host.read_ranked_paper_slot_v1(cfg)
     root = j.root / run.session(2)
+    if independent:
+        root = j.root.parent / "solo-paper-2"
+        cfg["session_id"] = root.name
+        if "independent_slot5_session" in cfg:
+            cfg["independent_slot5_session"] = root.name
     path = host.profile_path(root)
 
     def prepare(target=root):
         args = ["prepare", "--run-root", str(target)]
+        if independent:
+            monkeypatch.setenv("PT_INDEPENDENT_PAPER_FUNDING_WS_SESSION", target.name)
         for name, folder in roots.items():
             args.extend(["--" + name.replace("_", "-"), str(folder)])
         return solo.main(args)
@@ -390,3 +401,18 @@ def test_foreign_scheduled_name_cannot_be_a_manual_paper2_root(job, lane):
         job.prepare(target)
     assert not job.attempts and not target.exists()
     assert not host.profile_path(target).parent.parent.exists()
+
+
+def test_independent_expired_ws_and_stale_get_never_borrow_receiver_budget(
+    env, approved, monkeypatch, capsys
+):
+    from src.ops import opening_funding_ws_v1 as stream
+
+    case = preparation_inputs(env, approved, monkeypatch, independent=True)
+    case.mode = "stale"
+    monkeypatch.setattr(stream, "snapshot", lambda *args: (None, "NO_VALID_PUSH"))
+    with pytest.raises(SystemExit) as exc:
+        case.prepare()
+    assert exc.value.code == 2 and "OPENING_NO_REQUEST_BUDGET" in capsys.readouterr().err
+    assert not case.profile.exists() and not case.root.exists()
+    assert case.attempts == [["funding"]] and not case.waits
