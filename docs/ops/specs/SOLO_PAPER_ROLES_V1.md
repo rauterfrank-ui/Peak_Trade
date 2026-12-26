@@ -652,3 +652,79 @@ der Rollenprogramme im Dauerbetrieb bleibt offen. Der Trainingsauftrag
 startet weder Dienst noch Messung. Die Modelle dienen ausschließlich der
 Beobachtung. Es gibt keine Übernahme in die Einstiegsentscheidung, keine
 Testnet-Freigabe und keinen Live-Betrieb.
+
+## Etappe 10 · Aktualisierte Modelle im Paper-Entscheidungsprozess
+
+Die [Entscheidungssteuerung](../../../scripts/ops/solo_paper_v1/decision.py)
+übernimmt einen abgeschlossenen Trainingslauf für genau eine vorgesehene
+Vergleichs- oder Replikationssitzung. Sie betreibt drei getrennte lokale
+Testkonten für das bisherige Modell, das aktualisierte Modell und Warten.
+Die daraus entstehende Entscheidung gilt nur für diese isolierte Studie.
+
+### Übergabe aus Etappe 9
+
+1. `after_review` übernimmt den gebundenen Trainingsauftrag und die
+   Referenz des letzten Vier-Slot-Berichts. Die Trainingsaufnahme muss
+   beide Reihen abschließen. Ein Zwischenergebnis für eine weitere
+   Entwicklungsbeobachtung ist ausgeschlossen.
+2. Das externe Rollenprogramm erhält die Prüfsumme des Abschlusses.
+   Es stellt den vorab vorgesehenen Folgeauftrag mit eigener
+   Betreiberbindung bereit. Betreiber, Revision, Programme und öffentliche
+   Schlüssel müssen übereinstimmen. Der neue Auftrag bindet Trainingsprofil,
+   letzte Vorschau, Abschluss und reservierte Sitzung. Die Rollenprogramme
+   können diesen Schritt ohne Bedienhandlung ausführen.
+3. `run` kann auch mit einem bereits erteilten Folgeauftrag beginnen.
+   `prepare` prüft die Unterschriften, die beiden Archive und die
+   gespeicherten Modelle anhand der Originale. Nur ein Plan darf die Sitzung
+   enthalten. Über die Sitzung bestimmt das Programm den Paper-Slot.
+   Der Aufrufer wählt keine Modelldatei.
+4. Mandat und Prüfung bestätigen die Verfügbarkeit des Paars und binden
+   die bestätigte Zeit an den aktuellen Auftrag. Erst dann fragt das
+   Programm die Eingabequelle nach dem konkreten Auswahlprofil und
+   den geordneten Messpunkten. Die Zeitwerte gehören zur bestätigten
+   Testzeit. Sie sind kein unabhängiger Zeitstempel.
+
+### Verwendung und Rücklesen
+
+`consume` liest die Zuordnung erneut ein. Die Mark- und Buchereignisse
+müssen nach der bestätigten Verfügbarkeit und nach der Grenze zwischen
+Training und Vergleich liegen. Der letzte übergebene Messpunkt muss bereits
+vorliegen. Die Rangfolge, die tatsächliche Zuweisung zum Slot, das Instrument,
+die Sitzung und die Reihenfolge der Messpunkte werden vor der Bestätigung
+durch Produzent und Prüfung und beim [Entscheidungsleser](../../../scripts/ops/paper_evidence_v1/comparison.py)
+geprüft.
+
+Der Leser verarbeitet dieselben Eingaben in den drei lokalen Konten. Er
+prüft die verwendeten Schätzwerte, die Kosten und das gemeinsame Budget.
+Eine geänderte Prognose und eine abweichende simulierte Handlung werden
+getrennt erfasst. Eine Sperre kann auch mit einem neuen Modell bestehen
+bleiben. Produzent und Prüfung bestätigen das ursprüngliche Ergebnis.
+Die spätere Messung kann die gespeicherte Entscheidung und ihre
+Eingangsbestätigungen mit einer gesondert bestätigten Folge verbinden.
+
+Im privaten Sitzungsordner mit dem Präfix `decision-` bleiben die drei
+Nachweise in dieser Reihenfolge erhalten.
+
+| Datei | Inhalt |
+|---|---|
+| `availability.json` | Bindung an Auftrag, Trainingsabschluss, Modellpaar und Zeitfenster |
+| `inputs.json` | Bestätigung des konkreten Auswahlprofils und der Messfolge |
+| `decision.json` | Bestätigtes Original mit Modellversionen, Entscheidungsschritten und Kontovergleich |
+
+Ein Wiederaufruf benötigt dieselben Eingaben aus der Quelle. Er verwendet
+vollständige Bestätigungen erneut und kann ein noch unbestätigtes Paar
+erneut anfragen. Die isolierte Neuberechnung darf individuelle
+Versuchsbelege erzeugen. Der bestehende Leser prüft die Gleichheit der
+fachlichen Entscheidung und die Unterschriften binden das unveränderte
+Original. Fehlende Vorgänger, Widerruf, Fristablauf oder abweichende
+Daten stoppen die Übergabe. Es gibt keinen Rückgriff auf ein beliebiges
+anderes Modell.
+
+Die [Integrationsproben](../../../tests/ops/test_solo_decision_v1.py)
+verwenden synthetische Eingaben, lokale Testschlüssel und ein privates
+Journal. Sie prüfen beide Paper-Slots und die anschließende Messung.
+Ein einzelner Vergleich belegt weder einen Vorteil noch die dauerhafte
+Übernahme. Die vollständige Vergleichs- und Replikationsreihe, die
+Bewertung einer Beibehaltung oder Rückkehr und eine etwaige spätere
+Anwendung bleiben eigene Schritte. Kein Dienststart, keine Änderung der
+Einstiegsregeln im Betrieb, keine Testnet- oder Live-Freigabe.

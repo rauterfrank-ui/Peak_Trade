@@ -2134,7 +2134,7 @@
     {
       "path": "docs/ops/specs/SOLO_PAPER_ROLES_V1.md",
       "before_sha256": null,
-      "sha256": "b841fdd9fe54bff07459fcb2f4b945e87c6d2bdb0913d4e545c391ae292c704b"
+      "sha256": "838d3bd0410c60b8a28282c5e0b8c18ee7b3ebbdcaff8b64cd0ca19e77f75389"
     },
     {
       "path": "docs/ops/specs/SOPH_SHADOW_CAPITAL_RISK_OFFLINE_V1.md",
@@ -3069,7 +3069,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/comparison.py",
       "before_sha256": null,
-      "sha256": "98e525f619c70e3df8d68a46e57e00aa02ebb8fcc867e387393c3938c25062d4"
+      "sha256": "d36507ec81e78ba6fcb9b33a24264a651f527ebe8a4823fb2c99939e3c523b5b"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/continuation.py",
@@ -4015,6 +4015,11 @@
       "path": "scripts/ops/solo_paper_v1/common.py",
       "before_sha256": null,
       "sha256": "fc8a12395050b05e33c9582476fa76413249502f8d4466c49e0582c7e78f87bd"
+    },
+    {
+      "path": "scripts/ops/solo_paper_v1/decision.py",
+      "before_sha256": null,
+      "sha256": "f2d15ba47dc12ac2fafc1e3e79c900eebd6035fbc17af071b5e5b41f86438293"
     },
     {
       "path": "scripts/ops/solo_paper_v1/followup.py",
@@ -10854,7 +10859,7 @@
     {
       "path": "tests/ops/test_paper_comparison_v1.py",
       "before_sha256": null,
-      "sha256": "1eec5cdb818595cffec48904b80330df7e1f8c7dbd9ce820b6ad310ecb29604a"
+      "sha256": "8be5dbeaff11b20c355effb25ffecdf9e9523d1f5f43565e5055c60dc6830900"
     },
     {
       "path": "tests/ops/test_paper_continuation_v1.py",
@@ -11535,6 +11540,11 @@
       "path": "tests/ops/test_solo_certification_v1.py",
       "before_sha256": null,
       "sha256": "374b55fc5bb641bd280041117cbaf9e0fad753652bb72e20dbd2f0ee03022d46"
+    },
+    {
+      "path": "tests/ops/test_solo_decision_v1.py",
+      "before_sha256": null,
+      "sha256": "4037ec6308a7876ed5509ac617292764dc943b7984e53a9a58c9ae1bc6ea5e07"
     },
     {
       "path": "tests/ops/test_solo_followup_v1.py",

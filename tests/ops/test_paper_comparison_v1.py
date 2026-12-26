@@ -12,6 +12,30 @@ from tests.ops.test_paper_delivery_v1 import schedule
 
 
 def scenario(tmp_path, monkeypatch, lane, near=False, direction=1, phase="comparison", **options):
+    revision, name, profile, tape = ranked_entry(
+        tmp_path, monkeypatch, lane, near, direction, phase, **options
+    )
+    monkeypatch.setattr(a, "START", a.fixture.C1 - 86400)
+    folder = tmp_path / "development"
+    folder.mkdir(mode=0o700)
+    template, keys, refs = a.build(
+        folder,
+        monkeypatch,
+        revision=revision,
+        market=tape[0].market,
+        side="BUY" if direction == 1 else "SELL",
+    )
+    output = tmp_path / "pair"
+    output.mkdir(mode=0o700)
+    plan = template["candidates"][str(lane)][0]["plan"]
+    args = output, lane, plan, refs
+    anchors = template["keys"]
+    pin = archive.develop(*args, anchors=anchors, signatures=a.sign(keys, archive.request(*args)))
+    note = comparison.availability(pin, name, a.fixture.C1, a.fixture.C1 + 300)
+    return output, note, profile, tape, anchors, keys
+
+
+def ranked_entry(tmp_path, monkeypatch, lane, near, direction, phase, **options):
     revision = ranked.slot2_paper_v1.inspect_code_provenance_v1(ranked.paper.REPO).git_sha
     name = calendar.calendar(revision, **schedule())[str(lane)][phase][0]
     key = schedule()[phase][0]
@@ -44,24 +68,7 @@ def scenario(tmp_path, monkeypatch, lane, near=False, direction=1, phase="compar
             tmp_path, monkeypatch, lane, direction, near, name, **options
         )
     assert rev == revision
-    monkeypatch.setattr(a, "START", a.fixture.C1 - 86400)
-    folder = tmp_path / "development"
-    folder.mkdir(mode=0o700)
-    template, keys, refs = a.build(
-        folder,
-        monkeypatch,
-        revision=rev,
-        market=tape[0].market,
-        side="BUY" if direction == 1 else "SELL",
-    )
-    output = tmp_path / "pair"
-    output.mkdir(mode=0o700)
-    plan = template["candidates"][str(lane)][0]["plan"]
-    args = output, lane, plan, refs
-    anchors = template["keys"]
-    pin = archive.develop(*args, anchors=anchors, signatures=a.sign(keys, archive.request(*args)))
-    note = comparison.availability(pin, name, a.fixture.C1, a.fixture.C1 + 300)
-    return output, note, profile, tape, anchors, keys
+    return revision, name, profile, tape
 
 
 def compare(output, note, profile, tape, anchors, keys):
