@@ -326,6 +326,23 @@ def _apply_poll(journal, revision, host, workers, response, *, continuation=None
                 result[run.id] = "ENQUEUED" if new else "EXISTING"
         if five and isinstance(result[run.id], dict):
             result[run.id][3] = journal.plan(run)["state"]
+            # Keep collection in the public receiver, never the offline learner.
+            # An absent local selection file is not an opt-in to a new data feed.
+            if (
+                not independent_only
+                and os.environ.get("PEAK_TRADE_PAPER_ONLY") != "1"
+                and journal.root == manual.BASE / "receiver"
+                and (journal.root / "active-slots.json").is_file()
+                and result[run.id][3] in ("QUEUED", "WAIT_START")
+                and (manual.BASE / "inputs" / str(run.id) / "generation.json").is_file()
+                and 3 in requested_slots(journal, run)
+            ):
+                from .public_observation import collect
+
+                try:
+                    collect(manual.BASE, run)
+                except Exception as exc:
+                    journal.note_hold(run, 3, reason(exc))
     if local and not independent_only:
         upstream = github("branches/main")["commit"]["sha"]
         require(upstream == (continuation or revision), "STUDY_MAIN_CHANGED")

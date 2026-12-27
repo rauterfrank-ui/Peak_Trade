@@ -145,6 +145,105 @@ def paper_session(mp, day, rid, *, btc=False):
     return root / "research", follow.read_v1(root / "research/chain.json"), replay
 
 
+@pytest.mark.parametrize("rejected", [True, False])
+def test_scheduled_candidate_feedback_is_separate_from_spread(case, monkeypatch, rejected):
+    from src.experiments import scheduled_candidate_shadow_v1 as candidate
+    from src.experiments import scheduled_research_evaluation_v1 as evaluation
+    from src.experiments.scheduled_research_decision_v1 import _prior_questions
+
+    with monkeypatch.context() as mp:
+        a, first, _ = paper_session(mp, 1, 123)
+    key = first["learning_digest"]
+    job = follow.read_v1(a / "jobs" / (key + ".json"))
+    done = follow.read_v1(a / "completed" / (key + ".json"))
+    assert evaluation.use_split_windows(job, done)
+    with pytest.raises(ValueError, match="PANEL_WINDOW_POLICY"):
+        evaluation.use_split_windows(job, dict(done, panel_windows="unknown"))
+    archive = follow.NativeResearchExecutionArchiveV1(
+        a / "offline-ddo-research" / key / "native-archive"
+    )
+    packets = [archive._read_packet(k) for k in done["artifacts"]]
+    legacy = evaluation.measured_panel(packets, done["completed_utc"], windows=False)
+    assert not evaluation.use_split_windows({}, {})
+    assert "rolling_holdout_returns" in legacy["trials"][0]["supplemental"]["observations"]
+    assert "walk_forward_windows" not in legacy["trials"][0]["supplemental"]["observations"]
+    # Model only the upstream qualification/minute replay boundary. Use the same
+    # experiment that already has a public spread rejection to expose mixing.
+    unit = packets[1][0].next_meta_input
+    question = first["research_panel"]["trials"][1]["shadow_question"]
+    plan = dict(question=question, expected=0.01, tolerance=0.001)
+    known = "2026-09-02T18:00:00Z"
+    observation = dict(known=known, observed=-0.01 if rejected else 0.01)
+    base = a / "candidate-shadow"
+    follow.publish_v1(base / "plan.json", plan)
+    follow.publish_v1(base / "measurement.json", observation)
+    args = base, plan, unit.research_loop_record, observation
+    row, failure = candidate._memory(*args, verify=False)
+    follow.publish_v1(base / "ready.json", row)
+
+    def verify_return(work, chain, originals, *, verify):
+        assert verify and work == a and chain == first
+        assert originals[1][1]["experiment_id"] == row["experiment"]
+        return candidate._memory(*args, verify=True)
+
+    monkeypatch.setattr(candidate, "_check", verify_return)
+    before = [p[0].next_meta_input for p in packets]
+    moment = pd.Timestamp(known)
+    after = moment + pd.Timedelta(nanoseconds=1)
+    assert candidate.prior_return(a, first, packets, before, moment, None) == (None, before)
+    assert candidate.prior_return(a, first, packets, before, after, False) == (None, before)
+    with pytest.raises(ValueError, match="SHADOW_PIN"):
+        candidate.prior_return(a, first, packets, before, after, dict(row, gap="changed"))
+    with pytest.raises(ValueError, match="SHADOW_RETURN_PARENT"):
+        candidate.prior_return(a, first, packets, before[:1], after, row)
+    answer, paired = candidate.prior_return(a, first, packets, before, after, row)
+    assert answer == row and not before[1].late_gaps and not before[1].late_failures
+    assert [g["reality_gap_record_id"] for g in paired[1].late_gaps] == [row["gap"]]
+    assert paired[1].late_failures == ((failure,) if rejected else ())
+    with pytest.raises(ValueError, match="SHADOW_RETURN_EVIDENCE"):
+        candidate.prior_return(a, first, packets, paired, after, row)
+
+    with monkeypatch.context() as mp:
+        b, second, replay = paper_session(mp, 6, 124)
+        result = replay()
+    (link,) = second["prior_campaign"]
+    assert link["candidate_return"] == row
+    assert link["candidate_feedback"]["event"]["trainable"] is False
+    (task,) = result["research_decision"]["prior_questions"]
+    assert task["receipt"]["recipient"] == "SELF_LEARNING_META"
+    assert task["observed_surface"] == "SHADOW"
+    assert (
+        task["training_allowed"]
+        is task["registration_allowed"]
+        is task["productive_apply_authorized"]
+        is False
+    )
+    assert task["action"] == (
+        "INVESTIGATE_MODEL_DIVERGENCE" if rejected else "REPLICATE_INDEPENDENTLY"
+    )
+    assert task["failure_ids"] == ([row["failure"]] if rejected else [])
+    assert task["gap"] == row["gap"] and task["authority"] == "NONE"
+    assert result["research_decision"]["action"] == "HOLD"
+    assert _prior_questions([link]) == [task]
+    with pytest.raises(ValueError, match="RESEARCH_CANDIDATE_FEEDBACK"):
+        _prior_questions([link, link])
+    with pytest.raises(ValueError, match="RESEARCH_CANDIDATE_FEEDBACK"):
+        _prior_questions([dict(link, candidate_return=dict(row, gap="foreign"))])
+    forged = dict(link["candidate_feedback"], receipt=dict(task["receipt"], digest="changed"))
+    with pytest.raises(ValueError, match="RESEARCH_CANDIDATE_FEEDBACK"):
+        _prior_questions([dict(link, candidate_feedback=forged)])
+    raw = follow.read_v1(b / "offline-ddo-research" / second["learning_digest"] / "result.json")
+    meta = raw["campaign_meta_feedback"]["meta_input_binding"]["meta_learning_record"]
+    assert meta["input_lineage"]["reality_gap_record_ids"] == [first["spread_return"]["gap_id"]]
+    assert meta["input_lineage"]["failure_record_ids"] == first["spread_return"]["failure_ids"]
+    assert task["gap"] not in meta["input_lineage"]["reality_gap_record_ids"]
+    assert second["status"] == "MECHANISM_PASS"
+    assert second["productive_apply_authorized"] is False
+    assert len(second["measurements"]) == 3
+    assert second["prior_campaign"][0]["gap"] == first["spread_return"]["gap_id"]
+    assert native.intake.gate._scheduled_case.get() is None
+
+
 def test_two_actual_native_chains_consume_prior_failures(case, monkeypatch):
     with monkeypatch.context() as mp:
         a, first, _ = paper_session(mp, 1, 123)

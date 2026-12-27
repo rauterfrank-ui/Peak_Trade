@@ -158,6 +158,64 @@ def _retest_feedback(review, result):
     return events
 
 
+def _prior_questions(history):
+    """Keep distinct questions for independent Shadow and supplemental tests."""
+    questions = []
+    seen = set()
+    for previous in history:
+        for eid, failures in previous.get("panel_rejections", {}).items():
+            questions.append(
+                dict(
+                    action="REVIEW_FAILED_TESTS",
+                    experiment=eid,
+                    failure_ids=failures,
+                    source=previous["chain"],
+                    authority="NONE",
+                )
+            )
+        row = previous.get("candidate_return")
+        delivery = previous.get("candidate_feedback")
+        if delivery is None:
+            continue
+        receipt = delivery["receipt"]
+        event = delivery["event"]
+        _require(
+            row is not None
+            and receipt["recipient"] == "SELF_LEARNING_META"
+            and receipt["status"] == "READ_OFFLINE"
+            and receipt["digest"] == digest_v1(event)
+            and receipt["key"] == digest_v1([row["plan"], "SEARCH_DECISION"])
+            and event["binding"]["purpose"] == "SEARCH_DECISION"
+            and event["binding"]["recipient"] == receipt["recipient"]
+            and event["binding"]["role"] == "ARCHIVE_DIAGNOSTIC"
+            and event["binding"]["source"] == row["plan"]
+            and event["binding"]["context"] == row["experiment"]
+            and event["reason"] == digest_v1(row)
+            and event["trainable"] is False
+            and event["authority"] == "NONE"
+            and delivery["action"] == row["next_question"]
+            and receipt["key"] not in seen,
+            "RESEARCH_CANDIDATE_FEEDBACK",
+        )
+        seen.add(receipt["key"])
+        questions.append(
+            dict(
+                source=row["plan"],
+                experiment=row["experiment"],
+                gap=row["gap"],
+                failure_ids=[row["failure"]] if row["failure"] else [],
+                action=delivery["action"],
+                receipt=receipt,
+                authority="NONE",
+                observed_surface="SHADOW",
+                training_allowed=False,
+                registration_allowed=False,
+                productive_apply_authorized=False,
+            )
+        )
+    return questions
+
+
 def research_decision(work, chain, completed):
     """Project the verified research return without rewriting the original inputs."""
     key = chain["learning_digest"]
@@ -174,7 +232,9 @@ def research_decision(work, chain, completed):
         and len({t["experiment_id"] for t in trials}) == len(trials) == len(chain["measurements"]),
         "RESEARCH_DECISION_SOURCE",
     )
+    questions = _prior_questions(chain.get("prior_campaign", ()))
     return dict(
+        **({"prior_questions": questions} if questions else {}),
         schema="scheduled_research_decision.v1",
         learning_digest=key,
         slot=chain["source"]["slot"],
