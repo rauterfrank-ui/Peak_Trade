@@ -153,13 +153,15 @@ def test_actual_get_result_reaches_recovery_and_matching_email_after_progress(
         mark = kwargs.pop("mark_price_payload")
         index = kwargs.pop("index_tickers_payload")
         captured_at = kwargs.pop("mark_acquired_at_utc")
-        assert captured_at
+        index_captured_at = kwargs.pop("index_acquired_at_utc")
+        assert captured_at and index_captured_at
         observed_marks.append(
             build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
                 mark_price_payload=mark,
                 venue_native_id=NATIVE_ID,
                 index_from_index_tickers=index,
                 mark_acquired_at_utc=captured_at,
+                index_acquired_at_utc=index_captured_at,
             )
         )
         # S5/T2 fixture is injected: this proves the recovery wiring/cursor,

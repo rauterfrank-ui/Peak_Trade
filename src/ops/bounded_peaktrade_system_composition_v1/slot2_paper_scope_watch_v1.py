@@ -117,6 +117,7 @@ def _measure(host, inputs, now, prior):
         mark_price_payload=p["mark"],
         venue_native_id=slot.native_id,
         index_from_index_tickers=p["index"],
+        index_acquired_at_utc=inputs["index"].acquired_at_utc,
         mark_acquired_at_utc=inputs["mark"].acquired_at_utc,
     )
     event = prices.require_current_mark_clock_v1(observed_unix=now)

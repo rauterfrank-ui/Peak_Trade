@@ -82,6 +82,20 @@ def test_testnet_preparation_rejects_unreviewed_source_even_with_rebound_atlas(
         PROJECTION["_uses_double_play_policy_bundle"](ROOT)
 
 
+@pytest.mark.parametrize("source", sorted(PROJECTION["INDEX_PRICE_OBSERVATION_DELTAS"]))
+def test_index_observation_rejects_mixed_bundle(monkeypatch, source):
+    original = Path.read_bytes
+
+    def read(path):
+        data = original(path)
+        return data + b"\n# divergent index observation\n" if path == ROOT / source else data
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    with pytest.raises(ValueError, match="REVIEWED_BUNDLE_REQUIRED"):
+        double_play = PROJECTION["_uses_double_play_policy_bundle"](ROOT)
+        PROJECTION["validate_reserved_slot_rotation_bundle"](ROOT, double_play=double_play)
+
+
 @pytest.mark.parametrize("replace_publisher", [False, True])
 def test_shadow_slot4_rotation_rejects_mixed_generations(monkeypatch, replace_publisher):
     path = (

@@ -264,6 +264,7 @@ def _slot2_opening_quantity_cap(market, sizing, fill_side, proposed):
 def paper_fill_fresh_v1(market, now):
     return (
         market.observed_unix <= now < market.trade_deadline
+        and market.index_is_current_v1(now)
         and (market.funding_deadline is None or now <= market.funding_deadline)
         and classify_live_mark_price_freshness_v1(
             age_seconds=now - market.market_event_unix
@@ -655,6 +656,8 @@ class ZkpPaperEntryV1:
                     review = review_paper_entry_mark_v1(
                         cards, version, event, price, market=market, clock=clock
                     )
+                    if not market.index_is_current_v1(clock()):
+                        raise ValueError("PAPER_ENTRY_CARD_PRICE_EXPIRED")
                     evidence["entry_review"] = review
                     bind_review(cards.entry_card_v1(), review, "PAPER")
                     return review
@@ -662,6 +665,8 @@ class ZkpPaperEntryV1:
                 evidence["entry_review"] = prechecked_card
                 bind_review(prechecked_source, prechecked_card, "PAPER")
 
+            if card_check is None and not market.index_is_current_v1(clock()):
+                return {**evidence, "status": "BLOCKED", "reason": "PAPER_PRICE_EXPIRED_AT_ENTRY"}
             entry = run_first_entry_mark_cycle_v2(
                 offline_state_root=self.root,
                 lane_id=self.slot.lane_id,
@@ -671,6 +676,7 @@ class ZkpPaperEntryV1:
                 candles_payload=market.candles_payload,
                 mark_price_payload=market.mark_payload,
                 index_tickers_payload=market.index_payload,
+                index_acquired_at_utc=market.index_acquired_at,
                 dated_paper_contract=self.slot.delivery_future,
                 mark_acquired_at_utc=market.mark_acquired_at,
                 bid_px=float(market.book.bids[0][0]),

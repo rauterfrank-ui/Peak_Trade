@@ -2186,6 +2186,49 @@ SLOT3_BTC_TRIAL_DELTAS = {
 }
 
 
+INDEX_PRICE_OBSERVATION_DELTAS = {
+    "src/ops/btc_demo_offline_trading_host_v1.py": (
+        "24984c77896a1c8eb96d9b7a82b305ea9e06d4bb1f40d6578b48a6b6e6433807",
+        "cd1f6c8dcc93aa0819885a3c1533a52a74efa59903256a9f6c3025db27233285",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "9343fc4e5d974313a4f0363dcf3b37d80684319fcb807250c43efc1298c59706",
+        "6e477056fd80379259c198b8fd2bd3cc52a35a814e6320cfacb1036bdada6d69",
+    ),
+    "src/ops/current_mf_n5_full_autonomy_productive_runtime_orchestrator_v1/orchestrator_v1.py": (
+        "873ea6f58e5c71b3a46d5716fda5ac573998b931d6e77c6c74d41931ed94e067",
+        "fd5ed4ad5e49df773428c36f2456416efc0e52453e7080ed15c2bc8e831e2d62",
+    ),
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "6ebcb8521260a79cc7391a7d21e350bcd42cc570d8a9ea71fe7a71c70fe43b7f",
+        "8fd991a6edca7163f30d8becc7b70d7e846edaf673afc781b30769fdcb48a40d",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_canonical_price_provenance_v1.py": (
+        "73a80e2d1bb06f0db89e25bb61453a062690e29b84872ab6efd005ed4aa28f1f",
+        "eee7d2bc886430def7fc7ad206f6f64f304a1a645bab4d9344fcdc807760f5fc",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
+        "0a88e78e83dc456cadb832e90d3bc22a7e2639261055bcebe265a0a88fc676a4",
+        "487dd0fbac75a4da7f05f6efccd6fe9736544dea3be6b3eef7e0d542e88a882f",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_persistent_natural_enter_convergence_v1.py": (
+        "7be198e880f81d9260796536e259b7704896910d8d9fee7bc35878cdaf835036",
+        "593474eb38889ca1efff7231fb4c3806f51061b9d70eb7cf0a9179c81b6a0762",
+    ),
+    "tests/ops/test_slot3_demo_delivery_submit_v1.py": (
+        "ef309fd9a4e2b94447d0db42a6e560e49527f670b3d04fbe211d4e5d3f587a91",
+        "5e927129b329124ba27ed43964e5199da32b30536f788523f2bb6fb6aa81a3f6",
+    ),
+}
+
+
+def _has_index_price_observation_delta(root: Path) -> bool:
+    return any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in INDEX_PRICE_OBSERVATION_DELTAS.items()
+    )
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
@@ -2445,6 +2488,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT3_BTC_TRIAL_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_BTC_TRIAL_DELTAS)
+    # Bind the index observation change as a unit across the existing inventories.
+    if _has_index_price_observation_delta(root):
+        if full_inventory:
+            # The N5 orchestrator is bound separately by the rotation inventory.
+            for path, (before, _) in INDEX_PRICE_OBSERVATION_DELTAS.items():
+                if path not in N5_ORIGINAL_MARKET_INPUT_DELTAS:
+                    parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, INDEX_PRICE_OBSERVATION_DELTAS)
     return parent
 
 
@@ -2646,7 +2697,7 @@ def validate_reserved_slot_rotation_bundle(
             expected = _exact_double_play_successor(
                 expected, CAP23_SELECTION_VALIDITY_ROTATION_DELTAS
             )
-        if any(
+        if _has_index_price_observation_delta(root) or any(
             actual[path] == digest for path, (_, digest) in N5_ORIGINAL_MARKET_INPUT_DELTAS.items()
         ):
             expected = _exact_double_play_successor(expected, N5_ORIGINAL_MARKET_INPUT_DELTAS)

@@ -54,7 +54,7 @@ def build_n5_lane_canonical_price_provenance_from_cap24_v1(
 ) -> dict[str, ProductiveCycleCanonicalPriceProvenanceV1]:
     """One provenance object per occupied lane, keyed by lane_id."""
 
-    if float(index_px) <= 0:
+    if isinstance(index_px, bool) or float(index_px) <= 0:
         raise Cap24LaneCanonicalPriceProvenanceComposeError("INDEX_PX_NONPOSITIVE")
     marks = dict(mark_price_by_native_id or {})
     out: dict[str, ProductiveCycleCanonicalPriceProvenanceV1] = {}

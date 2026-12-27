@@ -231,6 +231,7 @@ class InjectedContinuousObservationV1:
     mark_price_payload: Mapping[str, Any] | None = None
     index_tickers_payload: Mapping[str, Any] | None = None
     mark_acquired_at_utc: str = ""
+    index_acquired_at_utc: str = ""
 
 
 class ContinuousObservationSourceV1(Protocol):
@@ -770,6 +771,7 @@ def _new_occupied_mark_time_v1(
             venue_native_id=native_id,
             index_from_index_tickers=observation.index_tickers_payload,
             mark_acquired_at_utc=observation.mark_acquired_at_utc,
+            index_acquired_at_utc=observation.index_acquired_at_utc,
         )
         event_time = provenance.require_current_mark_clock_v1(observed_unix=observed_unix)
     except ValueError:
@@ -1395,6 +1397,11 @@ def run_current_productive_governed_continuous_cycle_run_v1(
                         {"index_tickers_payload": observation.index_tickers_payload}
                         if runner_accepts_market_bundle
                         and observation.index_tickers_payload is not None
+                        else {}
+                    ),
+                    **(
+                        {"index_acquired_at_utc": observation.index_acquired_at_utc}
+                        if runner_accepts_market_bundle and observation.index_acquired_at_utc
                         else {}
                     ),
                     **(

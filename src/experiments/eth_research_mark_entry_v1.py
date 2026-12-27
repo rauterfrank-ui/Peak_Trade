@@ -73,6 +73,7 @@ def replay_eth_mark_entry_v1(packet, *, experiment_id, core_folder=None):
                 cycle_id=event["cycle_id"],
                 observed_unix=clock,
                 mark_acquired_at_utc=tick,
+                index_acquired_at_utc=event.get("index_acquired_at_utc", ""),
                 mark_price_payload=event["mark_price_payload"],
                 candles_payload=event["candles_payload"],
                 index_tickers_payload=event["index_tickers_payload"],

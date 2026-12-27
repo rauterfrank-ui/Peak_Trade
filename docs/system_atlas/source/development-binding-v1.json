@@ -304,7 +304,7 @@
     {
       "path": "docs/governance/current_law_impact_map_v1/generated/law_reference_index_v1.md",
       "before_sha256": "d650d77e6e198c87397a4bec054d802c3f0dd380d049d1634ccc2b9432946a5a",
-      "sha256": "61105f2b059a3404253a9cdee99200c5be203515fea0594bfde877b12cd15f16"
+      "sha256": "3d31748699298a5d61aa3ecea6367ce2e899f8d08a8b9aee09e40086886798c3"
     },
     {
       "path": "docs/governance/current_law_impact_map_v1/generated/semantic_object_index_v1.md",
@@ -1934,7 +1934,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "df65f00184363b83ac60733930d14340e0c60f06c60a936a532447ca41416b4f"
+      "sha256": "a9f345d3553f38592461e94ba3af022249879bfff71986ea84d93792f3caaf92"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "04c6dfca24a8fe52970e3ce68e1d59743423e6ec092fd05d320cdf79c2b738c1"
+      "sha256": "42cbb684e4f1c7cca467465c0919897fb81fd6bea973145e0f3f500cbde700f9"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2289,7 +2289,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "a51433a8c0f2d3fabde305fdb031882cae48a0f86a482da0c761907f60ec6239"
+      "sha256": "b77599c66ba256e3696ccfea07f81ae7739f9dd0bce80816dde542db6ee2e2aa"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -2314,7 +2314,7 @@
     {
       "path": "docs/system_atlas/source/documentation-cleanup.json",
       "before_sha256": "0c25c1b261d874d84bc1fb71895b5b30ed37bcd326fe7c43b098c324bfa9c64d",
-      "sha256": "219744ed75a7131093865f29e8c3554910fb997cb3c1c7a555ef155e75f84f05"
+      "sha256": "8ef1641f942119e7a2f1419e6c46c840274fe5c5e7102aba62c6efb9bb59740d"
     },
     {
       "path": "docs/system_atlas/source/policy-inventory.json",
@@ -2339,7 +2339,7 @@
     {
       "path": "docs/system_atlas/tests/test_policy_projection.py",
       "before_sha256": "8dce1dbc5c440a8f35308915dae313a65030ea8aad5e8ecb6d813cde764c220d",
-      "sha256": "48a9603d445baa0382fb34656e912f5e3876a2d9a3ab2f528199b6c8c3187696"
+      "sha256": "12a7ac7df09c1dde6d0715e0f0b0d800fc9937c9e7bde063bd8633d34b5f4212"
     },
     {
       "path": "pyproject.toml",
@@ -4974,12 +4974,12 @@
     {
       "path": "src/experiments/eth_okx_mark_service_v1.py",
       "before_sha256": null,
-      "sha256": "a1785fe97be67a9ffce2aec4e079b83cecb43957ced329477eaa1f73676c7298"
+      "sha256": "cb6aab0d9a93a2b8e182ca6c4550cd61d1d4b8f5de5d7b731f64fbe38834b3ba"
     },
     {
       "path": "src/experiments/eth_research_mark_entry_v1.py",
       "before_sha256": null,
-      "sha256": "679420977b93fdef9129eb3ccdf11f537769030179a5ca4afd89420b91bcad37"
+      "sha256": "71ab706aa7bab8775d9b88a1b49f43ed7b001b1e701f2f61cee09259d38c8fae"
     },
     {
       "path": "src/experiments/eth_swap_shadow_research_v1.py",
@@ -5869,12 +5869,12 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_market_liquidity_v1.py",
       "before_sha256": null,
-      "sha256": "e3bf049f2a663b059a895dd0242baaf4ff0e52eb9d600cfebc2b7b40a728ab88"
+      "sha256": "6cb7c2d2ff3320196b9abe97b27950d9168eb7cac2aa831af286f731dcb59351"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_public_mark_input_v1.py",
       "before_sha256": null,
-      "sha256": "7b9f5a2abbd8e7ccd3b7664dea917db3f06f7f1bb5369cbf9d1f27ace85bd245"
+      "sha256": "9c02e1e0d0ec7453578b0b5318ab9c1be1d0b5df9993220d121f467986b376fa"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_switch_review_v1.py",
@@ -5919,7 +5919,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_scope_watch_v1.py",
       "before_sha256": null,
-      "sha256": "dca21b19e4f101376088f5ab00a4456c53ed0966a241e9171ff2dda8b709150f"
+      "sha256": "07670c5173bd77c960e23ae84089b4aba74272e020cdc5147658c5818a9a44ce"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot5_originals_v2.py",
@@ -5959,17 +5959,17 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "9cc5d1b1fd525f71007f7ed23734dc4b3b7320425e5664004b8b28a6b316a792"
+      "sha256": "873fd1e754a146702e92b97567b34ff93f28dd6d14e286392a69d63ced0eaa66"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "d1858ceba3876d7651944474678262786c995dd176200adafa834085825da04a"
+      "sha256": "f8a747d12862458fad4531fa6f3bac3bb54e9ff3c7e386070f1a96fa7f4b1e4f"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
       "before_sha256": null,
-      "sha256": "eaf3f94cd1da7288ab5dcc1ed5ff67634d0faa3a006be9c55c07a6e67ff1198e"
+      "sha256": "d55fcf8cbfc6e8cf8dc4aeb071bbd52beca6de6ecb6fa0aa679d8fffb6fa273e"
     },
     {
       "path": "src/ops/btc_demo_bounded_host_v1.py",
@@ -6049,7 +6049,7 @@
     {
       "path": "src/ops/btc_demo_offline_trading_host_v1.py",
       "before_sha256": null,
-      "sha256": "24984c77896a1c8eb96d9b7a82b305ea9e06d4bb1f40d6578b48a6b6e6433807"
+      "sha256": "cd1f6c8dcc93aa0819885a3c1533a52a74efa59903256a9f6c3025db27233285"
     },
     {
       "path": "src/ops/btc_demo_prior_session_v1.py",
@@ -6064,7 +6064,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "9343fc4e5d974313a4f0363dcf3b37d80684319fcb807250c43efc1298c59706"
+      "sha256": "6e477056fd80379259c198b8fd2bd3cc52a35a814e6320cfacb1036bdada6d69"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -6249,7 +6249,7 @@
     {
       "path": "src/ops/current_mf_n5_full_autonomy_productive_runtime_orchestrator_v1/cap24_lane_canonical_price_provenance_compose_v1.py",
       "before_sha256": "239311190c929077ea492393567b5759f08ac0ca453db32312aad73692e44481",
-      "sha256": "6e3f5564bf3dcd6e059888254a9cc608c91bb3a0ab52d4b8a0f79ac8a3925b6a"
+      "sha256": "04de73abc00b6b911f32a6b4dd46fdd273c4c09939457aa4e9f47794304058ee"
     },
     {
       "path": "src/ops/current_mf_n5_full_autonomy_productive_runtime_orchestrator_v1/constants_v1.py",
@@ -6264,7 +6264,7 @@
     {
       "path": "src/ops/current_mf_n5_full_autonomy_productive_runtime_orchestrator_v1/orchestrator_v1.py",
       "before_sha256": "d09816ba7fc2ab06f05e9d0668cc090aff8d8c6b0f16d1589d28d108c765f56e",
-      "sha256": "873ea6f58e5c71b3a46d5716fda5ac573998b931d6e77c6c74d41931ed94e067"
+      "sha256": "fd5ed4ad5e49df773428c36f2456416efc0e52453e7080ed15c2bc8e831e2d62"
     },
     {
       "path": "src/ops/current_mf_n5_full_autonomy_productive_runtime_orchestrator_v1/post_close_continuation_v1.py",
@@ -6499,7 +6499,7 @@
     {
       "path": "src/ops/first_entry_mark_clock_v2.py",
       "before_sha256": null,
-      "sha256": "6ebcb8521260a79cc7391a7d21e350bcd42cc570d8a9ea71fe7a71c70fe43b7f"
+      "sha256": "8fd991a6edca7163f30d8becc7b70d7e846edaf673afc781b30769fdcb48a40d"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py",
@@ -6559,7 +6559,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_canonical_price_provenance_v1.py",
       "before_sha256": "cb7cd9839850753c39decd59c405d38159d1f8fd0de5862ebd5b49eeaad6adf0",
-      "sha256": "73a80e2d1bb06f0db89e25bb61453a062690e29b84872ab6efd005ed4aa28f1f"
+      "sha256": "eee7d2bc886430def7fc7ad206f6f64f304a1a645bab4d9344fcdc807760f5fc"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
@@ -6589,7 +6589,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_governed_continuous_cycle_orchestrator_v1.py",
       "before_sha256": "5047f4320a9152aa101c7ae703d16213336a64be6bd78f6786ea26e812b623bc",
-      "sha256": "c267d76c2ecc86e0cb23e9d7e0e49c7668bc8206d255b62830e68c0012331f92"
+      "sha256": "98ce09d50005dbb4dd26dd20fc5d53f0f73f87b134b85dfa56cbeb1309eaa301"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_governed_cycle_orchestrator_v1.py",
@@ -6619,7 +6619,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py",
       "before_sha256": "e27fab1fb95999d8033e2c586fbc3c3a9deadf969fa53a5d582583728bf61e75",
-      "sha256": "0a88e78e83dc456cadb832e90d3bc22a7e2639261055bcebe265a0a88fc676a4"
+      "sha256": "487dd0fbac75a4da7f05f6efccd6fe9736544dea3be6b3eef7e0d542e88a882f"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_mv2_capital_context_rebind_v1.py",
@@ -6659,7 +6659,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_persistent_natural_enter_convergence_v1.py",
       "before_sha256": "2972ba9c7e1b61af31a1075a08e755d4665126e46e8585cdf8157efa0d6151ed",
-      "sha256": "7be198e880f81d9260796536e259b7704896910d8d9fee7bc35878cdaf835036"
+      "sha256": "593474eb38889ca1efff7231fb4c3806f51061b9d70eb7cf0a9179c81b6a0762"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_position_management_quantity_handoff_v1.py",
@@ -6704,7 +6704,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_s6_live_fresh_c1_continuous_observation_source_v1.py",
       "before_sha256": "8595d3acadaf01693804404e795b210b08c36c338389bd3080c784706431a50e",
-      "sha256": "e236bc62fb447e61b29ad82b82d849a040adf9544ba91a8db62948d9099eb2e7"
+      "sha256": "87c5130fe222ac72cd368a1fee0108accbd1920c3fbdd23361bdffc64b8417e0"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_shared_post_owner_authority_v1.py",
@@ -7249,7 +7249,7 @@
     {
       "path": "src/ops/offline_first_entry_start_v2.py",
       "before_sha256": null,
-      "sha256": "f55ff62ba6c3befa8cfbcbabace8b77202b20a370c02f463eaaaf727c63a31e7"
+      "sha256": "ab415c804c02eeb1cecc3d0a75c8f368484b14b52f12f4dd6f90ed9dcd694e15"
     },
     {
       "path": "src/ops/offline_net_reversal_v2.py",
@@ -9474,7 +9474,7 @@
     {
       "path": "tests/ops/test_bounded_slot_scope_close_v1.py",
       "before_sha256": null,
-      "sha256": "57453da2dd6e3201d5236609db5aec270343eacbed25ff70b3e60f181c96b858"
+      "sha256": "dc31bfc914b30d352c7f2f7804766517404f33e06ea32409f72660ac8f6026ee"
     },
     {
       "path": "tests/ops/test_bounded_slot_scope_intrabar_v1.py",
@@ -9924,7 +9924,7 @@
     {
       "path": "tests/ops/test_current_productive_s6_live_fresh_c1_mark_attachment_v1.py",
       "before_sha256": "2724649008c3764d1642a28cb4463186c32eb942748fb32617eb89f4e23c2c63",
-      "sha256": "3c791790702f21f531987ccbc301a4ea55099a071f3a55eea14408443a5ee1ee"
+      "sha256": "095f2e7f388524bb1c340b99c56664f42534657b33455bc1d2ef58dd65c1985f"
     },
     {
       "path": "tests/ops/test_current_productive_shared_post_owner_authority_v1.py",
@@ -10635,6 +10635,11 @@
       "path": "tests/ops/test_independent_slot_occupancy_v1.py",
       "before_sha256": null,
       "sha256": "55103591feb79cd25e07a1a68b31cc44bb4fa113328a438506b87b7dda04f336"
+    },
+    {
+      "path": "tests/ops/test_index_price_guard_v1.py",
+      "before_sha256": null,
+      "sha256": "59458eebe6dec0e0bd4779b99a483dafaa7cc0e982e1226e9ae81d76d306b043"
     },
     {
       "path": "tests/ops/test_individual_slot_sources_v1.py",
@@ -11369,7 +11374,7 @@
     {
       "path": "tests/ops/test_runtime_recovery_email_v1.py",
       "before_sha256": "ce09ef4fadcd0fb75c9eea5bf7745149d29955453dc953270412f221b75936a3",
-      "sha256": "3a7b4e25c2613f30c28b214aa0271c76a477b7cb71c485a3b68b4c3db0bc6ef3"
+      "sha256": "0c4c9b5b14b1d17ff4930bab01c68f4fada39ec31c5f5aa4ad0070a496bd6d1a"
     },
     {
       "path": "tests/ops/test_scheduled_core_learning_v1.py",
@@ -11584,7 +11589,7 @@
     {
       "path": "tests/ops/test_slot3_demo_delivery_submit_v1.py",
       "before_sha256": null,
-      "sha256": "ef309fd9a4e2b94447d0db42a6e560e49527f670b3d04fbe211d4e5d3f587a91"
+      "sha256": "5e927129b329124ba27ed43964e5199da32b30536f788523f2bb6fb6aa81a3f6"
     },
     {
       "path": "tests/ops/test_slot3_demo_dns_recovery_v1.py",

@@ -567,6 +567,7 @@ def _market_kwargs_from_observation_v1(
     origin_main_sha: str,
     g17_producers: Mapping[str, object],
     mark_acquired_at_utc: str = "",
+    index_acquired_at_utc: str = "",
 ) -> dict[str, Any]:
     from src.ops.full_core_live_path_composition_root_v1.current_productive_candidate_input_gate_v1 import (
         finalized_candidate_candle_history_rejection_codes_v1,
@@ -586,6 +587,7 @@ def _market_kwargs_from_observation_v1(
             venue_native_id=venue_native_id,
             index_from_index_tickers=index_tickers_payload,
             mark_acquired_at_utc=mark_acquired_at_utc,
+            index_acquired_at_utc=index_acquired_at_utc,
         )
     except ProductiveCanonicalPriceProvenanceError as exc:
         raise PersistentNaturalEnterConvergenceError(
@@ -816,6 +818,7 @@ def make_n1_occupied_lane_s5_runner_v1(
         mark_price_payload: Mapping[str, Any] | None = None,
         index_tickers_payload: Mapping[str, Any] | None = None,
         mark_acquired_at_utc: str = "",
+        index_acquired_at_utc: str = "",
         seal_no_effect_hold_v1: Callable[[Path, Mapping[str, Any]], None] | None = None,
         rotation_exit_requests: Mapping[str, object] | None = None,
         **_: Any,
@@ -869,6 +872,7 @@ def make_n1_occupied_lane_s5_runner_v1(
             origin_main_sha=origin_main_sha,
             g17_producers=g17_producers,
             mark_acquired_at_utc=mark_acquired_at_utc,
+            index_acquired_at_utc=index_acquired_at_utc,
         )
         lane_pairs = {LANE_ID: composed_pairs[LANE_ID]}
         s7_base = {
@@ -1052,6 +1056,7 @@ def bootstrap_s8_lane_via_s7_compose_v1(
     cycle_id_prefix: str = "persistent-natural-enter-bootstrap",
     host_budget_recovery: HostBudgetRecoveryContextV1 | None = None,
     mark_acquired_at_utc: str = "",
+    index_acquired_at_utc: str = "",
 ) -> None:
     """Cold-lane S7 compose only (cursor persist) without S5 governed-cycle ledger."""
     _ = origin_main_sha
@@ -1065,6 +1070,7 @@ def bootstrap_s8_lane_via_s7_compose_v1(
         origin_main_sha=origin_main_sha,
         g17_producers=g17_producers,
         mark_acquired_at_utc=mark_acquired_at_utc,
+        index_acquired_at_utc=index_acquired_at_utc,
     )
     s7 = {
         key: value
@@ -1135,6 +1141,7 @@ def run_offline_persistent_natural_enter_convergence_v1(
             venue_native_id=str(bound.venue_native_id or "").strip(),
             index_tickers_payload=first_obs.index_tickers_payload,
             mark_acquired_at_utc=first_obs.mark_acquired_at_utc,
+            index_acquired_at_utc=first_obs.index_acquired_at_utc,
         )
     runner = make_n1_occupied_lane_s5_runner_v1(
         composed_pairs=pairs,
@@ -1386,6 +1393,7 @@ def run_policy_governed_persistent_natural_enter_live_c1_continuous_run_v1(
             venue_native_id=str(bound.venue_native_id or "").strip(),
             index_tickers_payload=first_obs.index_tickers_payload,
             mark_acquired_at_utc=first_obs.mark_acquired_at_utc,
+            index_acquired_at_utc=first_obs.index_acquired_at_utc,
             host_budget_recovery=bootstrap_host_recovery,
         )
 
