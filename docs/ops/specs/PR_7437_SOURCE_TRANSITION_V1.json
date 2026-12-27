@@ -1,32 +1,12 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7844,
-  "candidate_source_commit": "ba17e18cf86ceef3c86f0f9f7a2d99ac659f0748",
+  "pull_request": 7846,
+  "candidate_source_commit": "8cfb3baae4cfc23f5cd5013e57fda99b7d7d4fa3",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "f87e2fa17fc7a0194c1d22eecdaf4d1dda8fc6fa17b3d0273a2baa86fe421f65",
+  "operating_delta_sha256": "456b71baf4ebc02ff790f2c36e67b9369b4f9b61c4ed471bedb17091a8415741",
   "operating_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "docs/system_atlas/tests/test_policy_projection.py",
-    "scripts/ops/admit_scheduled_learning_v1.py",
-    "scripts/ops/run_btc_demo_bounded_host_v1.py",
-    "scripts/ops/scheduled_learning_research_v1.py",
-    "scripts/ops/scheduled_test_slots_v1/__main__.py",
-    "src/experiments/learning_research_chain_readback_v1.py",
-    "src/experiments/scheduled_candidate_shadow_v1.py",
-    "src/experiments/scheduled_learning_continuation_v1.py",
-    "src/experiments/scheduled_research_decision_v1.py",
-    "src/experiments/scheduled_research_evaluation_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/paper_public_mark_input_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_cli_v1.py"
+    "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json"
   ],
-  "n1_delta_sha256": "df9a60a1867bbaf16baeed712b6d565f9f26c79bbe5cc20cf01ce5bbfaed4a77",
-  "n1_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "docs/system_atlas/tests/test_policy_projection.py",
-    "scripts/ops/run_btc_demo_bounded_host_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_cli_v1.py"
-  ]
+  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "n1_paths": []
 }
