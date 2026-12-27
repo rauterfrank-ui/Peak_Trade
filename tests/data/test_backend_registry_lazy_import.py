@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import sys
 import types
-from typing import Optional
+from unittest.mock import Mock, call, patch
 
 import pytest
 
 
-def test_backend_registry_is_lazy_for_ccxt(monkeypatch):
-    # Ensure a clean-ish slate for the assertion.
-    sys.modules.pop("ccxt", None)
-
+@pytest.fixture
+def backend_mod(monkeypatch):
     # src.data.backend currently imports pandas; keep the test runnable in minimal envs.
-    if "pandas" not in sys.modules:
+    if "pandas" not in sys.modules and importlib.util.find_spec("pandas") is None:
         fake_pd = types.ModuleType("pandas")
 
         class _FakeDataFrame:  # pragma: no cover
@@ -23,25 +22,40 @@ def test_backend_registry_is_lazy_for_ccxt(monkeypatch):
         setattr(fake_pd, "read_parquet", lambda *_args, **_kwargs: None)
         monkeypatch.setitem(sys.modules, "pandas", fake_pd)
 
-    backend_mod = importlib.import_module("src.data.backend")
-    assert "ccxt" not in sys.modules
+    monkeypatch.setitem(sys.modules, "ccxt", None)
+    return importlib.import_module("src.data.backend")
 
-    backend = backend_mod.get_backend("kraken_ccxt")
-    assert backend is not None
-    assert backend.__class__.__name__ == "KrakenCcxtBackend"
-    assert "ccxt" not in sys.modules  # still lazy
 
-    # Only when we actually fetch should ccxt be required.
-    sys.modules.pop("ccxt", None)
+def test_retired_backend_rejected_before_provider_import(backend_mod):
+    with patch.object(importlib, "import_module") as load:
+        with pytest.raises(KeyError, match="Unknown backend_id: kraken_ccxt"):
+            backend_mod.get_backend("kraken_ccxt")
+        load.assert_not_called()
 
-    real_import_module = importlib.import_module
 
-    def fake_import_module(name: str, package: Optional[str] = None) -> types.ModuleType:
-        if name == "ccxt":
-            raise ModuleNotFoundError("No module named 'ccxt'")
-        return real_import_module(name, package)
+def test_backend_registry_loads_optional_dependency_only_on_fetch(backend_mod, monkeypatch):
+    provider = "_test_local_provider"
+    dependency = "_test_optional_feed"
 
-    monkeypatch.setattr(importlib, "import_module", fake_import_module)
+    class LocalBackend:
+        def fetch_ohlcv(self, symbol, timeframe):
+            return importlib.import_module(dependency).fetch_ohlcv(symbol, timeframe)
 
-    with pytest.raises(ModuleNotFoundError):
-        backend.fetch_ohlcv("BTC/EUR", "1h")
+    monkeypatch.setitem(sys.modules, provider, types.SimpleNamespace(LocalBackend=LocalBackend))
+    monkeypatch.setitem(sys.modules, dependency, None)
+    with patch.object(importlib, "import_module", wraps=importlib.import_module) as load:
+        monkeypatch.setitem(backend_mod.REGISTRY, "local", (provider, "LocalBackend"))
+        load.assert_not_called()
+        backend = backend_mod.get_backend("local")
+        assert isinstance(backend, LocalBackend)
+        load.assert_called_once_with(provider)
+        with pytest.raises(ModuleNotFoundError) as exc:
+            backend.fetch_ohlcv("BTC/EUR", "1h")
+        assert exc.value.name == dependency
+        assert load.call_args_list == [call(provider), call(dependency)]
+
+        rows = [[1700000000000, 1, 2, 0.5, 1.5, 10]]
+        fetch = Mock(return_value=rows)
+        monkeypatch.setitem(sys.modules, dependency, types.SimpleNamespace(fetch_ohlcv=fetch))
+        assert backend.fetch_ohlcv("BTC/EUR", "1h") == rows
+        fetch.assert_called_once_with("BTC/EUR", "1h")

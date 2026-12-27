@@ -661,7 +661,7 @@ min_bars = 100
 
 @pytest.mark.slow
 class TestKrakenCacheCLIIntegration:
-    """CLI-Integration-Tests fuer Kraken-Cache (Phase 78)."""
+    """Die Strategie-CLI akzeptiert nur synthetische Daten."""
 
     def test_cli_data_source_help(self):
         """CLI zeigt --data-source in der Hilfe an."""
@@ -673,9 +673,7 @@ class TestKrakenCacheCLIIntegration:
         )
 
         assert result.returncode == 0
-        assert "--data-source" in result.stdout
-        assert "synthetic" in result.stdout
-        assert "kraken_cache" in result.stdout
+        assert "--data-source {synthetic}" in result.stdout
 
     def test_cli_synthetic_explicit(self):
         """CLI mit explizitem --data-source synthetic funktioniert."""
@@ -699,13 +697,8 @@ class TestKrakenCacheCLIIntegration:
         assert "Data-Source: synthetic" in result.stdout
         assert "[OK]" in result.stdout or result.returncode == 0
 
-    def test_cli_kraken_cache_with_real_data(self):
-        """CLI mit --data-source kraken_cache und echten Cache-Daten."""
-        # Pruefe ob BTC_EUR_1h.parquet existiert
-        cache_path = PROJECT_ROOT / "data" / "cache" / "BTC_EUR_1h.parquet"
-        if not cache_path.exists():
-            pytest.skip("BTC_EUR_1h.parquet nicht im Cache vorhanden")
-
+    def test_cli_rejects_retired_kraken_cache(self):
+        """Die Argumentprüfung weist die alte Quelle vor dem Laden von Kursdaten ab."""
         result = subprocess.run(
             [
                 sys.executable,
@@ -727,9 +720,10 @@ class TestKrakenCacheCLIIntegration:
             timeout=60,
         )
 
-        assert "Data-Source: kraken_cache" in result.stdout
-        # Sollte durchlaufen wenn Daten vorhanden
-        assert result.returncode in [0, 1]  # 0=OK, 1=FAIL (aber kein Crash)
+        assert result.returncode == 2
+        assert "--data-source" in result.stderr
+        assert "invalid choice" in result.stderr
+        assert "kraken_cache" in result.stderr
 
 
 # ============================================================================

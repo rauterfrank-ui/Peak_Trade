@@ -23,9 +23,22 @@ def test_parse_args_ohlcv_source():
     from run_portfolio_backtest_v2 import parse_args
 
     assert parse_args([]).ohlcv_source == "dummy"
-    assert parse_args(["--ohlcv-source", "kraken"]).ohlcv_source == "kraken"
-    assert parse_args(["--ohlcv-source", "KRAKEN"]).ohlcv_source == "kraken"
     assert parse_args(["--ohlcv-source", "  Dummy "]).ohlcv_source == "dummy"
+    assert parse_args(["--ohlcv-source", "csv"]).ohlcv_source == "csv"
+    assert parse_args(["--ohlcv-source", "  Fixture "]).ohlcv_source == "csv"
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize("source", ["kraken", "KRAKEN", "  Kraken "])
+def test_parse_args_rejects_retired_ohlcv_source(source, capsys):
+    from run_portfolio_backtest_v2 import parse_args
+
+    with pytest.raises(SystemExit) as exc:
+        parse_args(["--ohlcv-source", source])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "--ohlcv-source" in error
+    assert "kraken" in error.lower()
 
 
 @pytest.mark.smoke
@@ -164,7 +177,7 @@ def test_run_portfolio_backtest_v2_accepts_local_csv_source_smoke(tmp_path):
     assert not (tmp_path / "reports").exists()
 
 
-def test_portfolio_backtest_ohlcv_load_meta_parity_kraken_shortfall(monkeypatch):
+def test_portfolio_backtest_ohlcv_load_meta_parity_synthetic_shortfall(monkeypatch):
     """
     J1: Loader-Meta (z. B. bars_shortfall) muss wie bei Evaluate in Result- und
     Aggregat-Metadaten erscheinen; kein Netz: nur load_dummy_ohlcv + synthetische Meta.
@@ -187,10 +200,10 @@ def test_portfolio_backtest_ohlcv_load_meta_parity_kraken_shortfall(monkeypatch)
         ohlcv_csv_path=None,
         use_cache: bool = True,
     ):
-        df = load_dummy_ohlcv(symbol, n_bars=n_bars)
+        df = load_dummy_ohlcv(symbol, n_bars=n_bars - 1)
         meta = {
             "symbol": symbol,
-            "ohlcv_source": "kraken",
+            "ohlcv_source": source,
             "timeframe": timeframe,
             "n_bars_requested": n_bars,
             "bars_loaded": len(df),
@@ -214,6 +227,8 @@ def test_portfolio_backtest_ohlcv_load_meta_parity_kraken_shortfall(monkeypatch)
     )
 
     ohlcv_load = res.metadata.get("ohlcv_load", {})
+    assert ohlcv_load.get("ohlcv_source") == "dummy"
+    assert ohlcv_load["bars_loaded"] < ohlcv_load["n_bars_requested"]
     assert ohlcv_load.get("bars_shortfall") is True
     assert ohlcv_load.get("symbol") == "BTC/EUR"
 
