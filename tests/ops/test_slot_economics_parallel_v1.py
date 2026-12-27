@@ -100,7 +100,14 @@ def downstream(s, mp, receipts, overlap=None):
     wide = setup_downstream(s, mp, receipts, overlap)
     results = a.poll(REV, research=True)["runs"][s.run.id]
     if "3" in results:
-        assert results.pop("3") == [report(s)["3"]]
+        # The isolated A/B fixture has no public Slot 3 features packet.
+        (third,) = results.pop("3")
+        expected = report(s)["3"]
+        assert third == dict(
+            expected, prior_observation=dict(status="UNAVAILABLE", reason="SOURCE_PENDING")
+        )
+        assert not third["learning_export"]
+        assert not (s.a / "slot3-public-v1" / str(s.run.id) / "question.json").exists()
     chains = {}
     for path in s.a.rglob("chain.json"):
         if path.parent.name == "research":
@@ -718,7 +725,7 @@ def test_retry_corroborates_frozen_studies_without_rewriting_history(branch, mon
     class Joined(Exception):
         pass
 
-    def stop(*args):
+    def stop(*args, quotes=None):
         raise Joined
 
     monkeypatch.setattr(paper, "_join", stop)

@@ -141,7 +141,23 @@ def test_native_research(case, monkeypatch, slot, btc):
         assert trial["experiment_id"] == original["experiment_id"]
         assert trial["status"] == "HOLD_RESEARCH"
         assert trial["next_question"] == "REVIEW_MISSING_EVIDENCE"
+        # The measured references are negative. SL04 must keep them open,
+        # now for that reason rather than for missing windows.
         assert "WALK_FORWARD" in trial["open_tests"]
+        extra = original["supplemental"]
+        (walk,) = (r for r in extra["test_results"] if r["test_id"] == "WALK_FORWARD")
+        assert walk["status"] == "BLOCKED"
+        obs = extra["observations"]
+        assert "rolling_holdout_returns" not in obs
+        windows = obs["walk_forward_windows"]
+        assert len(windows) == 2
+        for w, (left, right) in zip(
+            windows, (("train", "validation"), ("validation", "holdout")), strict=True
+        ):
+            assert w["train_sharpe"] == obs["split_metrics"][left]["sharpe"]
+            assert w["test_sharpe"] == obs["split_metrics"][right]["sharpe"]
+            assert w["sample_size"] == obs["split_metrics"][right]["sample_size"]
+            assert w["selected_before"] < w["test_start"]
         assert not trial["failed_tests"]
     refusals = decision["retest_feedback"]
     if slot in (1, 2):

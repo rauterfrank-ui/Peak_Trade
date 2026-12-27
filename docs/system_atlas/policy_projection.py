@@ -2222,6 +2222,18 @@ INDEX_PRICE_OBSERVATION_DELTAS = {
 }
 
 
+SLOT3_DEMO_WS_PAUSE_DELTAS = {
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "df953bb6ea49a60100ec230e93360ed9993d1591b1201314fd05391f401c7b77",
+        "5190bab1b61c95d31e2a40632448b12f380432bb81b05138d575d49bdfcbcf3e",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_cli_v1.py": (
+        "b8ec674cfe8851d4dc86f797c97e7e38ee79ca256666ccc9d653edaa82ec0cc2",
+        "ea93823bf1ee929d468a591bb83d2206739803f9bac3819fc808be03db2915b7",
+    ),
+}
+
+
 def _has_index_price_observation_delta(root: Path) -> bool:
     return any(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
@@ -2496,6 +2508,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                 if path not in N5_ORIGINAL_MARKET_INPUT_DELTAS:
                     parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, INDEX_PRICE_OBSERVATION_DELTAS)
+    if any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DEMO_WS_PAUSE_DELTAS.items()
+    ):
+        if full_inventory:
+            for path, (before, _) in SLOT3_DEMO_WS_PAUSE_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT3_DEMO_WS_PAUSE_DELTAS)
     return parent
 
 

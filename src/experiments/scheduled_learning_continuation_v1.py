@@ -576,9 +576,13 @@ def _read_archived_research(root, sample, run, bound, result, ids, row, chain, j
         "PRIOR_SPREAD",
     )
     units[:2] = enriched
-    from src.experiments.scheduled_research_evaluation_v1 import measured_panel, panel_failures
+    from src.experiments.scheduled_research_evaluation_v1 import (
+        measured_panel,
+        panel_failures,
+        use_split_windows,
+    )
 
-    panel = measured_panel(packets, row["completed_utc"])
+    panel = measured_panel(packets, row["completed_utc"], windows=use_split_windows(job, row))
     _require(digest_v1(panel) == digest_v1(chain["research_panel"]), "PRIOR_PANEL")
     from src.experiments.scheduled_learning_cycle_v1 import optimization_return
 
@@ -587,16 +591,13 @@ def _read_archived_research(root, sample, run, bound, result, ids, row, chain, j
         digest_v1(returned) == digest_v1(chain["optimization_return"]), "PRIOR_OPTIMIZATION_RETURN"
     )
     failures = panel_failures(root, panel, verify=True)
-    units = [
-        replace(
-            unit,
-            late_failures=(
-                *unit.late_failures,
-                *failures[unit.research_loop_record["selected_experiment_id"]],
-            ),
-        )
-        for unit in units
-    ]
+    # A supplemental SL04 rejection has no SL07 parent. Keep it attached to
+    # its measured panel for review, never splice it into the spread pair.
+    panel_rejections = {
+        eid: [f["failure_record_id"] for f in records]
+        for eid, records in failures.items()
+        if records
+    }
     from src.experiments.scheduled_research_evaluation_v1 import read_late_reviews
 
     reviews = read_late_reviews(
@@ -607,9 +608,11 @@ def _read_archived_research(root, sample, run, bound, result, ids, row, chain, j
         cutoff,
         pinned["reviews"] if pinned is not None else None,
     )
-    from src.experiments.scheduled_candidate_shadow_v1 import prior_return
+    from src.experiments.scheduled_candidate_shadow_v1 import candidate_feedback, prior_return
 
-    shadow, units = prior_return(
+    # Only the question can cross into this campaign. No new archive capability
+    # and no raw Shadow data in the native search, even on a Paper predecessor.
+    shadow, paired = prior_return(
         root,
         chain,
         packets,
@@ -632,6 +635,14 @@ def _read_archived_research(root, sample, run, bound, result, ids, row, chain, j
         window=dict(units[0].time_horizon),
         gap=receipt["gap_id"],
     )
+    # A legacy, already frozen within-tolerance answer had no dispatch receipt.
+    # Preserve that exact readback. A new job must bind every dispatch below.
+    if shadow is not None and (
+        pinned is None or "candidate_feedback" in pinned or shadow["failure"] is not None
+    ):
+        link["candidate_feedback"] = candidate_feedback(shadow, paired, cutoff)
+    if panel_rejections:
+        link["panel_rejections"] = panel_rejections
     return link, units
 
 
@@ -679,6 +690,14 @@ def campaign(work, start, config_digest, pinned=None):
 
 def check_campaign(work, job, bound, result):
     history, units = campaign(work, job["market_start"], job["research_config"], job["history"])
+    if "panel_windows" in job:
+        _require(
+            all(
+                (link["candidate_return"] is not None) == ("candidate_feedback" in link)
+                for link in history
+            ),
+            "CANDIDATE_FEEDBACK_MISSING",
+        )
     feedback = result.get("campaign_meta_feedback")
     sources = []
     for unit in units:

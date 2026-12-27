@@ -43,9 +43,26 @@ from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import
 from scripts.ops.check_n1_double_play_runtime_seal_v1 import verify_content
 
 REPO = Path(__file__).resolve().parents[2]
+DEMO_WS_PAUSED = "SLOT3_DEMO_WEBSOCKET_PAUSED"
 
 
-def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
+def _session_store(config):
+    return Path(config["testnet_root"]) / "testnet-state/budget-owner/owner/reservations.sqlite3"
+
+
+def _demo_ws_recovery_candidate(config, bound):
+    # This only preserves access to recovery. The owner still verifies the
+    # original registration, account and start in start_or_recover_v1.
+    from src.ops.btc_demo_lane3_v2 import _demo_lane_root
+
+    store = _session_store(config)
+    if not store.is_file() or store.resolve() != store or not store.stat().st_size:
+        return False
+    _demo_lane_root(config["testnet_root"], bound=bound)
+    return True
+
+
+def prepare_btc_demo_host_v1(config, *, require_integrated_source=False, funding_websocket=False):
     validate_btc_demo_host_config_v1(config)
     bound = configured_demo_bound_v1(config)
     path = Path(config["entry_budget_policy_path"])
@@ -66,7 +83,13 @@ def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
         )
     with slot3_demo_gate_v1(config) as gate:
         require_active_demo_gate_v1(gate)
+    event_clock = config["schema"] == SLOT3_EVENT_CONFIG
+    paused = (event_clock or funding_websocket) and not _demo_ws_recovery_candidate(config, bound)
+    if paused and require_integrated_source:
+        raise ValueError(DEMO_WS_PAUSED)
     blockers = verify_content(REPO)
+    if paused:
+        blockers.append(DEMO_WS_PAUSED)
     try:
         current = resolve_and_assert_live_post_execution_baseline_v1(
             declared_baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA
@@ -75,7 +98,6 @@ def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
             blockers.append("BTC_DEMO_PREPARED_REPOSITORY_REVISION_CHANGED")
     except (ValueError, RuntimeError) as exc:
         blockers.append(type(exc).__name__ + ":" + str(exc))
-    event_clock = config["schema"] == SLOT3_EVENT_CONFIG
     if event_clock:
         from importlib.util import find_spec
 
@@ -149,7 +171,7 @@ def main(argv=None):
     parser.add_argument(
         "--funding-websocket",
         action="store_true",
-        help="Use only the public Demo funding channel for independent X-Perps, with Demo REST fallback.",
+        help="Demo funding WebSocket for existing sessions only. New subscriptions are paused.",
     )
     parser.add_argument("--operator-start", type=Path)
     args = parser.parse_args(argv)
@@ -171,12 +193,14 @@ def main(argv=None):
     if args.operator_start is None:
         parser.error("--run requires an explicit --operator-start record")
     require_nonlive_write_paths_v1(config["testnet_root"])
-    prepare_btc_demo_host_v1(config, require_integrated_source=True)
+    prepare_btc_demo_host_v1(
+        config, require_integrated_source=True, funding_websocket=args.funding_websocket
+    )
     start = BtcDemoHostStartV1.from_record_v1(json.loads(args.operator_start.read_bytes()))
     # Recovery validates this same original start against the registered writer.
-    if not (
-        Path(config["testnet_root"]) / "testnet-state/budget-owner/owner/reservations.sqlite3"
-    ).is_file():
+    if not _session_store(config).is_file():
+        if config.get("schema") == SLOT3_EVENT_CONFIG or args.funding_websocket:
+            raise ValueError(DEMO_WS_PAUSED)
         start.validate_v1(config=config, now_unix=time.time())
     from src.ops.independent_slot_occupancy_v1 import occupy
 

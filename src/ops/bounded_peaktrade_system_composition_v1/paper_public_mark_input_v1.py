@@ -75,13 +75,13 @@ class PaperPublicMarkInputV1:
             observed.append((replace(fact, quality=quality), envelope))
         return observed
 
-    def check_context(self, fact, envelope, *, context, now, record_input=None):
+    def check_context(self, fact, envelope, *, context, now, record_input=None, slot3_ws=None):
         """Check an already bound REST context at use and the unchanged WS row at the Core seam."""
         receipt = self.checked_ws_input(fact, envelope, context=context, now=now)
-        if record_input is not None:
+        if slot3_ws is None and record_input is not None:
             record_input(receipt)
-        # No invented REST response code. The sealed price owner alone decides
-        # whether this WS observation can supply the original current Mark.
+        # Preserve the original wire format. The offline Slot 3 observation
+        # terminates here and never grants admission to a productive cycle.
         prices = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
             mark_price_payload=envelope.payload,
             venue_native_id=self.slot.native_id,
@@ -89,7 +89,16 @@ class PaperPublicMarkInputV1:
             index_acquired_at_utc=context.index_acquired_at,
             mark_acquired_at_utc=fact.timestamps.captured_at,
         )
-        return prices.require_current_mark_clock_v1(observed_unix=now)
+        if slot3_ws is None:
+            return prices.require_current_mark_clock_v1(observed_unix=now)
+        from src.ops.slot3_public_mark_v1 import Slot3MarkStreamV1
+
+        if type(slot3_ws) is not Slot3MarkStreamV1:
+            raise ValueError("SLOT3_WS_OWNER_REQUIRED")
+        event = slot3_ws.verify_clock(self, fact, envelope, context, now, prices)
+        if record_input is not None:
+            record_input(dict(receipt, slot3_ws=slot3_ws.evidence(), authority="NONE"))
+        return event
 
     def checked_ws_input(self, fact, envelope, *, context, now, previous_minute=False):
         """Return the checked WS evidence for Paper consumers."""

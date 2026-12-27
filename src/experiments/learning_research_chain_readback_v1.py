@@ -557,6 +557,7 @@ def _read_one(workspace, learning_digest, completed, job, inputs, *, cold):
     if "forward_test" in job:
         from src.experiments.scheduled_research_evaluation_v1 import (
             measured_panel,
+            use_split_windows,
             panel_failures,
             regime_review,
             portfolio_review,
@@ -565,7 +566,9 @@ def _read_one(workspace, learning_digest, completed, job, inputs, *, cold):
         extra.update(
             forward_test=job["forward_test"],
             prior_campaign=job["history"],
-            research_panel=measured_panel(panel_inputs, completed["completed_utc"]),
+            research_panel=measured_panel(
+                panel_inputs, completed["completed_utc"], windows=use_split_windows(job, completed)
+            ),
         )
         _require(
             read_v1(root / "completion-clock.json")

@@ -418,8 +418,13 @@ def _research(
         surface=b["surface"],
         session=b["session"],
     )
+    from src.experiments.scheduled_research_evaluation_v1 import SPLIT_WINDOWS
+
+    # Pin new jobs before measuring. Never add windows on a legacy retry.
+    policy = {"panel_windows": SPLIT_WINDOWS} if prior is None or "panel_windows" in prior else {}
     inputs = digest_v1(
         dict(
+            **policy,
             market=market,
             scheduled_spread=spread,
             profile=profile.model_dump(mode="json"),
@@ -427,6 +432,7 @@ def _research(
         )
     )
     job = dict(
+        **policy,
         started_utc=read_v1(job_path)["started_utc"] if job_path.exists() else scheduled.now(),
         source=source,
         core_observation=core_ref,
@@ -517,6 +523,7 @@ def _research(
         end = read_v1(end_path)
         require(end["result"] == digest_v1(result), "COMPLETION_CHANGED")
         record = dict(
+            **policy,
             started_utc=started,
             completed_utc=end["end"],
             source=source,

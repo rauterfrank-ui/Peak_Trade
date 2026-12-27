@@ -324,12 +324,15 @@ def _memory(base, plan, loop, observed, *, verify):
 
 
 def _check(work, chain, packets, *, verify):
-    from src.experiments.scheduled_research_evaluation_v1 import measured_panel
+    from src.experiments.scheduled_research_evaluation_v1 import measured_panel, use_split_windows
 
     base = _safe(work, "candidate-shadow")
     plan = read_v1(_safe(base, "plan.json"))
     stamp = read_v1(_safe(work, "completion-clock.json"))["end"]
-    panel = measured_panel(packets, stamp)
+    key = chain["learning_digest"]
+    job = read_v1(_safe(work, f"jobs/{key}.json"))
+    completed = read_v1(_safe(work, f"completed/{key}.json"))
+    panel = measured_panel(packets, stamp, windows=use_split_windows(job, completed))
     _require(digest_v1(panel) == digest_v1(chain["research_panel"]), "SHADOW_PANEL")
     eid = plan["question"]["experiment_id"]
     (trial,) = (t for t in panel["trials"] if t["experiment_id"] == eid)
@@ -452,7 +455,10 @@ def advance(work, chain, *, instruction=None, trusted=None, minute=None):
 
 
 def prior_return(work, chain, packets, units, cutoff, pinned):
-    """Pass only the verified SL03 failure to SL11. Never admit a loose Shadow record."""
+    """Rebuild the complete candidate evidence for the isolated Shadow reader.
+
+    These units belong to the Shadow archive, not the general scheduled search.
+    """
     path = _safe(work, "candidate-shadow/ready.json")
     if pinned is False or (pinned is None and not path.exists()):
         return None, units
@@ -462,11 +468,73 @@ def prior_return(work, chain, packets, units, cutoff, pinned):
     _require(_utc(row["known"]) < cutoff and (pinned is None or pinned == row), "SHADOW_PIN")
     checked, failure = _check(work, chain, packets, verify=True)
     _require(checked == row, "SHADOW_REREAD")
-    if failure:
-        units = [
-            replace(u, late_failures=(*u.late_failures, failure))
-            if u.research_loop_record["selected_experiment_id"] == row["experiment"]
-            else u
-            for u in units
-        ]
-    return row, units
+    from src.experiments.canonical_reality_gap_store_persist_v1 import CanonicalRealityGapStoreV1
+    from src.experiments.campaign_reality_gap_return_v1 import derive_late_failure_v1
+
+    gap = CanonicalRealityGapStoreV1(_safe(work, "candidate-shadow/gaps")).get(row["gap"])
+    matches = [
+        i
+        for i, unit in enumerate(units)
+        if unit.research_loop_record["selected_experiment_id"] == row["experiment"]
+    ]
+    _require(len(matches) == 1, "SHADOW_RETURN_PARENT")
+    i = matches[0]
+    unit = units[i]
+    _require(
+        gap["observed_surface"] == "SHADOW"
+        and gap["reality_gap_record_id"] == row["gap"]
+        and gap["created_at"] == row["known"]
+        and gap["overall_disposition"] == row["disposition"]
+        and derive_late_failure_v1(unit.research_loop_record, gap) == failure
+        and (failure["failure_record_id"] if failure else None) == row["failure"]
+        and all(g["reality_gap_record_id"] != row["gap"] for g in unit.late_gaps)
+        and all(f["failure_record_id"] != row["failure"] for f in unit.late_failures),
+        "SHADOW_RETURN_EVIDENCE",
+    )
+    paired = list(units)
+    paired[i] = replace(
+        unit,
+        late_gaps=(*unit.late_gaps, gap),
+        late_failures=(*unit.late_failures, failure) if failure else unit.late_failures,
+    )
+    return row, paired
+
+
+def candidate_feedback(row, paired, cutoff):
+    """Route one verified answer as an offline research question, never a training row."""
+    from src.experiments.double_play_feedback_v1 import intake
+
+    (unit,) = (
+        u for u in paired if u.research_loop_record["selected_experiment_id"] == row["experiment"]
+    )
+    gap = unit.late_gaps[-1]
+    rejected = gap["overall_disposition"] == "REJECTED_REALITY_GAP"
+    action = "INVESTIGATE_MODEL_DIVERGENCE" if rejected else "REPLICATE_INDEPENDENTLY"
+    _require(
+        gap["overall_disposition"] in ("REJECTED_REALITY_GAP", "WITHIN_THRESHOLD")
+        and gap["reality_gap_record_id"] == row["gap"]
+        and gap["observed_surface"] == "SHADOW"
+        and gap["created_at"] == row["known"]
+        and row["disposition"] == gap["overall_disposition"]
+        and (
+            bool(unit.late_failures)
+            and unit.late_failures[-1]["failure_record_id"] == row["failure"]
+            if rejected
+            else row["failure"] is None
+        )
+        and row["next_question"] == action
+        and row["authority"] == "NONE"
+        and row["economic_acceptance"] is row["funding_cashflow_proven"] is False
+        and _utc(row["known"]) < cutoff,
+        "SHADOW_RETURN_ACTION",
+    )
+    return intake(
+        {},
+        row["plan"],
+        "SEARCH_DECISION",
+        row["experiment"],
+        _utc(row["known"]).value,
+        cutoff.value,
+        digest_v1(row),
+        action,
+    )

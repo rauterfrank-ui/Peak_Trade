@@ -607,6 +607,13 @@ def _finished(key, rows, *, research):
         if status == "NOT_REQUESTED":
             continue
         if key == "3":
+            if row.get("prior_observation", {}).get("status") in (
+                "UNAVAILABLE",
+                "WAITING_FOR_ASSIGNMENT",
+                "WAITING_FOR_OBSERVATION",
+                "WAITING_FOR_KNOWLEDGE",
+            ):
+                return False
             if status not in ("TESTNET_DIAGNOSTIC", "EXPIRED"):
                 return False
             continue
@@ -663,6 +670,30 @@ def _series(revision, run_id, *, research=False, progress=None):
     with replay_point("review"):
         run = checked_run(run_id, revision)
         report = review.prepare(BASE, revision, APPROVAL, run)
+    # Resolve public Slot 3 evidence before the first A admission. The independent
+    # Demo status below is never the source of a measurement or an execution.
+    third = report["slots"].get("3")
+    # A status-only report carries no public measurement mandate.
+    if third and third.get("surface") == "TESTNET" and third.get("status") != "NOT_REQUESTED":
+        from scripts.ops.slot3_prelearning_v1 import before_learning
+
+        try:
+            lane = [a for a in report.get("assignments", ()) if a.get("slot") == 3]
+            require(
+                len(lane) == 1
+                and type(lane[0]["slot"]) is int
+                and lane[0]["enabled"] is True
+                and lane[0]["lane"] == "LANE_3"
+                and lane[0]["surface"] == third["surface"]
+                and lane[0]["session"] == third["session"] == run.session(3)
+                and report["revision"] == run.sha
+                and report["run_id"] == run.id,
+                "SLOT3_ASSIGNMENT_REQUIRED",
+            )
+            prior = before_learning(BASE, STORE, run)
+        except Exception as exc:
+            prior = dict(status="UNAVAILABLE", reason=host.reason(exc))
+        report["slots"]["3"] = dict(third, prior_observation=prior)
     slots = {}
     reused = set()
     # A study belongs to the session, even across scheduler retries. Its digest

@@ -96,7 +96,25 @@ def _splits(measured):
     return runs, metrics
 
 
-def _additional_suite(unit, measured, points, stamp):
+SPLIT_WINDOWS = "FIXED_MA_ADJACENT_SPLITS_V1"
+
+
+def use_split_windows(job, completed):
+    """Old jobs must reproduce their original panel, including absent evidence."""
+    if "panel_windows" not in job and "panel_windows" not in completed:
+        return False
+    core._require(
+        job.get("panel_windows") == completed.get("panel_windows") == SPLIT_WINDOWS,
+        "PANEL_WINDOW_POLICY",
+    )
+    return True
+
+
+def _has_windows(panel):
+    return any("walk_forward_windows" in t["supplemental"]["observations"] for t in panel["trials"])
+
+
+def _additional_suite(unit, measured, points, stamp, *, windows):
     """Reuse the original policy, costs and disjoint, separately executed splits."""
     original = unit.research_loop_record["robustness_evidence"]
     policy = sl04.canonical_robustness_policy_v1()
@@ -124,8 +142,22 @@ def _additional_suite(unit, measured, points, stamp):
         returns=values,
         split_metrics=metrics,
         metrics=dimensions,
-        rolling_holdout_returns=_returns(runs["holdout"]).tolist(),
     )
+    if windows:
+        # Fixed parameters throughout. Each reference ends before the next test begins.
+        # This is not a re-optimization or a replacement for the native robustness record.
+        observations["walk_forward_windows"] = [
+            dict(
+                train_sharpe=metrics[left]["sharpe"],
+                test_sharpe=metrics[right]["sharpe"],
+                sample_size=metrics[right]["sample_size"],
+                selected_before=runs[left]["period_end"],
+                test_start=runs[right]["period_start"],
+            )
+            for left, right in (("train", "validation"), ("validation", "holdout"))
+        ]
+    else:
+        observations["rolling_holdout_returns"] = _returns(runs["holdout"]).tolist()
     # These are independently executed splits, not slices of a full equity curve.
     # No training trade can overlap holdout. Leave the entire validation interval
     # unused between the two runs for the embargo contrast (fixed parameters).
@@ -267,7 +299,7 @@ def _panel_pairs(packets, stamp):
     return entries, pairs, comparable
 
 
-def measured_panel(packets, stamp):
+def measured_panel(packets, stamp, *, windows=True):
     """One historical window. Pairs are research variants, never two actual slot accounts."""
     entries, pairs, comparable = _panel_pairs(packets, stamp)
     points = []
@@ -288,7 +320,7 @@ def measured_panel(packets, stamp):
     trials = []
     for unit, measured in entries:
         loop = unit.research_loop_record
-        extended = _additional_suite(unit, measured, points, stamp)
+        extended = _additional_suite(unit, measured, points, stamp, windows=windows)
         splits, split_metrics = _splits(measured)
         test = splits["holdout"]
         trials.append(
@@ -474,7 +506,11 @@ def portfolio_review(
         and type(policy) is owner.PortfolioPolicyV1
         and (panel_at is None or core._utc(panel_at) <= core._utc(stamp))
         and digest_v1(panel)
-        == digest_v1(measured_panel(packets, stamp if panel_at is None else panel_at))
+        == digest_v1(
+            measured_panel(
+                packets, stamp if panel_at is None else panel_at, windows=_has_windows(panel)
+            )
+        )
         and observation_digest
         == digest_v1(
             dict(panel=digest_v1(panel), observations=observations, policy=asdict(policy))
@@ -580,7 +616,7 @@ def _read_study(work, packets, chain, stamp, body):
         core._require(body["kind"] == "portfolio", "STUDY_KIND")
         data = body["data"]
         selected = [p for p in packets if p[1]["experiment_id"] in data["members"]]
-        panel = measured_panel(selected, stamp)
+        panel = measured_panel(selected, stamp, windows=_has_windows(chain["research_panel"]))
         report = portfolio_review(
             selected,
             panel,
@@ -624,7 +660,8 @@ def bind_study(work, *, kind, data, source_digest, known_at, policy=None):
     core._require(
         core._utc(known_at) <= pd.Timestamp.now(tz="UTC")
         and chain["learning_digest"] == key == completed["learning_digest"]
-        and digest_v1(chain["research_panel"]) == digest_v1(measured_panel(packets, stamp))
+        and digest_v1(chain["research_panel"])
+        == digest_v1(measured_panel(packets, stamp, windows=_has_windows(chain["research_panel"])))
         and kind in ("regime", "portfolio")
         and (policy is None) == (kind == "regime"),
         "STUDY_ORIGINAL",
