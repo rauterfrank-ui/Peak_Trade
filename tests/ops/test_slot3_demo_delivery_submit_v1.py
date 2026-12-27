@@ -87,11 +87,14 @@ def ranked_entry_case(tmp_path, monkeypatch, direction, config, row, price, pric
                 obs,
                 cycle_id=host.writer_session_id + ":market:" + str(i),
                 funding_rate=0.0001 if periodic else 0.0,
+                # These two simulated responses are sampled in the same tick.
+                index_acquired_at_utc=obs.mark_acquired_at_utc,
                 index_tickers_payload=dict(
                     code="0",
                     data=[
                         dict(
                             instId=native.split("-")[0] + "-USD",
+                            ts=obs.mark_price_payload["data"][0]["ts"],
                             idxPx=str(price + direction * price_step * i),
                         )
                     ],

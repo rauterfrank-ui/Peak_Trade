@@ -244,7 +244,7 @@ def _inject_cap24_lane_canonical_price_provenance_v1(
         by_lane = build_n5_lane_canonical_price_provenance_from_cap24_v1(
             selected_pairs,
             cap24_bind.mark_price_by_native_id,
-            index_px=float(index_px),
+            index_px=index_px,
             source_provenance_by_lane=original_by_lane,
         )
     except Cap24LaneCanonicalPriceProvenanceComposeError as exc:

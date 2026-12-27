@@ -31,6 +31,7 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_candidat
 from src.ops.full_core_live_path_composition_root_v1.current_productive_canonical_price_provenance_v1 import (
     build_cmc_mark_provenance_from_okx_mark_price_payload_v1,
     build_provenance_from_resolved_cmc_mark_and_index_v1,
+    price_clock_json_v1,
     INDEX_SOURCE_OKX_INDEX_TICKERS,
     INDEX_SOURCE_OKX_MARK_IDX_PX,
 )
@@ -210,6 +211,33 @@ class ZkpPaperMarketV1:
     funding_selection: FundingSelection | None = None
 
     @property
+    def index_acquired_at(self):
+        receipt = (self.source_observations or {}).get("index")
+        if (
+            receipt is None
+            or receipt.payload != self.index_payload
+            or self.source_hashes.get("index") != receipt.body_sha256
+        ):
+            raise ValueError("PAPER_INDEX_SOURCE_MISMATCH")
+        return receipt.acquired_at_utc
+
+    def index_is_current_v1(self, now):
+        """Recheck the original observation at use, independent of the Mark age."""
+        try:
+            prices = build_paper_mark_provenance_v1(
+                mark_price_payload=self.mark_payload,
+                venue_native_id=self.slot.native_id,
+                index_from_index_tickers=self.index_payload,
+                index_acquired_at_utc=self.index_acquired_at,
+                mark_acquired_at_utc=self.mark_acquired_at,
+                dated_paper_contract=self.slot.delivery_future,
+            )
+            prices.require_current_mark_clock_v1(observed_unix=now)
+        except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+            return False
+        return True
+
+    @property
     def funding_deadline(self):
         from src.ops.opening_funding_ws_v1 import FundingPush
 
@@ -306,6 +334,7 @@ def build_paper_mark_provenance_v1(
     venue_native_id,
     index_from_index_tickers,
     mark_acquired_at_utc,
+    index_acquired_at_utc="",
     dated_paper_contract=False,
 ):
     dated = re.fullmatch(r"([A-Z0-9]+-[A-Z0-9]+)-[0-9]{6}", venue_native_id)
@@ -314,6 +343,7 @@ def build_paper_mark_provenance_v1(
             mark_price_payload=mark_price_payload,
             venue_native_id=venue_native_id,
             index_from_index_tickers=index_from_index_tickers,
+            index_acquired_at_utc=index_acquired_at_utc,
             mark_acquired_at_utc=mark_acquired_at_utc,
         )
     mark = _one(mark_price_payload, venue_native_id)
@@ -325,6 +355,8 @@ def build_paper_mark_provenance_v1(
     ):
         raise ValueError("RANKED_PAPER_DATED_MARK_OR_INDEX_INVALID")
     mark_index = mark.get("idxPx")
+    if isinstance(mark_index, bool) or isinstance(index.get("idxPx"), bool):
+        raise ValueError("INDEX_PX_BOOLEAN_FORBIDDEN")
     provenance = build_provenance_from_resolved_cmc_mark_and_index_v1(
         venue_native_id=venue_native_id,
         mark_px=float(_decimal(mark["markPx"], positive=True)),
@@ -333,16 +365,10 @@ def build_paper_mark_provenance_v1(
     )
     return replace(
         provenance,
-        mark_clock_json=json.dumps(
-            dict(
-                payload=mark_price_payload,
-                captured_at_utc=mark_acquired_at_utc,
-                payload_sha256=canonical_digest_v1(mark_price_payload),
-            ),
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        ),
+        mark_clock_json=price_clock_json_v1(mark_price_payload, mark_acquired_at_utc),
+        index_clock_json="null"
+        if mark_index
+        else price_clock_json_v1(index_from_index_tickers, index_acquired_at_utc),
     )
 
 
@@ -596,6 +622,7 @@ def _bind_paper_market(
         mark_price_payload=mark_payload,
         venue_native_id=slot.native_id,
         index_from_index_tickers=payloads["index"],
+        index_acquired_at_utc=observations["index"].acquired_at_utc,
         dated_paper_contract=slot.delivery_future,
         mark_acquired_at_utc=observations["mark"].acquired_at_utc,
     )

@@ -587,6 +587,7 @@ class BtcDemoRuntimeV1:
             funding,
             self.portfolio is None,
             index_tickers_payload=rows["index"].payload,
+            index_acquired_at_utc=rows["index"].acquired_at_utc,
         )
         return obs, (rows, originals) if retain_card_sources or retain_occupied_sources else rows
 
@@ -1131,6 +1132,7 @@ class BtcDemoRuntimeV1:
             venue_native_id=self.bound.venue_native_id,
             index_from_index_tickers=observation.index_tickers_payload,
             mark_acquired_at_utc=observation.mark_acquired_at_utc,
+            index_acquired_at_utc=observation.index_acquired_at_utc,
             slot3_demo_bound=self.bound if ranked_delivery_v1(self.bound) else None,
         )
         if not stream_mode:

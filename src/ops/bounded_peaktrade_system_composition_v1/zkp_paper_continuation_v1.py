@@ -758,10 +758,13 @@ class ZkpPaperContinuationV1:
             )
         ):
             return {"status": "WAITING_FOR_NEW_MARK"}
+        if not market.index_is_current_v1(clock()):
+            return {"status": "BLOCKED", "reason": "PAPER_PRICE_EXPIRED_AT_CONTINUATION"}
         provenance = build_paper_mark_provenance_v1(
             mark_price_payload=market.mark_payload,
             venue_native_id=self.slot.native_id,
             index_from_index_tickers=market.index_payload,
+            index_acquired_at_utc=market.index_acquired_at,
             dated_paper_contract=self.slot.delivery_future,
             mark_acquired_at_utc=market.mark_acquired_at,
         )

@@ -163,6 +163,7 @@ class BtcDemoMarketObservationV1:
     funding_rate: float
     venue_flat: bool
     index_tickers_payload: dict | None = None
+    index_acquired_at_utc: str = ""
 
 
 class BtcDemoOfflineTradingHostV1:
@@ -227,6 +228,7 @@ class BtcDemoOfflineTradingHostV1:
             mark_price_payload=obs.mark_price_payload,
             index_tickers_payload=obs.index_tickers_payload,
             mark_acquired_at_utc=obs.mark_acquired_at_utc,
+            index_acquired_at_utc=obs.index_acquired_at_utc,
             bid_px=obs.bid_px,
             ask_px=obs.ask_px,
             volume=obs.volume,
@@ -723,6 +725,7 @@ class BtcDemoOfflineTradingHostV1:
             venue_native_id=demo._NATIVE,
             index_from_index_tickers=obs.index_tickers_payload,
             mark_acquired_at_utc=obs.mark_acquired_at_utc,
+            index_acquired_at_utc=obs.index_acquired_at_utc,
         )
         mark_event = provenance.require_current_mark_clock_v1(observed_unix=obs.observed_unix)
         closes, candle_open = extract_finalized_candle_closes_v1(obs.candles_payload)
@@ -784,6 +787,7 @@ class BtcDemoOfflineTradingHostV1:
                     mark_price_payload=obs.mark_price_payload,
                     index_tickers_payload=obs.index_tickers_payload,
                     mark_acquired_at_utc=obs.mark_acquired_at_utc,
+                    index_acquired_at_utc=obs.index_acquired_at_utc,
                 ),
                 native_id=self.budget.bound.venue_native_id,
                 cursor_store_root=self.cursor_root,

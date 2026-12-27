@@ -62,6 +62,8 @@ def load_paper_liquidity_policy_v1(repo: Path) -> PaperLiquidityPolicyV1:
 
 
 def _decimal(value, *, positive=False):
+    if isinstance(value, bool):
+        raise ValueError("ZKP_PAPER_NUMERIC_INPUT_INVALID")
     number = Decimal(str(value))
     if not number.is_finite() or positive and number <= 0:
         raise ValueError("ZKP_PAPER_NUMERIC_INPUT_INVALID")
@@ -69,7 +71,7 @@ def _decimal(value, *, positive=False):
 
 
 def _timestamp(row, name="ts"):
-    raw = row[name]
+    raw = row.get(name)
     if not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal() or int(raw) <= 0:
         raise ValueError("ZKP_PAPER_EVENT_TIMESTAMP_INVALID")
     return int(raw)

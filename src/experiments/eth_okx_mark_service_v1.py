@@ -181,6 +181,7 @@ def verified_packet(root, plan, attempt):
             dict(
                 cycle_id=digest_v1([anchor, len(events), row]),
                 mark_acquired_at_utc=row["utc"],
+                index_acquired_at_utc=context["index"]["received"],
                 observed_unix=received,
                 mark_price_payload=dict(code="0", data=msg["data"]),
                 candles_payload=payloads["candles"],

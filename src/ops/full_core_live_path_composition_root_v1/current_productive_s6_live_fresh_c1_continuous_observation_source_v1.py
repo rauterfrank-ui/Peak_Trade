@@ -123,7 +123,7 @@ class LiveFreshC1ContinuousObservationSourceV1:
 
     def _fetch_mark_price_payloads_for_native_v1(
         self, *, poll_index: int
-    ) -> tuple[Mapping[str, Any], Mapping[str, Any] | None, str] | None:
+    ) -> tuple[Mapping[str, Any], Mapping[str, Any] | None, str, str] | None:
         """Public GET mark-price (+ index-tickers when idx missing) for Cap24-bound native_id."""
         native = str(self.native_id or "").strip()
         if not native:
@@ -147,6 +147,7 @@ class LiveFreshC1ContinuousObservationSourceV1:
         if mark_px is None:
             return None
         index_payload: Mapping[str, Any] | None = None
+        index_acquired_at_utc = ""
         if index_from_mark is None:
             index_inst = resolve_okx_index_ticker_inst_id_v1(native)
             index_endpoint = f"{ENDPOINT_MARKET_INDEX_TICKERS}?instId={index_inst}"
@@ -161,6 +162,7 @@ class LiveFreshC1ContinuousObservationSourceV1:
                 candidate = getattr(index_result, "payload", None)
                 if isinstance(candidate, dict):
                     index_payload = candidate
+                    index_acquired_at_utc = str(getattr(index_result, "acquired_at_utc", ""))
         try:
             build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
                 mark_price_payload=mark_payload,
@@ -169,7 +171,12 @@ class LiveFreshC1ContinuousObservationSourceV1:
             )
         except ProductiveCanonicalPriceProvenanceError:
             return None
-        return mark_payload, index_payload, str(getattr(mark_result, "acquired_at_utc", ""))
+        return (
+            mark_payload,
+            index_payload,
+            str(getattr(mark_result, "acquired_at_utc", "")),
+            index_acquired_at_utc,
+        )
 
     def poll(self) -> InjectedContinuousObservationV1 | None:
         ok, reasons = validate_bounded_continuous_run_owner_go_decision_v1()
@@ -215,13 +222,16 @@ class LiveFreshC1ContinuousObservationSourceV1:
         mark_bundle = self._fetch_mark_price_payloads_for_native_v1(poll_index=poll_index)
         if mark_bundle is None:
             return None
-        mark_price_payload, index_tickers_payload, mark_acquired_at_utc = mark_bundle
+        mark_price_payload, index_tickers_payload, mark_acquired_at_utc, index_acquired_at_utc = (
+            mark_bundle
+        )
         return InjectedContinuousObservationV1(
             candles_payload=candles_payload,
             occupancy_payloads=productive_auth_free_flat_occupancy_payloads_v1(),
             mark_price_payload=mark_price_payload,
             index_tickers_payload=index_tickers_payload,
             mark_acquired_at_utc=mark_acquired_at_utc,
+            index_acquired_at_utc=index_acquired_at_utc,
         )
 
 

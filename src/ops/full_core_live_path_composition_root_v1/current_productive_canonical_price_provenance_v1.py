@@ -60,6 +60,7 @@ class ProductiveCycleCanonicalPriceProvenanceV1:
     mark_temporal_class: str
     index_temporal_class: str
     mark_clock_json: str = "null"
+    index_clock_json: str = "null"
 
     def validate_against_cycle_inputs_v1(
         self,
@@ -72,14 +73,16 @@ class ProductiveCycleCanonicalPriceProvenanceV1:
         native = str(venue_native_id or "").strip()
         if native != str(self.venue_native_id or "").strip():
             raise ProductiveCanonicalPriceProvenanceError("CMC_MARK_INSTRUMENT_BINDING_MISMATCH")
+        values = (mark_px, index_px, self.mark_px, self.index_px)
+        if any(isinstance(value, bool) for value in values):
+            raise ProductiveCanonicalPriceProvenanceError(
+                "CANONICAL_PRICE_FINITE_POSITIVE_REQUIRED"
+            )
         if float(mark_px) != float(self.mark_px):
             raise ProductiveCanonicalPriceProvenanceError("CMC_MARK_PX_PROVENANCE_MISMATCH")
         if float(index_px) != float(self.index_px):
             raise ProductiveCanonicalPriceProvenanceError("INDEX_PX_PROVENANCE_MISMATCH")
-        if any(
-            isinstance(value, bool) or not math.isfinite(float(value)) or float(value) <= 0
-            for value in (mark_px, index_px, self.mark_px, self.index_px)
-        ):
+        if any(not math.isfinite(float(value)) or float(value) <= 0 for value in values):
             raise ProductiveCanonicalPriceProvenanceError(
                 "CANONICAL_PRICE_FINITE_POSITIVE_REQUIRED"
             )
@@ -96,19 +99,35 @@ class ProductiveCycleCanonicalPriceProvenanceV1:
         if observed_unix is not None and self.mark_source != MARK_SOURCE_EXPLICIT_SYNTHETIC_FIXTURE:
             self.require_current_mark_clock_v1(observed_unix=observed_unix)
 
-    def require_current_mark_clock_v1(self, *, observed_unix: float) -> float:
-        """Recheck venue and acquisition age at the actual Scope consumer clock."""
-        from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
-            classify_live_mark_price_freshness_v1,
-        )
+    def _check_index_clock(self, mark_row: Mapping[str, Any], observed_unix: float) -> None:
+        if self.index_temporal_class != TEMPORAL_DERIVED_CURRENT:
+            raise ValueError("current index class required")
+        if self.index_source == INDEX_SOURCE_OKX_MARK_IDX_PX:
+            # One original observation and one clock for both fields.
+            row = mark_row
+        else:
+            if mark_row.get("idxPx") not in (None, ""):
+                raise ValueError("index source conflicts with mark row")
+            if self.index_source == INDEX_SOURCE_OKX_TICKER_IDX_PX:
+                identity = self.venue_native_id
+            elif self.index_source == INDEX_SOURCE_OKX_INDEX_TICKERS:
+                identity = _index_identity(self.venue_native_id)
+            else:
+                raise ValueError("unproven index source")
+            row, _ = _current_row(self.index_clock_json, identity, observed_unix, "index")
+        value = row.get("idxPx")
+        if (
+            isinstance(value, bool)
+            or isinstance(self.index_px, bool)
+            or not math.isfinite(self.index_px)
+            or self.index_px <= 0
+            or float(value) != self.index_px
+        ):
+            raise ValueError("index value mismatch")
 
+    def require_current_mark_clock_v1(self, *, observed_unix: float) -> float:
+        """Validate both original price observations and return the Mark event time."""
         try:
-            if (
-                isinstance(observed_unix, bool)
-                or not math.isfinite(observed_unix)
-                or observed_unix <= 0
-            ):
-                raise ValueError("evaluation clock invalid")
             if self.mark_source not in {
                 MARK_SOURCE_OKX_PUBLIC_MARK_PAYLOAD,
                 MARK_SOURCE_CAP24_MARK_SIDECAR,
@@ -119,51 +138,81 @@ class ProductiveCycleCanonicalPriceProvenanceV1:
                 or self.mark_temporal_class != TEMPORAL_DERIVED_CURRENT
             ):
                 raise ValueError("current mark class required")
-            source = json.loads(self.mark_clock_json)
-            if type(source) is not dict or set(source) != {
-                "payload",
-                "captured_at_utc",
-                "payload_sha256",
-            }:
-                raise ValueError("original mark observation required")
-            payload = source["payload"]
-            if (
-                type(payload) is not dict
-                or payload.get("code") != "0"
-                or type(payload.get("data")) is not list
-            ):
-                raise ValueError("original mark payload invalid")
-            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            if hashlib.sha256(canonical.encode()).hexdigest() != source["payload_sha256"]:
-                raise ValueError("original mark payload digest mismatch")
-            matches = [
-                row
-                for row in payload["data"]
-                if type(row) is dict and row.get("instId") == self.venue_native_id
-            ]
-            if len(matches) != 1 or float(matches[0]["markPx"]) != self.mark_px:
+            row, event_unix = _current_row(
+                self.mark_clock_json, self.venue_native_id, observed_unix, "mark"
+            )
+            if isinstance(row["markPx"], bool) or float(row["markPx"]) != self.mark_px:
                 raise ValueError("original mark identity/value mismatch")
-            stamp = matches[0].get("ts")
-            if type(stamp) is not str or not stamp.isdigit() or int(stamp) <= 0:
-                raise ValueError("venue mark timestamp required")
-            event_unix = int(stamp) / 1000
-            capture = datetime.fromisoformat(source["captured_at_utc"].replace("Z", "+00:00"))
-            if capture.utcoffset() is None:
-                raise ValueError("acquisition timezone required")
-            captured_unix = capture.timestamp()
-            for age in (
-                captured_unix - event_unix,
-                observed_unix - captured_unix,
-                observed_unix - event_unix,
-            ):
-                verdict = classify_live_mark_price_freshness_v1(age_seconds=age)
-                if not verdict.publishable:
-                    raise ValueError(verdict.reason)
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
             raise ProductiveCanonicalPriceProvenanceError(
                 "CURRENT_SCOPE_MARK_CLOCK_INVALID:" + str(exc)
             ) from exc
+        try:
+            self._check_index_clock(row, observed_unix)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+            raise ProductiveCanonicalPriceProvenanceError(
+                "CURRENT_SCOPE_INDEX_CLOCK_INVALID:" + str(exc)
+            ) from exc
         return event_unix
+
+
+def _digest(payload: Mapping[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def price_clock_json_v1(payload: Mapping[str, Any], acquired_at: str) -> str:
+    return json.dumps(
+        dict(payload=payload, captured_at_utc=acquired_at, payload_sha256=_digest(payload)),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+
+
+def _current_row(
+    clock_json: str, identity: str, observed_unix: float, role: str
+) -> tuple[Mapping[str, Any], float]:
+    from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
+        classify_live_mark_price_freshness_v1,
+    )
+
+    if isinstance(observed_unix, bool) or not math.isfinite(observed_unix) or observed_unix <= 0:
+        raise ValueError("evaluation clock invalid")
+    source = json.loads(clock_json)
+    if type(source) is not dict or set(source) != {"payload", "captured_at_utc", "payload_sha256"}:
+        raise ValueError(f"original {role} observation required")
+    payload = source["payload"]
+    if (
+        type(payload) is not dict
+        or payload.get("code") != "0"
+        or type(payload.get("data")) is not list
+    ):
+        raise ValueError(f"original {role} payload invalid")
+    if _digest(payload) != source["payload_sha256"]:
+        raise ValueError(f"original {role} payload digest mismatch")
+    matches = [r for r in payload["data"] if type(r) is dict and r.get("instId") == identity]
+    if len(matches) != 1:
+        raise ValueError("unique instrument row required")
+    row = matches[0]
+    stamp = row.get("ts")
+    if type(stamp) is not str or not stamp.isascii() or not stamp.isdecimal() or int(stamp) <= 0:
+        raise ValueError(f"venue {role} timestamp required")
+    event = int(stamp) / 1000
+    received = datetime.fromisoformat(source["captured_at_utc"].replace("Z", "+00:00"))
+    if received.utcoffset() is None:
+        raise ValueError("acquisition timezone required")
+    capture = received.timestamp()
+    for age in (capture - event, observed_unix - capture, observed_unix - event):
+        verdict = classify_live_mark_price_freshness_v1(age_seconds=age)
+        if not verdict.publishable:
+            raise ValueError(verdict.reason)
+    return row, event
+
+
+def _index_identity(native: str) -> str:
+    delivery = re.fullmatch(r"([A-Z0-9]+-[A-Z0-9]+)(?:_UM)?-[0-9]{6}", native)
+    return delivery.group(1) if delivery else resolve_okx_index_ticker_inst_id_v1(native)
 
 
 def resolve_okx_index_ticker_inst_id_v1(venue_native_id: str) -> str:
@@ -189,18 +238,6 @@ def extract_index_px_from_okx_index_tickers_v1(
 
     native = str(venue_native_id or "").strip()
     index_inst = resolve_okx_index_ticker_inst_id_v1(native)
-    if _OKX_USD_XPERP.fullmatch(native) is not None:
-        if not isinstance(payload, Mapping) or payload.get("code") != "0":
-            return None
-        rows = payload.get("data")
-        if not isinstance(rows, list):
-            return None
-        matches = [
-            row for row in rows if isinstance(row, Mapping) and row.get("instId") == index_inst
-        ]
-        if len(matches) != 1:
-            return None
-        payload = {"data": matches}
     return extract_index_px_from_index_tickers_payload_v1(payload, wanted=index_inst)
 
 
@@ -211,6 +248,8 @@ def build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
     index_from_index_tickers: Mapping[str, Any] | None = None,
     index_from_ticker: Mapping[str, Any] | None = None,
     mark_acquired_at_utc: str = "",
+    index_acquired_at_utc: str = "",
+    ticker_acquired_at_utc: str = "",
     slot3_demo_bound=None,
 ) -> ProductiveCycleCanonicalPriceProvenanceV1:
     """Resolve mark/index from OKX-shaped payloads with independent provenance."""
@@ -229,6 +268,19 @@ def build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
     )
     if mark_px is None:
         raise ProductiveCanonicalPriceProvenanceError("CMC_MARK_MISSING_FAIL_CLOSED")
+    # Reject a supplied boolean even when a lower-priority source is present.
+    for candidate in (mark_price_payload, index_from_ticker):
+        if not isinstance(candidate, Mapping) or not isinstance(candidate.get("data"), list):
+            continue
+        if any(
+            isinstance(row, Mapping)
+            and row.get("instId") == native
+            and isinstance(row.get("idxPx"), bool)
+            for row in candidate.get("data") or ()
+        ):
+            raise ProductiveCanonicalPriceProvenanceError("INDEX_PX_BOOLEAN_FORBIDDEN")
+        if index_from_mark is not None:
+            break
     if slot3_demo_bound is not None:
         from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
         from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_runtime_cycle_v1 import (
@@ -264,11 +316,17 @@ def build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
     )
     if index_px is None:
         raise ProductiveCanonicalPriceProvenanceError("INDEX_PX_MISSING_FAIL_CLOSED")
-    index_source = INDEX_SOURCE_OKX_INDEX_TICKERS
     if index_from_mark is not None:
         index_source = INDEX_SOURCE_OKX_MARK_IDX_PX
+        index_clock = "null"
     elif index_from_ticker_px is not None:
         index_source = INDEX_SOURCE_OKX_TICKER_IDX_PX
+        assert index_from_ticker is not None
+        index_clock = price_clock_json_v1(index_from_ticker, ticker_acquired_at_utc)
+    else:
+        index_source = INDEX_SOURCE_OKX_INDEX_TICKERS
+        assert index_from_index_tickers is not None
+        index_clock = price_clock_json_v1(index_from_index_tickers, index_acquired_at_utc)
     return ProductiveCycleCanonicalPriceProvenanceV1(
         mark_price_class=PRICE_CLASS_CMC_MARK,
         mark_source=MARK_SOURCE_OKX_PUBLIC_MARK_PAYLOAD,
@@ -280,20 +338,8 @@ def build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
         mark_finalization_state=FINALIZATION_CURRENT,
         mark_temporal_class=TEMPORAL_DERIVED_CURRENT,
         index_temporal_class=TEMPORAL_DERIVED_CURRENT,
-        mark_clock_json=json.dumps(
-            dict(
-                payload=mark_price_payload,
-                captured_at_utc=mark_acquired_at_utc,
-                payload_sha256=hashlib.sha256(
-                    json.dumps(
-                        mark_price_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
-                    ).encode()
-                ).hexdigest(),
-            ),
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        ),
+        mark_clock_json=price_clock_json_v1(mark_price_payload, mark_acquired_at_utc),
+        index_clock_json=index_clock,
     )
 
 
@@ -310,7 +356,12 @@ def build_provenance_from_resolved_cmc_mark_and_index_v1(
     native = str(venue_native_id or "").strip()
     if not native:
         raise ProductiveCanonicalPriceProvenanceError("VENUE_NATIVE_ID_REQUIRED")
-    if float(mark_px) <= 0 or float(index_px) <= 0:
+    if (
+        isinstance(mark_px, bool)
+        or isinstance(index_px, bool)
+        or float(mark_px) <= 0
+        or float(index_px) <= 0
+    ):
         raise ProductiveCanonicalPriceProvenanceError("NONPOSITIVE_PRICE_FORBIDDEN")
     if mark_source in FORBIDDEN_MARK_SOURCES:
         raise ProductiveCanonicalPriceProvenanceError("CMC_MARK_SOURCE_FORBIDDEN")
@@ -346,7 +397,12 @@ def build_explicit_test_fixture_price_provenance_v1(
     native = str(venue_native_id or "").strip()
     if not native:
         raise ProductiveCanonicalPriceProvenanceError("VENUE_NATIVE_ID_REQUIRED")
-    if float(mark_px) <= 0 or float(index_px) <= 0:
+    if (
+        isinstance(mark_px, bool)
+        or isinstance(index_px, bool)
+        or float(mark_px) <= 0
+        or float(index_px) <= 0
+    ):
         raise ProductiveCanonicalPriceProvenanceError("NONPOSITIVE_PRICE_FORBIDDEN")
     return ProductiveCycleCanonicalPriceProvenanceV1(
         mark_price_class=PRICE_CLASS_CMC_MARK,
@@ -372,8 +428,8 @@ def build_provenance_from_governed_synthetic_close_mark_and_index_v1(
 
     return build_provenance_from_resolved_cmc_mark_and_index_v1(
         venue_native_id=venue_native_id,
-        mark_px=float(mark_px),
-        index_px=float(index_px),
+        mark_px=mark_px,
+        index_px=index_px,
         mark_source=MARK_SOURCE_EXPLICIT_SYNTHETIC_FIXTURE,
         index_source=INDEX_SOURCE_EXPLICIT_TEST_FIXTURE,
     )
@@ -398,5 +454,6 @@ __all__ = [
     "build_provenance_from_governed_synthetic_close_mark_and_index_v1",
     "build_provenance_from_resolved_cmc_mark_and_index_v1",
     "extract_index_px_from_okx_index_tickers_v1",
+    "price_clock_json_v1",
     "resolve_okx_index_ticker_inst_id_v1",
 ]

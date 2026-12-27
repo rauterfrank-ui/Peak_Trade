@@ -318,6 +318,7 @@ def run_offline_first_entry_start_v2(
                 mark_price_payload=observation.mark_price_payload,
                 index_tickers_payload=observation.index_tickers_payload,
                 mark_acquired_at_utc=observation.mark_acquired_at_utc,
+                index_acquired_at_utc=getattr(observation, "index_acquired_at_utc", ""),
                 bid_px=market.bid_px,
                 ask_px=market.ask_px,
                 volume=market.volume,

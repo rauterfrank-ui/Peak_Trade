@@ -320,9 +320,11 @@ class CurrentProductiveMasterV2CycleResultV1:
 
 
 def _finite_positive(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if number != number or number in (float("inf"), float("-inf")) or number <= 0:
         return None
@@ -400,20 +402,11 @@ def resolve_index_ticker_inst_id_v1(native_id: str) -> str:
 
 
 def extract_index_px_from_index_tickers_payload_v1(payload: Any, *, wanted: str) -> float | None:
-    """Extract finite-positive ``idxPx`` from ``/api/v5/market/index-tickers``.
-
-    Sibling-equivalent fail-closed extract: row ``instId`` must be empty or
-    equal ``wanted``; nonfinite / nonpositive values are rejected. Does not
-    read ``markPx`` or synthesize an index from other fields.
-    """
-
-    target = str(wanted or "").strip()
-    for row in _okx_data_rows(payload):
-        inst = str(row.get("instId") or "").strip()
-        if inst not in {"", target}:
-            continue
-        return _finite_positive(row.get("idxPx"))
-    return None
+    """Only one explicitly identified index row may supply this value."""
+    if not wanted or not isinstance(payload, Mapping) or payload.get("code") != "0":
+        return None
+    rows = [row for row in _okx_data_rows(payload) if row.get("instId") == wanted]
+    return _finite_positive(rows[0].get("idxPx")) if len(rows) == 1 else None
 
 
 def resolve_index_px_primary_secondary_tertiary_v1(
@@ -424,11 +417,10 @@ def resolve_index_px_primary_secondary_tertiary_v1(
 ) -> float | None:
     """Precedence: mark.idxPx → ticker.idxPx → index-tickers.idxPx."""
 
-    if index_from_mark is not None:
-        return index_from_mark
-    if index_from_ticker is not None:
-        return index_from_ticker
-    return index_from_index_tickers
+    for value in (index_from_mark, index_from_ticker, index_from_index_tickers):
+        if value is not None:
+            return _finite_positive(value)
+    return None
 
 
 def extract_open_interest_v1(payload: Any, *, native_id: str) -> float | None:
@@ -752,8 +744,8 @@ def run_current_productive_master_v2_runtime_cycle_v1(
         )
     try:
         canonical_price_provenance.validate_against_cycle_inputs_v1(
-            mark_px=float(mark_px),
-            index_px=float(index_px),
+            mark_px=mark_px,
+            index_px=index_px,
             venue_native_id=venue_native_id or instrument_id,
             observed_unix=observed_unix,
         )

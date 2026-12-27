@@ -46,6 +46,7 @@ CANDLES = {
 class _MockGetResult:
     get_performed: bool
     payload: dict[str, Any] | None
+    acquired_at_utc: str = "2023-11-14T22:13:20Z"
 
 
 class _RoutingMockTransport:
@@ -248,7 +249,11 @@ def test_xperp_poll_requires_matching_underlying_index(
     index = {
         "code": "0",
         "data": [
-            {"instId": index_id, "idxPx": "1905.27" if index_id == "ETH-USD" else "1"}
+            {
+                "instId": index_id,
+                "ts": "1700000000000",
+                "idxPx": "1905.27" if index_id == "ETH-USD" else "1",
+            }
             for index_id in index_ids
         ],
     }
@@ -275,7 +280,8 @@ def test_xperp_poll_requires_matching_underlying_index(
         mark_price_payload=observation.mark_price_payload,
         venue_native_id=native,
         index_from_index_tickers=observation.index_tickers_payload,
-        mark_acquired_at_utc="2023-11-14T22:13:20Z",
+        mark_acquired_at_utc=observation.mark_acquired_at_utc,
+        index_acquired_at_utc=observation.index_acquired_at_utc,
     )
     assert provenance.index_source == INDEX_SOURCE_OKX_INDEX_TICKERS
     provenance.validate_against_cycle_inputs_v1(

@@ -86,6 +86,7 @@ class PaperPublicMarkInputV1:
             mark_price_payload=envelope.payload,
             venue_native_id=self.slot.native_id,
             index_from_index_tickers=context.index_payload,
+            index_acquired_at_utc=context.index_acquired_at,
             mark_acquired_at_utc=fact.timestamps.captured_at,
         )
         return prices.require_current_mark_clock_v1(observed_unix=now)

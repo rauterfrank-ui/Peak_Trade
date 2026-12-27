@@ -57,6 +57,7 @@ from src.ops.portfolio_capital_reservation_budget_v1.slot_loss_budget_v1 import 
 from src.ops.portfolio_capital_reservation_budget_v1.slot_economic_source_v1 import (
     SlotCloseAccountingSourceV1,
 )
+from tests.ops import test_bounded_multislot_connected_cycle_v1 as entry_fixture
 from tests.ops import test_bounded_slot_connected_roundtrip_v1 as fixture
 from tests.ops import test_durable_portfolio_budget_recovery_v1 as durable_fixture
 from tests.ops import test_test_phase_slot_loss_budget_v1 as loss_fixture
@@ -113,7 +114,9 @@ def _market(world, root, closes, event, now, prefix, monkeypatch, *, target=None
     return inputs
 
 
-def _apply_simulated_close(world, lane, execution, mark, now, root, *, foreign_close=False):
+def _apply_simulated_close(
+    world, lane, execution, mark, now, root, *, funding, foreign_close=False
+):
     bound = world["bounds"][lane]
     host = world["host"]
     session = world["sessions"][lane]
@@ -186,7 +189,6 @@ def _apply_simulated_close(world, lane, execution, mark, now, root, *, foreign_c
         event_time_unix=order_time,
         reduce_only=True,
     )
-    funding = "2" if order.side == "sell" else "-2"
     session.apply_funding_observation_v1(
         event_id="intrabar-funding:" + order.envelope_digest,
         amount=funding,
@@ -458,8 +460,36 @@ def test_allocated_slot_also_books_original_non_switch_close(tmp_path, monkeypat
         owner.close()
 
 
+def test_slot1_insufficient_opening_capital_never_reserves(tmp_path, monkeypatch):
+    lane = "LANE_1"
+    host_type = entry_fixture.PortfolioBudgetHostV1
+
+    def small_host(**kwargs):
+        return host_type(
+            **kwargs,
+            slot_capital_allocation=SlotCapitalAllocationV1(
+                kwargs["expected_account_identity"], "fixture:small-slot", ((lane, Decimal(18)),)
+            ),
+        )
+
+    monkeypatch.setattr(entry_fixture, "PortfolioBudgetHostV1", small_host)
+    pairs, _, kwargs, host = entry_fixture.connected(tmp_path, 1)
+    try:
+        result = occupied.invoke_occupied_lane_governed_cycle_n1_consumer_v1(pairs, **kwargs)[lane]
+        assert host.owner.slot_capital_basis_v1(lane).net_basis_usdc == Decimal(18)
+        assert result.s7_invocation.cycle_result.decision_outcome == "enter_long"
+        cycle = result.governed_cycle_result
+        assert cycle.first_genuine_blocker == "ROUNDED_DOWN"
+        assert cycle.final_order_envelope is None
+        assert cycle.post_count == 0 and not cycle.permit_created
+        assert host.owner.active_slot_sum_v1(lane) == 0
+        assert host.owner.stored_reservation_count_v1() == 0
+    finally:
+        host.close()
+
+
 @pytest.mark.parametrize(
-    ("lane", "opening_side", "foreign_close", "allocated", "reserve_native", "release_unfilled"),
+    "lane,opening_side,foreign_close,allocated,reserve_native,release_unfilled,low_basis",
     [
         pytest.param(
             f"LANE_{number}",
@@ -468,6 +498,7 @@ def test_allocated_slot_also_books_original_non_switch_close(tmp_path, monkeypat
             True,
             reserve_native,
             False,
+            number == 1 and side == "long",
             id=f"{side}-LANE_{number}" + ("-native-reserve" if reserve_native else ""),
         )
         for reserve_native in (False, True)
@@ -475,9 +506,12 @@ def test_allocated_slot_also_books_original_non_switch_close(tmp_path, monkeypat
         for number in range(1, 6)
     ]
     + [
-        pytest.param("LANE_1", "short", True, True, False, False, id="sealed-foreign-fill"),
-        pytest.param("LANE_1", "long", False, False, False, False, id="legacy-without-allocation"),
-        pytest.param("LANE_2", "short", False, True, True, True, id="released-native-plan"),
+        pytest.param("LANE_1", "long", False, True, False, False, False, id="funded-long-replay"),
+        pytest.param("LANE_1", "short", True, True, False, False, False, id="sealed-foreign-fill"),
+        pytest.param(
+            "LANE_1", "long", False, False, False, False, False, id="legacy-without-allocation"
+        ),
+        pytest.param("LANE_2", "short", False, True, True, True, False, id="released-native-plan"),
     ],
 )
 def test_same_candle_scope_switch_reaches_full_close_and_original_budget(
@@ -489,14 +523,16 @@ def test_same_candle_scope_switch_reaches_full_close_and_original_budget(
     allocated: bool,
     reserve_native: bool,
     release_unfilled: bool,
+    low_basis: bool,
 ):
     from tests.ops._legacy_l10_close_snapshot_fixture_v1 import seed_legacy_l10_close_snapshots
 
     seed_legacy_l10_close_snapshots(monkeypatch)
     declared = {f"LANE_{i}": Decimal(30 + 5 * i) for i in range(1, 6)}
-    low_basis = allocated and lane == "LANE_1" and opening_side == "long"
     if low_basis:
-        declared[lane] = Decimal(18)
+        # Fund one full opening lot. The simulated close and funding debit
+        # must take the booked basis below the minimum for the opposite side.
+        declared[lane] = Decimal(21)
     if allocated:
         host_type = fixture.PortfolioBudgetHostV1
 
@@ -519,7 +555,7 @@ def test_same_candle_scope_switch_reaches_full_close_and_original_budget(
             assert all(basis is None for basis in initial_bases.values())
         direction = 1 if opening_side == "long" else -1
         target_side = "short" if opening_side == "long" else "long"
-        if not reserve_native:
+        if not reserve_native and not low_basis:
             counter_replay = _prepare_counter_replay(
                 bounds[lane], tmp_path / "counter-fixture", target_side
             )
@@ -715,7 +751,14 @@ os.kill(os.getpid(), signal.SIGKILL)
 
         world["episodes"][lane] = reopened
         reconciliation = _apply_simulated_close(
-            world, lane, recovered, mark, now, tmp_path / "closed", foreign_close=foreign_close
+            world,
+            lane,
+            recovered,
+            mark,
+            now,
+            tmp_path / "closed",
+            funding="-2" if low_basis or opening_side == "short" else "2",
+            foreign_close=foreign_close,
         )
         if foreign_close:
             with pytest.raises(ValueError, match="OCCUPIED_SCOPE_CLOSE_SEALED_FILL_MISMATCH"):
@@ -938,7 +981,10 @@ print(json.dumps({"order": result.envelope.to_runtime_json_v1(), "target": resul
         else:
             expected_net = native_net
         assert booking.episode_net_usdc == expected_net
-        assert direction * booking.episode_net_usdc > 0
+        if low_basis:
+            assert booking.episode_net_usdc < 0
+        else:
+            assert direction * booking.episode_net_usdc > 0
         basis = continuation.capital_basis
         if allocated:
             assert basis.initial_usdc == declared[lane]
@@ -1018,9 +1064,13 @@ print(json.dumps({"order": result.envelope.to_runtime_json_v1(), "target": resul
                 Decimal(25), basis.net_basis_usdc
             )
             if low_basis:
+                assert 0 < original_holds[lane] <= basis.initial_usdc
+                assert 0 < basis.net_basis_usdc < original_holds[lane]
                 assert sizing_result.sizing_outcome == "BLOCKED", sizing_result.reason_codes
                 assert "BELOW_MIN_QUANTITY" in sizing_result.reason_codes
                 assert assessment.sizing_decision.final_quantity == 0
+                assert fixture.signed_accounting_quantity(sessions[lane]) == 0
+                assert all(path.read_bytes() == before for path, before in other_cursors.items())
             else:
                 assert sizing_result.sizing_outcome == "PASS", sizing_result.reason_codes
                 assert 0 < quantity.resulting_notional <= min(Decimal(25), basis.net_basis_usdc)
@@ -1167,7 +1217,13 @@ print(json.dumps({"order": result.envelope.to_runtime_json_v1(), "target": resul
             assert Decimal(returned.envelope.quantity) == fill.quantity
 
             next_close_args = _apply_simulated_close(
-                world, lane, returned, return_mark, return_now, tmp_path / "closed-return"
+                world,
+                lane,
+                returned,
+                return_mark,
+                return_now,
+                tmp_path / "closed-return",
+                funding="2",
             )
             next_request = next_close_args["post_close_feedback_request"]
             next_feedback = reconcile(**next_close_args).post_close_feedback
@@ -1559,6 +1615,10 @@ print(json.dumps({"order": result.envelope.to_runtime_json_v1(), "target": resul
                 cold_owner.close()
             return
 
+        if low_basis:
+            # A separate synthetic replay cannot override the rejected switch.
+            assert host.owner.risk_snapshot_v1()["state"]["test_slot_economics"] == booked
+            return
         counter = _exercise_counter_plan(world, lane, continuation, counter_replay, counter_now)
         sessions[lane].apply_fill(
             fixture.build_simulated_fill_v1(
