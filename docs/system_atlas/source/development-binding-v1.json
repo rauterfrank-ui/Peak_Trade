@@ -1009,7 +1009,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "54984b786d53b05e6f80d33e26935a1db68e56ce185054fc12f4992557e9eb09"
+      "sha256": "7ebbc79cc18ec703e76d51c8870999f8baf0ca654ba3395529de6e94d25b2975"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "ffc53da9c7f1657136a47b63fc0f15e18fd9a2eab5e40103b6a8e421eff7a31f"
+      "sha256": "7b204ddab3f4b180020c3a6d77aca59c0571124ac5ebebb7e5cdf5937c2cb0ee"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2220,6 +2220,26 @@
       "path": "docs/ops/specs/UNIFIED_BLUEPRINT_PHASE_9_MI_TO_OPTIMIZATION_M4_INTEGRATION_NORMATIVE_V1.md",
       "before_sha256": "72971a51da0c72dc36ba0c7aa0d12b518d731972474f1f8cfedc6a6e0819ebb8",
       "sha256": "9885e7554c76535ee18f85eeb6de9872a74b6950e36cf72fd3068681bacfecdd"
+    },
+    {
+      "path": "docs/ops/specs/learning_path_a_v1/Katalog.md",
+      "before_sha256": null,
+      "sha256": "d169aa60442442d039f720dbfe47c3a3b0a061e47f50238b89bc0bad2517ff88"
+    },
+    {
+      "path": "docs/ops/specs/learning_path_a_v1/Originalfragen.md",
+      "before_sha256": null,
+      "sha256": "59df8fde190b39ede6039441b508c0f6ede448a9f18cdf3c14f36af8f55b2420"
+    },
+    {
+      "path": "docs/ops/specs/learning_path_a_v1/Pruefung.md",
+      "before_sha256": null,
+      "sha256": "28be3fe37e1dfab57daceb1ff38415fe3dc568dae0beb6b650023321eda32fff"
+    },
+    {
+      "path": "docs/ops/specs/learning_path_a_v1/README.md",
+      "before_sha256": null,
+      "sha256": "92326e7ae495e12cb2bf38ff87b5795f880a40acecb9d01e39a7b92b30dcf4c8"
     },
     {
       "path": "docs/ops/testbetrieb/README.md",
