@@ -27,7 +27,7 @@ GH_CI_SLICE_ROW_TOKEN = "SLICE-GH-CI"
 GH_CI_MERGE_PR_REF = "#3958"
 FORBIDDEN_GH_CI_PENDING_PHRASE = "pending PR"
 CANONICAL_RESIDUAL_ACTIVE_COUNT_LINE = "RESIDUAL_ACTIVE_SCHEDULE_COUNT=5"
-CANONICAL_MANUAL_ONLY_COUNT_LINE = "RESIDUAL_MANUAL_ONLY_RESIDUAL_COUNT=8"
+CANONICAL_MANUAL_ONLY_COUNT_LINE = "RESIDUAL_MANUAL_ONLY_RESIDUAL_COUNT=6"
 STALE_RESIDUAL_ACTIVE_COUNT_LINE = "RESIDUAL_ACTIVE_SCHEDULE_COUNT=6"
 STALE_MANUAL_ONLY_COUNT_LINE = "RESIDUAL_MANUAL_ONLY_RESIDUAL_COUNT=7"
 
@@ -43,7 +43,6 @@ EXPECTED_INTENTS = frozenset(
         "all",
         "residual_ci_ops",
         "residual_scorecard_chain",
-        "residual_data_smoke",
         "residual_all",
     }
 )
@@ -61,7 +60,6 @@ RESIDUAL_SCHEDULE_FILES = frozenset(
         "prk-prj-status-report.yml",
         "pro-prk-nightly-selfcheck.yml",
         "pru-required-checks-drift-detector.yml",
-        "real-market-forward-evidence-smoke.yml",
     }
 )
 
@@ -70,7 +68,6 @@ GH001_MANUAL_ONLY_FORMER_RESIDUAL = frozenset(
     {
         "ci.yml",
         "pro-prk-nightly-selfcheck.yml",
-        "real-market-forward-evidence-smoke.yml",
         "audit.yml",
         "pru-required-checks-drift-detector.yml",
         "prk-prj-status-report.yml",
@@ -81,17 +78,14 @@ CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 PRO_PRK_NIGHTLY_SELFCHECK_WORKFLOW = (
     REPO_ROOT / ".github" / "workflows" / "pro-prk-nightly-selfcheck.yml"
 )
-REAL_MARKET_FORWARD_EVIDENCE_SMOKE_WORKFLOW = (
-    REPO_ROOT / ".github" / "workflows" / "real-market-forward-evidence-smoke.yml"
-)
 AUDIT_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "audit.yml"
 PRU_REQUIRED_CHECKS_DRIFT_DETECTOR_WORKFLOW = (
     REPO_ROOT / ".github" / "workflows" / "pru-required-checks-drift-detector.yml"
 )
 
-RESIDUAL_INVENTORY_COUNT = 12
+RESIDUAL_INVENTORY_COUNT = 11
 RESIDUAL_ACTIVE_SCHEDULE_COUNT = 5
-RESIDUAL_MANUAL_ONLY_COUNT = 7
+RESIDUAL_MANUAL_ONLY_COUNT = 6
 RESIDUAL_ALL_INTENT_MISLEADING_PHRASE = "13 workflows with active schedule"
 
 RESIDUAL_CI_OPS_FILES = frozenset({"ci.yml", "audit.yml", "pru-required-checks-drift-detector.yml"})
@@ -111,6 +105,22 @@ RESIDUAL_ACTIVE_SCHEDULE_ALLOWLIST = (
 # The independent offline full-suite workflow has its own nightly trigger
 # contract in test_ci_full_suite_shard_v1. It is not a PR-B scorecard.
 FULL_HEALTH_WORKFLOW = "test-health-automation.yml"
+
+# These schedule-only workflows are outside the manual recommender's inventory.
+# Pin their UTC cron, sole job and job condition independently of GitHub enablement.
+RESEARCH_AND_DIAGNOSTIC_SCHEDULES = {
+    "scheduled-eth-research-minutes.yml": (
+        "07 18 * * *",
+        "collect",
+        "vars.ETH_RESEARCH_MINUTES_ENABLED == 'true'",
+    ),
+    "scheduled-offline-research.yml": ("23 16 * * *", "schedule", None),
+    "scheduled-slot3-testnet-diagnostics.yml": (
+        "17 * * * *",
+        "readback",
+        "github.ref == 'refs/heads/main' && vars.SLOT3_DIAGNOSTICS_APPROVED_SHA == github.sha",
+    ),
+}
 
 
 def _all_workflow_filenames() -> frozenset[str]:
@@ -205,7 +215,7 @@ def test_residual_all_intent_label_inventory_split_v0() -> None:
     assert proc.returncode == 0, proc.stderr
     lowered = proc.stdout.lower()
     assert RESIDUAL_ALL_INTENT_MISLEADING_PHRASE not in lowered
-    assert "12 inventory" in lowered
+    assert "11 inventory" in lowered
     assert "5 active schedule" in lowered
     assert "manual-only" in lowered
 
@@ -215,7 +225,7 @@ def test_residual_all_intent_label_inventory_split_v0() -> None:
     row = next(r for r in payload["intents"] if r["id"] == "residual_all")
     label = row["label"].lower()
     assert RESIDUAL_ALL_INTENT_MISLEADING_PHRASE not in label
-    assert "12 inventory" in label
+    assert "11 inventory" in label
     assert "5 active schedule" in label
     assert "manual-only" in label
     assert payload["residual_schedule_count"] == RESIDUAL_INVENTORY_COUNT
@@ -290,7 +300,7 @@ def test_gh_ci_slice_not_pending_pr_in_docs_drift_guard_v0(doc_path: Path) -> No
 
 @pytest.mark.parametrize("doc_path", [DOC, CI_AUDIT])
 def test_gh_ci_docs_residual_schedule_counts_drift_guard_v0(doc_path: Path) -> None:
-    """Docs machine block must match canonical 5 active / 8 manual-only counts."""
+    """Docs machine block must match canonical 5 active / 6 manual-only counts."""
     text = doc_path.read_text(encoding="utf-8")
     block = _gh_schedule_governance_machine_block(text)
     assert CANONICAL_RESIDUAL_ACTIVE_COUNT_LINE in block
@@ -303,13 +313,6 @@ def test_gh_ci_docs_residual_schedule_counts_drift_guard_v0(doc_path: Path) -> N
 def test_pro_prk_nightly_selfcheck_manual_only_yaml_shape() -> None:
     """GH-001: cron removed; dispatch retained."""
     text = PRO_PRK_NIGHTLY_SELFCHECK_WORKFLOW.read_text(encoding="utf-8")
-    assert "workflow_dispatch" in text
-    assert "schedule:" not in text
-
-
-def test_real_market_forward_evidence_smoke_manual_only_yaml_shape() -> None:
-    """GH-002: cron removed; dispatch retained."""
-    text = REAL_MARKET_FORWARD_EVIDENCE_SMOKE_WORKFLOW.read_text(encoding="utf-8")
     assert "workflow_dispatch" in text
     assert "schedule:" not in text
 
@@ -373,16 +376,6 @@ def test_residual_scorecard_chain_includes_prbc_and_prk() -> None:
         assert name in proc.stdout
 
 
-def test_residual_data_smoke_single_workflow() -> None:
-    proc = _run_cli("--intent", "residual_data_smoke", "--json")
-    assert proc.returncode == 0, proc.stderr
-    payload = json.loads(proc.stdout)
-    assert len(payload["recommendations"]) == 1
-    assert payload["recommendations"][0]["workflow_file"].endswith(
-        "real-market-forward-evidence-smoke.yml"
-    )
-
-
 def test_residual_intents_listed_with_manual_only_intents() -> None:
     proc = _run_cli("--list-intents", "--json")
     assert proc.returncode == 0, proc.stderr
@@ -392,7 +385,6 @@ def test_residual_intents_listed_with_manual_only_intents() -> None:
         "residual_all",
         "residual_ci_ops",
         "residual_scorecard_chain",
-        "residual_data_smoke",
     ):
         assert intent in intent_ids
     assert payload["residual_schedule_count"] == RESIDUAL_INVENTORY_COUNT
@@ -445,7 +437,7 @@ def test_residual_schedule_files_match_script_inventory_v0() -> None:
 
 
 def test_github_workflows_active_schedule_allowlist_drift_guard_v0() -> None:
-    """Require the residual scorecards, the offline suite and the approved PR-J smoke."""
+    """Check all declared schedules, including those outside the residual inventory."""
     pytest.importorskip("yaml")
     on_disk = _all_workflow_filenames()
     missing_inventory = RESIDUAL_SCHEDULE_WORKFLOW_FILES - on_disk
@@ -458,12 +450,28 @@ def test_github_workflows_active_schedule_allowlist_drift_guard_v0() -> None:
             active.add(fname)
 
     allowlist = set(RESIDUAL_ACTIVE_SCHEDULE_ALLOWLIST) | {FULL_HEALTH_WORKFLOW, PRJ_SMOKE_WORKFLOW}
+    assert allowlist.isdisjoint(RESEARCH_AND_DIAGNOSTIC_SCHEDULES)
+    allowlist.update(RESEARCH_AND_DIAGNOSTIC_SCHEDULES)
     extra = active - allowlist
     missing_active = allowlist - active
     assert not extra, f"unexpected active schedule workflows: {sorted(extra)}"
     assert not missing_active, (
         f"allowlisted workflow lost active schedule (rename/remove?): {sorted(missing_active)}"
     )
+
+
+@pytest.mark.parametrize("filename", sorted(RESEARCH_AND_DIAGNOSTIC_SCHEDULES))
+def test_research_and_diagnostic_schedule_contract(filename: str) -> None:
+    cron, job_name, condition = RESEARCH_AND_DIAGNOSTIC_SCHEDULES[filename]
+    workflow = yaml.load((WORKFLOWS_DIR / filename).read_text(), Loader=yaml.BaseLoader)
+    assert workflow["on"] == {"schedule": [{"cron": cron}]}
+    assert set(workflow["jobs"]) == {job_name}
+    job = workflow["jobs"][job_name]
+    assert job.get("if") == condition
+    if filename == "scheduled-offline-research.yml":
+        [step] = job["steps"]
+        assert step["name"] == "Publish the schedule identity only"
+        assert 'test "$GITHUB_REF" = refs/heads/main' in step["run"]
 
 
 def test_residual_active_schedule_allowlist_each_has_schedule_v0() -> None:

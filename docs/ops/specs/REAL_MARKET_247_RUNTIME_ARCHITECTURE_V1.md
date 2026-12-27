@@ -3,7 +3,7 @@
 
 ## Write-surface clarification
 
-`build_market_data_provenance_v1` should be read narrowly as provenance metadata construction, not as a claim that the surrounding real-market evaluation path is fully no-write. Broader forward-evaluation or real-market smoke paths may write local run manifests, evaluation CSVs, experiment-registry rows, runner `out/ops` artifacts, or local market-data cache files depending on the invoked command and data fetcher.
+`build_market_data_provenance_v1` should be read narrowly as provenance metadata construction, not as a claim that the surrounding real-market evaluation path is fully no-write. Broader forward-evaluation or real-market smoke paths may write local run manifests, evaluation CSVs, experiment-registry rows, runner `out&#47;ops` artifacts, or local market-data cache files depending on the invoked command and data fetcher.
 
 Kraken / OHLCV fetch caching can persist real market data under local cache paths. Current baseline workflow evidence does not include an S3 write step; any S3 or external archive upload remains out-of-band unless a future governed slice adds it.
 
@@ -136,7 +136,6 @@ Stop work on a given rollout track when any of the following occur:
 ## Related repository surfaces
 
 - Forward evaluation and provenance: `scripts/evaluate_forward_signals.py`, `scripts/_market_data_provenance.py`
-- GHA: `.github/workflows/real-market-forward-evidence-smoke.yml`
 - Data node / long-running operation (documentation context): `docs/ops/runbooks/PHASE_T_DATA_NODE_EXPORT_CHANNEL.md`, `docs/SCHEDULER_DAEMON.md`
 
 ## Document control

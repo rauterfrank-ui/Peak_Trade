@@ -98,19 +98,21 @@ class TestBuildTradingClientFromConfig:
         assert btc_price == 50000.0
         assert eth_price == 3000.0
 
-    def test_build_client_unknown_type_raises(self, tmp_path: Path) -> None:
-        """Test: Unbekannter default_type wirft ValueError."""
-        config_text = """
+    @pytest.mark.parametrize("default_type", ["unknown_exchange", "kraken_testnet"])
+    def test_build_client_unknown_type_raises(self, tmp_path: Path, default_type: str) -> None:
+        """Die Factory lehnt unbekannte und ausgemusterte Typen explizit ab."""
+        config_text = f"""
 [exchange]
-default_type = "unknown_exchange"
+default_type = "{default_type}"
 """
         cfg_path = tmp_path / "config.toml"
         cfg_path.write_text(config_text, encoding="utf-8")
 
         cfg = load_config(cfg_path)
 
-        with pytest.raises(ValueError, match="Unbekannter exchange.default_type"):
+        with pytest.raises(ValueError, match="^noncanonical_venue_rejected") as exc:
             build_trading_client_from_config(cfg)
+        assert f"exchange.default_type={default_type!r}" in str(exc.value)
 
     def test_build_client_minimal_config(self, tmp_path: Path) -> None:
         """Test: Minimale Config (ohne [exchange]) nutzt Defaults."""
@@ -172,12 +174,20 @@ class TestPydanticExchangeConfig:
         from src.core.config_pydantic import ExchangeConfig, ExchangeDummyConfig
 
         config = ExchangeConfig(
-            default_type="kraken_testnet",
+            default_type="dummy",
             dummy=ExchangeDummyConfig(btc_eur_price=60000.0),
         )
 
-        assert config.default_type == "kraken_testnet"
+        assert config.default_type == "dummy"
         assert config.dummy.btc_eur_price == 60000.0
+
+    def test_exchange_config_rejects_retired_kraken_testnet(self) -> None:
+        from pydantic import ValidationError
+        from src.core.config_pydantic import ExchangeConfig
+
+        with pytest.raises(ValidationError) as exc:
+            ExchangeConfig(default_type="kraken_testnet")
+        assert exc.value.errors()[0]["loc"] == ("default_type",)
 
 
 # =============================================================================

@@ -65,10 +65,10 @@ PRB_SCHEDULED_POSTURE_MARKER = "PRB_SCHEDULED_WORKFLOWS_POSTURE_CONFIRMED=true"
 CI_AUDIT_PRB_ALIGNED_MARKER = "CI_AUDIT_PRB_SCHEDULED_POSTURE_ALIGNED=true"
 VARIABLE_GATES_PRB_ALIGNED_MARKER = "VARIABLE_GATES_PRB_SCHEDULED_POSTURE_ALIGNED=true"
 PRB_SCHEDULED_COUNT_5_MARKER = "PRB_SCHEDULED_COUNT_5_CONFIRMED=true"
-GH_CI_MANUAL_ONLY_COUNT_8_MARKER = "GH_CI_MANUAL_ONLY_COUNT_8_PRESERVED=true"
+GH_CI_MANUAL_ONLY_COUNT_6_MARKER = "GH_CI_MANUAL_ONLY_COUNT_6_PRESERVED=true"
 GH_CI_DRIFT_GUARD_MARKER = "GH_CI_SCHEDULE_MANUAL_ONLY_DOCS_DRIFT_GUARD_IMPLEMENTED=true"
 CANONICAL_RESIDUAL_ACTIVE_COUNT_LINE = "RESIDUAL_ACTIVE_SCHEDULE_COUNT=5"
-CANONICAL_MANUAL_ONLY_COUNT_LINE = "RESIDUAL_MANUAL_ONLY_RESIDUAL_COUNT=8"
+CANONICAL_MANUAL_ONLY_COUNT_LINE = "RESIDUAL_MANUAL_ONLY_RESIDUAL_COUNT=6"
 STALE_RESIDUAL_ACTIVE_COUNT_LINE = "RESIDUAL_ACTIVE_SCHEDULE_COUNT=6"
 STALE_MANUAL_ONLY_COUNT_LINE = "RESIDUAL_MANUAL_ONLY_RESIDUAL_COUNT=7"
 
@@ -76,10 +76,8 @@ GH001_MANUAL_ONLY_FORMER_RESIDUAL = frozenset(
     {
         "ci.yml",
         "pro-prk-nightly-selfcheck.yml",
-        "real-market-forward-evidence-smoke.yml",
         "audit.yml",
         "pru-required-checks-drift-detector.yml",
-        "prcc-aws-export-smoke.yml",
         "prk-prj-status-report.yml",
         "prbj-testnet-exec-events.yml",
     }
@@ -351,7 +349,7 @@ def test_prb_docs_machine_block_markers_aligned(doc_path: Path) -> None:
         CI_AUDIT_PRB_ALIGNED_MARKER,
         VARIABLE_GATES_PRB_ALIGNED_MARKER,
         PRB_SCHEDULED_COUNT_5_MARKER,
-        GH_CI_MANUAL_ONLY_COUNT_8_MARKER,
+        GH_CI_MANUAL_ONLY_COUNT_6_MARKER,
         CANONICAL_RESIDUAL_ACTIVE_COUNT_LINE,
         CANONICAL_MANUAL_ONLY_COUNT_LINE,
         GH_CI_DRIFT_GUARD_MARKER,
@@ -362,7 +360,7 @@ def test_prb_docs_machine_block_markers_aligned(doc_path: Path) -> None:
 
 
 def test_prb_scheduled_posture_not_mixed_with_gh_ci_manual_only_inventory() -> None:
-    """PRB scheduled chain must stay separate from the 8 manual-only GH-CI side."""
+    """PRB scheduled chain must stay separate from the 6 manual-only GH-CI side."""
     gates_section = _prb_section(VARIABLE_GATES_DOC.read_text(encoding="utf-8"))
     audit = CI_AUDIT_DOC.read_text(encoding="utf-8")
     scheduled_files = _scheduled_workflow_files()

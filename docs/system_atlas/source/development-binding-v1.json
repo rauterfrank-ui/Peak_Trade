@@ -147,6 +147,11 @@
       "sha256": "b83984c0c72b8ab6d8360fc46cada3652ce64a5d3e73166a8a375b758ab566a6"
     },
     {
+      "path": ".github/workflows/real-market-forward-evidence-smoke.yml",
+      "before_sha256": "1a04abc42c9463b4b167bca6871b936722f8d5ea4e1d15aa39a275dfcc0c933b",
+      "sha256": null
+    },
+    {
       "path": ".github/workflows/scheduled-eth-research-minutes.yml",
       "before_sha256": null,
       "sha256": "b4a024281fcd1c63d0b55a9cbc893f52cdac797d4ae9d509f38e5ade62db0282"
@@ -322,6 +327,11 @@
       "sha256": "c10ca5bb6c56ba54b5cd150efa91d5992fd291ce86cb33f924c8c58cc421fa66"
     },
     {
+      "path": "docs/ops/CI_AUDIT_KNOWN_ISSUES.md",
+      "before_sha256": "b1668ea6fdabc06fa1a7d03da26400cef77f8af69a682fe17563dc78fc7b8b8a",
+      "sha256": "78cf0b34c0a68208d64d619844f7de3dd11eea343529715053597ed3dadef5c5"
+    },
+    {
       "path": "docs/ops/CI_GITHUB_ACTIONS_PERMISSIONS_SECRETS_ARTIFACTS_AUDIT_INDEX_V0.md",
       "before_sha256": "a14ea51b07b32c6130006e67c8e1cbd74bf44b46fc168d3e2327706619b49e1e",
       "sha256": "4d65d92ccf806b0f99350a4139df61a1a6fd71b438c6218dbfe98960c4c137cb"
@@ -329,7 +339,7 @@
     {
       "path": "docs/ops/CI_SCHEDULED_WORKFLOW_VARIABLE_GATES.md",
       "before_sha256": "b40cf5fca2c2624711e87a5bff55df57e0dad5e3eb622699f71d0e763c5df551",
-      "sha256": "138e2fcc777269b102fe9bfaae1f4f502e8d9386af6ba5494c325b5539445c84"
+      "sha256": "56ee5235f160ce17b8ff369153464296c2a4b92a5a4f30b34739fe76e6dd2256"
     },
     {
       "path": "docs/ops/DOCS_REFERENCE_TARGETS_BASELINE.json",
@@ -2067,6 +2077,11 @@
       "sha256": "fc76cd1f8c288168631efdb7fa5b07993eec3ab1be46bc12d67b64480d7c8404"
     },
     {
+      "path": "docs/ops/specs/REAL_MARKET_247_RUNTIME_ARCHITECTURE_V1.md",
+      "before_sha256": "fe3402b9bec57b8e7274830a0d14d8d7ebc5d194f1fc42d1bddb708ec9d416c4",
+      "sha256": "5890547d1aa55c9e76385a876d5c31bf0810971892ad3ed01a9292e2c223b6b1"
+    },
+    {
       "path": "docs/ops/specs/REGIME_EVALUATION_I24_V1.md",
       "before_sha256": null,
       "sha256": "333366726816576ff6ba77b0170571c23dbe4459853a63c827bd36ed32208c4a"
@@ -2254,7 +2269,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "db625257e47e5517d80468f8c0c8aedecbf4ff08fad8c091fc3daaa2141444bc"
+      "sha256": "93710cb0c6e20653092be9f1e64b8a752654fcc3ca48511157e0a054f3053f17"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
@@ -3504,7 +3519,7 @@
     {
       "path": "scripts/ops/recommend_manual_only_workflows.py",
       "before_sha256": "60392fe8aa5cc720d7dbdede9fd6286ea457d80efc7713b1f1a326c2eff7c845",
-      "sha256": "6ab102e0d15e5a1cd3f0df83dd895d4b73e3b3fe1b078ee9bf37ae4a180f6dd2"
+      "sha256": "c105117e6a75d0b3ebcb067a455a750e208c0c9b0093d197c6642efc9bc293f1"
     },
     {
       "path": "scripts/ops/reconcile_slot3_demo_permission_refusal_v1.py",
@@ -8287,6 +8302,11 @@
       "sha256": "866e76b7f690396d88850c797accab407fc873539b1b85dfdf8a5dc7866c80ac"
     },
     {
+      "path": "tests/ci/test_residual_prb_scheduled_scorecard_workflow_contract_v0.py",
+      "before_sha256": "bdfa1648499d6c2e8cfd13f7524479d908ffa8995675093006e5919eb8f6c40a",
+      "sha256": "4736699c86f256b35d828c3a3f293b01b09028e9fbb789a033a2d7ef9b4fea29"
+    },
+    {
       "path": "tests/ci/test_ruff_frozen_format_v1.py",
       "before_sha256": null,
       "sha256": "d1c8127403f7b6d029d9a6856ef971beb1a960d44944692388e6034c4ab5ea92"
@@ -8299,7 +8319,7 @@
     {
       "path": "tests/ci/test_workflow_manual_dispatch_sensitive_surface_contract_v0.py",
       "before_sha256": "baceb8575da9449e96370ea26141eeb69db4bb5cb29c1438653db92cdfa1bc7b",
-      "sha256": "a8b5e8ed4aeb5f8260ca7dd9c366775ee0e9658cbc58fd0d603fe821b2ff477a"
+      "sha256": "af6ce120142cb8aa68a3482d0fdaef2e38ab02220141884f03adf864fabab96f"
     },
     {
       "path": "tests/ci/test_workflow_secrets_reference_visibility_contract_v0.py",
@@ -8325,6 +8345,11 @@
       "path": "tests/core/test_pkg_noncore_authority_quarantine_tests_only_v1.py",
       "before_sha256": "03c1fd1db9b5f83277ddea0fbcbc2ac3a31406867c63615ea6e3f4927488a2e5",
       "sha256": "67dfa51209cdd177357bdf699caa596f275428f0106372ed48e907c26be42ca3"
+    },
+    {
+      "path": "tests/data/test_backend_registry_lazy_import.py",
+      "before_sha256": "8481727794eb43046c33121f7735f65d8ed0f523709737ab2ea9feee3e324dd3",
+      "sha256": "8c133f42990a51b6b6e7f04db4fd341c60e17e979c577d5f6432e625d768faa2"
     },
     {
       "path": "tests/evaluation/golden_vectors/test_bounded_required_domain_fanout_v1.py",
@@ -11269,7 +11294,7 @@
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",
       "before_sha256": "cb8638d10c5bd087e99e4be4847cc7da2f259a078760319e74ea4e7383364851",
-      "sha256": "1ba870fed9f22f80906f04fed4cc0db2d03cff18e95de65ceb9afe147c48b177"
+      "sha256": "347b7058b5ce5173c7dd6891a6c3fba2bb18a438f2cda350721c7f8852eb001e"
     },
     {
       "path": "tests/ops/test_recorded_measurement_capture_exact_clock_v1.py",
@@ -12002,6 +12027,11 @@
       "sha256": "cacd66fa7703bc496858a61291276478d13d670ed9840c665f3f41db3e1a9d69"
     },
     {
+      "path": "tests/test_config_exchange.py",
+      "before_sha256": "139308f2ccd89d7877238e3e9e68cbc9e4d84d75a51ebcaf1789e59c2a0418cb",
+      "sha256": "54b5ed3af1ce4d69de770fda85caf3a9e1c53f68c2ae517e8aca6c4c4a0f304e"
+    },
+    {
       "path": "tests/test_forward_generate_evaluate_integration_smoke.py",
       "before_sha256": "66c31d59214dac0311aaf0b4bf641a4eea4d7780db375b131e414cdf38057676",
       "sha256": "4de503a876165d0c96e515b26015220fb7269d1e97f9a3525c7317cf45b89afc"
@@ -12047,6 +12077,11 @@
       "sha256": "4276cc6cf208f72a2aebc92646b04d2d591896830437dc350335133f88bf30df"
     },
     {
+      "path": "tests/test_run_portfolio_backtest_v2_cli.py",
+      "before_sha256": "f0f63f5e745499cfced01c6f88d294b99e714fb27ca7c511f53892d39a22cc1f",
+      "sha256": "c339949b74f875b05e925a2eec6422b8a97e8154813399ac78ed1eed9eeb3067"
+    },
+    {
       "path": "tests/test_scheduler_real_config_single_tick_dry_run_contract_v0.py",
       "before_sha256": "fcb56d4156bdeb4350a4938569d29cd742ff7220c03f52ce0be6d07b9511ed81",
       "sha256": "69055bc4451eda3fbd6a6c1e5393b17fe03fe9cdd78dae7635f32b654bbce0cf"
@@ -12060,6 +12095,11 @@
       "path": "tests/test_stage1_args.py",
       "before_sha256": "85867b73c35ef132e7d2abba4a43aa157584609e1d76b48e649c0b868ee8b60a",
       "sha256": "8af3c5766a9da31ed3b591ab4ffc8389685bfb50f21bf6890eb7ba707c18c355"
+    },
+    {
+      "path": "tests/test_strategy_smoke_cli.py",
+      "before_sha256": "5fa5d51cee89ce78a26a74b8b7ab5f4dcc3b3a2a0764b91984685ee654862974",
+      "sha256": "3fde067a295d9cb5873386c06ff6c83919d7b2f8fd17c172c91da1fe4dd9a380"
     },
     {
       "path": "tests/trading/master_v2/_surface_p_current_manifest_fixture_v1.py",

@@ -196,7 +196,8 @@ LAW_NAMES = {
 }
 LAW_ROOT = "docs/governance/current_law_impact_map_v1/generated"
 DEVELOPMENT_BINDING = ATLAS + "source/development-binding-v1.json"
-AWS_EXPORT_RETIRED_PATHS = {
+RETIRED_SOURCE_PATHS = {
+    ".github/workflows/real-market-forward-evidence-smoke.yml",
     ".github/workflows/ci-export-pack-download-verify.yml",
     ".github/workflows/prcc-aws-export-smoke.yml",
     ".github/workflows/prcd-aws-export-write-smoke.yml",
@@ -307,10 +308,10 @@ def validate_development_binding(root, model, frozen, changed, extras, cleanup):
         expected_before = frozen.get(rel, {}).get("sha256")
         assert row["before_sha256"] == expected_before, ["DEVELOPMENT_BASE_MISMATCH", rel]
         file = root / rel
-        if rel in AWS_EXPORT_RETIRED_PATHS:
-            assert expected_before and row["sha256"] is None, ["AWS_RETIREMENT_BINDING", rel]
+        if rel in RETIRED_SOURCE_PATHS:
+            assert expected_before and row["sha256"] is None, ["SOURCE_RETIREMENT_BINDING", rel]
             assert not file.exists() and not file.is_symlink(), [
-                "RETIRED_AWS_EXPORT_REAPPEARED",
+                "RETIRED_SOURCE_REAPPEARED",
                 rel,
             ]
         else:

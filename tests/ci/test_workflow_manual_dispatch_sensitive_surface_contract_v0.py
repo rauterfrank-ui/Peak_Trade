@@ -58,7 +58,6 @@ KNOWN_MANUAL_DISPATCH_WORKFLOWS_WITH_SENSITIVE_SURFACES = frozenset(
         "prk-prj-status-report.yml",
         "pro-prk-nightly-selfcheck.yml",
         "quarto_smoke.yml",
-        "real-market-forward-evidence-smoke.yml",
         "replay_compare_report.yml",
         "shadow_paper_smoke.yml",
         "test-health-automation.yml",
@@ -363,7 +362,7 @@ def test_manual_dispatch_sensitive_surface_contract_classifies_current_set() -> 
 
 def test_manual_dispatch_sensitive_surface_contract_known_set_stays_documentary() -> None:
     """The known set is an owner-review surface, not a workflow-change mandate."""
-    assert len(KNOWN_MANUAL_DISPATCH_WORKFLOWS_WITH_SENSITIVE_SURFACES) == 40
+    assert len(KNOWN_MANUAL_DISPATCH_WORKFLOWS_WITH_SENSITIVE_SURFACES) == 39
 
 
 def test_manual_dispatch_sensitive_surface_contract_requires_signals_for_known_set() -> None:
