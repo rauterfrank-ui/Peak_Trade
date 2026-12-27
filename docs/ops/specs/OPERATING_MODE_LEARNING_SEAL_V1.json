@@ -4242,7 +4242,8 @@
         "src/learning",
         "src/experiments",
         "src/evaluation/golden_vectors",
-        "src/meta/learning_loop"
+        "src/meta/learning_loop",
+        "docs/ops/specs/learning_path_a_v1"
       ],
       "files": {
         "config/config.toml": "85a2fe645f3b03a9637f72415fa0c5a9bd7f3e86a1947247c04c4477b50ae336",
@@ -4484,6 +4485,10 @@
         "docs/ops/specs/V32_D29_F1_M9_PER_INGRESS_PRODUCTIVE_AUTHORIZATION_APPLY_ADJUDICATION_AND_MAX_BUILD_V1.md": "a64084a2b3eee5e86a469b062c9e4f4adbb03a0651f62f5f327d78c463d146cd",
         "docs/ops/specs/V32_NAKED_MV2_DOUBLE_PLAY_BASELINE_FIRST_AUTHORITY_AND_LIFECYCLE_RESOLUTION_V1.md": "311f47a91297b34a6394b4a39d999791ab65a531718cb2ebbb247ccae094b9a0",
         "docs/ops/specs/V32_POST_D27_TEST_ENTRY_LIFECYCLE_GLOBAL_CLOSURE_ADJUDICATION_V1.md": "f7e383f108e3a7434bc7e4ab46d06eb9a0f0608286648c7fda6bc0bc44254593",
+        "docs/ops/specs/learning_path_a_v1/Katalog.md": "d169aa60442442d039f720dbfe47c3a3b0a061e47f50238b89bc0bad2517ff88",
+        "docs/ops/specs/learning_path_a_v1/Originalfragen.md": "59df8fde190b39ede6039441b508c0f6ede448a9f18cdf3c14f36af8f55b2420",
+        "docs/ops/specs/learning_path_a_v1/Pruefung.md": "28be3fe37e1dfab57daceb1ff38415fe3dc568dae0beb6b650023321eda32fff",
+        "docs/ops/specs/learning_path_a_v1/README.md": "92326e7ae495e12cb2bf38ff87b5795f880a40acecb9d01e39a7b92b30dcf4c8",
         "scripts/__init__.py": null,
         "scripts/check_live_readiness.py": "0ed6ac30e1f1540e1d8273ccc979bfdde4f6f7fc0e5e05921cf90e01d608d17a",
         "scripts/ops/__init__.py": null,
@@ -6225,6 +6230,7 @@
         "src/ops/single_selected_future_runtime_binding_v1/single_consumer_v1.py": "b8b506ee7f4074d43a62ecbb310f2aa8778a39910d30974563bbf1a9f6d104ec",
         "src/ops/slot3_demo_card_market_v1.py": "504c1ce83e05040836036c73bf048db3e6d2496cce73438188283fb5a22831e0",
         "src/ops/slot3_entry_probe_v1.py": "65f4d7367f15fffee479872ad14dd56b2498dcfc4da0f0dc6926b5a00223bfc5",
+        "src/ops/slot3_public_mark_v1.py": "bae57255011b473dddd78ae10e3c148da0649a60f74b066b1c51529b63e57494",
         "src/ops/slot3_testnet_diagnostics_v1/unsent.py": "e753016eb068434d71a800fbf760a8a01ed0a6c3b0ab7dce6db28ca77a8611da",
         "src/ops/slot_entry_followup_v1.py": "5a5953893d801900c0aec043acea2dc04ea444da2192a42213bac4c76220a6c9",
         "src/ops/slot_entry_review_v1.py": "fb5ec3bbab3efbe8c46e1ea9fedeced4eb379ff2f1e5394134d771732b6aebbd",
@@ -6650,7 +6656,8 @@
         "src/webui/__init__.py": "4f0a5187063d7f67eab8fdb3082d4a425282440b7cbb97c48baf410338a1d891",
         "src/webui/ops_cockpit.py": "25926d29069ebeac15549e626e5682770b6ac74552ee2c88972527a4210b0510",
         "src/webui/standing_incident_panel_v1.py": "4e589c59603f0f234b1acd5853e052be6a1c7c8dff711cc3a2f8d10d167de782",
-        "tests/ops/test_slot3_prelearning_v1.py": "bd7bb8b73ef79cf290d53e09d37761d929eafbdb775f7f135fefac49baa0c56d"
+        "tests/ops/test_slot3_prelearning_v1.py": "bd7bb8b73ef79cf290d53e09d37761d929eafbdb775f7f135fefac49baa0c56d",
+        "tests/ops/test_slot3_public_mark_v1.py": "6b1a4143da6ce40f8e33a8f9c8d648b9d8419fcef2721edf602611fa2a8aa347"
       }
     }
   }
