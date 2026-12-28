@@ -1,13 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7854,
-  "candidate_source_commit": "a641169a651edc6d069c32762749636bd03922c9",
+  "pull_request": 7856,
+  "candidate_source_commit": "8245ae82e44995c68d57edd997821366e80b4256",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "c8061f16c91c406380b6ca4851a050dab57770c81a886a104490ed78fb15f3c0",
+  "operating_delta_sha256": "b143862252ce0e78ad181624f5e55780a78f2bbd6e95ea3827efb466466a89c6",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/ops/specs/learning_stunde_null_v1/Marktdaten.md",
-    "src/learning/stunde_null_market_v1.py"
+    "docs/ops/specs/learning_stunde_null_v1/Rangbindung.md",
+    "src/learning/stunde_null_ranking_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
