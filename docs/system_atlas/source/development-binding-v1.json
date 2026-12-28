@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7b204ddab3f4b180020c3a6d77aca59c0571124ac5ebebb7e5cdf5937c2cb0ee"
+      "sha256": "b38f28a4db2ef78a8f0ec84b1189e077e25d8d460669592d84aee930112826fa"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2240,6 +2240,11 @@
       "path": "docs/ops/specs/learning_path_a_v1/README.md",
       "before_sha256": null,
       "sha256": "92326e7ae495e12cb2bf38ff87b5795f880a40acecb9d01e39a7b92b30dcf4c8"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/README.md",
+      "before_sha256": null,
+      "sha256": "5b2fb1a0833f3778e8ae3463cb0a25e89f7f909d7b26911914c37808fabcb455"
     },
     {
       "path": "docs/ops/testbetrieb/README.md",
@@ -5600,6 +5605,11 @@
       "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/realized_behavior_v1.py",
       "before_sha256": "90c0c3c58b613b67fd696182a930c0ab2e1d4c1ff266894044b7a4e07861d2f0",
       "sha256": "cd09bfb8ff69fb99337b6306ea85b237afcc1c6c8c84163988cb7d759b4802c4"
+    },
+    {
+      "path": "src/learning/stunde_null_v1.py",
+      "before_sha256": null,
+      "sha256": "d26f9e4cb76c8a85fa9d53ef9c2d8f30cf0f1234cc787c0a16d6947e006ae786"
     },
     {
       "path": "src/meta/learning_loop/adapter_submission_contract_v1.py",
@@ -9230,6 +9240,11 @@
       "path": "tests/learning/test_representation_evaluation_return_binding_v1.py",
       "before_sha256": null,
       "sha256": "d73187ed1352a04530e21708f42e1ec477c14f41f9f0d30532236e3cac874895"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_v1.py",
+      "before_sha256": null,
+      "sha256": "15c1a6a83186918d4fe8ad97d3b20219208843b0ff081ddd972c2a54996739f3"
     },
     {
       "path": "tests/learning/test_unified_blueprint_phase_8_mi_to_learning_integration_v1.py",
