@@ -5,8 +5,11 @@ Injected acquisition/GET only. No venue POST. REAL_POST_COUNT=0.
 
 from __future__ import annotations
 
+import gzip
 import json
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -29,6 +32,12 @@ from src.ops.full_core_live_path_composition_root_v1.constants_v1 import (
     SUBMISSION_AUTHORIZED,
     WIRE_SEND_PERMITTED,
     current_productive_first_real_blocker_v1,
+)
+from src.ops.full_core_live_path_composition_root_v1.current_productive_candidate_input_gate_v1 import (
+    REQUIRED_CANDIDATE_FINALIZED_CLOSES,
+)
+from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
+    prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_runtime_cycle_v1 import (
     CYCLE_OWNER,
@@ -72,6 +81,7 @@ from src.ops.governed_productive_account_equity_authority_producer_v1.current_pr
     STANDING_SEAM_REMAINDER,
     THIS_SLICE,
     CurrentProductiveFreshRuntimeCycleAfterNonExecutableError,
+    MarkPriceObservationV1,
     execute_current_productive_fresh_runtime_cycle_after_non_executable_decision_v1,
 )
 from src.ops.governed_productive_account_equity_authority_producer_v1.package_1_s6_mapping_classification_v1 import (
@@ -83,11 +93,19 @@ from src.ops.section_11_13_5_live_canary_minimum_exposure_v1.constants_v1 import
 from src.ops.single_selected_future_runtime_binding_v1.constants_v1 import (
     MAX_POSITIONS_EFFECTIVE,
 )
+from tests.ops._productive_economic_md_inject_helpers_v1 import (
+    injected_economic_md_source_for_venue_native_ids_v1,
+)
+from tests.ops.test_current_productive_g17_typed_vol_cmc_bind_v1 import _allowed_bound
 from tests.ops.test_full_core_current_productive_eea_universe_inventory_to_cap24_and_29p_v1 import (
+    ENDPOINT_PUBLIC_INSTRUMENTS,
+    ENDPOINT_PUBLIC_MARK_PRICE,
+    FakeEeaPublicUniverseGetTransportV1,
     InjectedPayloadsFreshGetTransportV1,
-    _eligible_transport,
+    _eligible_rows,
     _EXPECTED_SELECTED,
     _identity_payloads,
+    _okx_envelope,
 )
 from tests.ops.test_full_core_current_productive_envelope_bound_single_use_external_effect_send_seam_v1 import (
     _envelope,
@@ -101,10 +119,10 @@ SPEC_PATH = (
     REPO_ROOT / "docs/ops/specs/FULL_CORE_CURRENT_PRODUCTIVE_FRESH_RUNTIME_CYCLE_"
     "AFTER_NON_EXECUTABLE_DECISION_V1.md"
 )
-ATLAS_PATH = REPO_ROOT / "docs/system_atlas/entities/catalog.yaml"
-DO_HEADING = (
-    "### 11.2.1.DO FULL_CORE_CURRENT_PRODUCTIVE_FRESH_RUNTIME_CYCLE_AFTER_NON_EXECUTABLE_DECISION"
-)
+ATLAS_PATH = REPO_ROOT / "docs/system_atlas/source/current-files.jsonl.gz"
+OBSERVED = 1_700_000_100
+EVENT_MS = "1700000099500"
+CAPTURE = "2023-11-14T22:14:59.750000+00:00"
 PROTECTED_ALGORITHM_FILES = (
     "src/ops/governed_futures_universe_producer_v1/eligibility_v1.py",
     "src/ops/productive_futures_ranking_producer_v1/ranking_v1.py",
@@ -114,9 +132,9 @@ PROTECTED_ALGORITHM_FILES = (
 )
 
 
-def _finalized_candles(count: int = 8) -> list[list[str]]:
+def _finalized_candles(count: int = REQUIRED_CANDIDATE_FINALIZED_CLOSES) -> list[list[str]]:
     rows: list[list[str]] = []
-    base = 1_700_000_000_000
+    base = (OBSERVED - count * 60) * 1000
     close = 100.0
     for index in range(count):
         ts = str(base + index * 60_000)
@@ -136,6 +154,7 @@ def _market_payloads(*, instrument_id: str = _EXPECTED_SELECTED) -> dict[str, ob
                     "askPx": "100.6",
                     "vol24h": "12345",
                     "idxPx": "100.45",
+                    "ts": EVENT_MS,
                 }
             ],
         },
@@ -160,24 +179,70 @@ def _fresh_get_transport(*, include_market: bool = True, positions=None, pending
         payloads[ENDPOINT_ACCOUNT_POSITIONS] = positions
     if include_market:
         payloads.update(_market_payloads())
-    return InjectedPayloadsFreshGetTransportV1(payloads=payloads)
+    return InjectedPayloadsFreshGetTransportV1(payloads=payloads, acquired_at_utc=CAPTURE)
 
 
-def _run(tmp_path: Path, **overrides):
+def _g17_producer(tmp_path: Path):
+    bound = replace(
+        _allowed_bound(),
+        instrument_id="okx_eea:linear_perpetual:ADA:USDT:USDT:ada-usdt-swap",
+        venue_native_id=_EXPECTED_SELECTED,
+    )
+    rows = []
+    for i in range(61):
+        price = f"{99.9 + i * 0.01:.2f}"
+        rows.append([str((OBSERVED - (62 - i) * 60) * 1000), price, price, price, price, "1"])
+    join = prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1(
+        evidence_store_root=tmp_path,
+        bound_instrument=bound,
+        mark_candles_payload={"code": "0", "msg": "", "data": rows[::-1]},
+        receive_or_capture_timestamp="1700000099750",
+    )
+    assert join.estimate_present and not join.fail_closed
+    return join.producer
+
+
+def _run(
+    tmp_path: Path, *, mark_capture=CAPTURE, mark_event=EVENT_MS, mark_index=None, **overrides
+):
+    rows = _eligible_rows()
+    mark_rows = [{"instId": r["instId"], "markPx": "100.5", "ts": mark_event} for r in rows]
+    for row in mark_rows:
+        if mark_index is not None:
+            row["idxPx"] = mark_index
+    marks = _okx_envelope(rows=mark_rows, ts=mark_event)
+    inventory = FakeEeaPublicUniverseGetTransportV1(
+        {
+            (ENDPOINT_PUBLIC_INSTRUMENTS, "FUTURES"): _okx_envelope(rows=[]),
+            (ENDPOINT_PUBLIC_MARK_PRICE, "FUTURES"): _okx_envelope(rows=[]),
+            (ENDPOINT_PUBLIC_INSTRUMENTS, "SWAP"): _okx_envelope(rows=rows),
+            (ENDPOINT_PUBLIC_MARK_PRICE, "SWAP"): marks,
+        }
+    )
     payload = {
         "owner_go": OWNER_GO,
         "origin_main_sha": EXPECTED_ORIGIN_MAIN_SHA,
         "evidence_root": tmp_path / "store",
-        "acquisition_transport": _eligible_transport(),
+        "acquisition_transport": inventory,
+        "economic_md_public_source": injected_economic_md_source_for_venue_native_ids_v1(
+            [row["instId"] for row in rows]
+        ),
+        "mark_observation": MarkPriceObservationV1(marks, mark_capture),
         "fresh_get_transport": _fresh_get_transport(),
         "execute_network": False,
-        "producer_observed_at_unix": 1_700_000_100.0,
+        "producer_observed_at_unix": float(OBSERVED),
         "replay": None,
     }
     payload.update(overrides)
-    return execute_current_productive_fresh_runtime_cycle_after_non_executable_decision_v1(
-        **payload
-    )
+    if "g17_typed_vol_producer" not in payload:
+        payload["g17_typed_vol_producer"] = _g17_producer(tmp_path)
+    with patch(
+        "src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1.utc_now_iso_v1",
+        return_value="2023-11-14T22:15:00+00:00",
+    ):
+        return execute_current_productive_fresh_runtime_cycle_after_non_executable_decision_v1(
+            **payload
+        )
 
 
 def test_standing_flags_keep_real_post_fail_closed() -> None:
@@ -361,7 +426,73 @@ def test_missing_market_get_is_truthful_incomplete(tmp_path: Path) -> None:
     assert result.envelope_readiness == "false"
 
 
-def test_index_tickers_get_supplies_missing_ticker_idx_px(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("inputs", "blocker"),
+    [
+        ({"economic_md_public_source": None}, "ECONOMIC_MD_PUBLIC_SOURCE_REQUIRED"),
+        ({"mark_observation": None}, "ORIGINAL_MARK_OBSERVATION_REQUIRED"),
+        ({"g17_typed_vol_producer": None}, "TYPED_VOLATILITY_ESTIMATE_MISSING"),
+        ({"mark_capture": ""}, "CURRENT_SCOPE_MARK_CLOCK_INVALID"),
+        ({"mark_capture": "2023-11-14T22:15:01Z"}, "CURRENT_SCOPE_MARK_CLOCK_INVALID"),
+        ({"mark_event": "1700000000000"}, "CURRENT_SCOPE_MARK_CLOCK_INVALID"),
+        ({"mark_event": ""}, "CURRENT_SCOPE_MARK_CLOCK_INVALID"),
+        (
+            {
+                "mark_observation": MarkPriceObservationV1(
+                    {
+                        "code": "0",
+                        "data": [
+                            {"instId": _EXPECTED_SELECTED, "markPx": "100.5", "ts": "1700000099400"}
+                        ],
+                    },
+                    CAPTURE,
+                )
+            },
+            "ORIGINAL_MARK_INVENTORY_MISMATCH",
+        ),
+    ],
+)
+def test_missing_or_unbound_cycle_inputs_stop_before_replay(tmp_path, inputs, blocker):
+    result = _run(tmp_path, **inputs)
+    assert blocker in result.first_real_blocker
+    assert result.master_v2_runtime_cycle_id == ""
+    assert result.decision_result == "NO_EXECUTABLE_DECISION"
+    assert result.permit_created == "false"
+    assert result.post_count == "0"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "blocker"),
+    [
+        (ENDPOINT_MARKET_CANDLES, "finalized_history_not_ready"),
+        (ENDPOINT_MARKET_TICKER, "CURRENT_SCOPE_INDEX_CLOCK_INVALID"),
+    ],
+)
+def test_short_history_or_missing_index_clock_stops_cycle(tmp_path, endpoint, blocker):
+    transport = _fresh_get_transport()
+    if endpoint == ENDPOINT_MARKET_CANDLES:
+        transport.payloads[endpoint]["data"] = _finalized_candles(8)
+    else:
+        del transport.payloads[endpoint]["data"][0]["ts"]
+    result = _run(tmp_path, fresh_get_transport=transport)
+    assert blocker in result.first_real_blocker
+    assert result.master_v2_runtime_cycle_id == ""
+    assert result.permit_created == "false"
+    assert result.post_count == "0"
+
+
+def test_primary_index_uses_original_mark_clock_without_ticker_clock(tmp_path):
+    transport = _fresh_get_transport()
+    del transport.payloads[ENDPOINT_MARKET_TICKER]["data"][0]["ts"]
+    result = _run(tmp_path, fresh_get_transport=transport, mark_index="100.46")
+    assert result.master_v2_runtime_cycle_id
+    assert result.decision_result == "NO_EXECUTABLE_DECISION"
+    assert result.permit_created == "false"
+    assert result.post_count == "0"
+
+
+@pytest.mark.parametrize("index_event", [EVENT_MS, ""])
+def test_index_tickers_get_supplies_missing_ticker_idx_px(tmp_path: Path, index_event: str) -> None:
     payloads = dict(_identity_payloads())
     payloads[ENDPOINT_ORDERS_PENDING] = {"code": "0", "data": []}
     payloads.update(_market_payloads())
@@ -378,15 +509,21 @@ def test_index_tickers_get_supplies_missing_ticker_idx_px(tmp_path: Path) -> Non
     }
     payloads[ENDPOINT_MARKET_INDEX_TICKERS] = {
         "code": "0",
-        "data": [{"instId": "ADA-USDT", "idxPx": "100.45"}],
+        "data": [{"instId": "ADA-USDT", "idxPx": "100.45", "ts": index_event}],
     }
     result = _run(
         tmp_path,
-        fresh_get_transport=InjectedPayloadsFreshGetTransportV1(payloads=payloads),
+        fresh_get_transport=InjectedPayloadsFreshGetTransportV1(
+            payloads=payloads, acquired_at_utc=CAPTURE
+        ),
     )
     assert result.occupancy_status == "OCCUPANCY_ABSENT"
-    assert result.master_v2_runtime_cycle_id
-    assert "INDEX_PX" not in result.first_real_blocker
+    if index_event:
+        assert result.master_v2_runtime_cycle_id
+        assert "INDEX_PX" not in result.first_real_blocker
+    else:
+        assert result.master_v2_runtime_cycle_id == ""
+        assert "CURRENT_SCOPE_INDEX_CLOCK_INVALID" in result.first_real_blocker
     assert result.permit_created == "false"
     assert result.post_count == "0"
 
@@ -409,26 +546,31 @@ def test_ssot_docs_once_present() -> None:
     runbook = RUNBOOK.read_text(encoding="utf-8")
     mot = MOT_PATH.read_text(encoding="utf-8")
     spec = SPEC_PATH.read_text(encoding="utf-8")
-    atlas = ATLAS_PATH.read_text(encoding="utf-8")
-    assert DO_HEADING in runbook
-    assert THIS_SLICE in runbook
-    do_section = runbook[runbook.index(DO_HEADING) : runbook.index("## 11.3 Autonomy state model")]
-    assert "ONE_SHOT_REAL_POST_SEAM_IMPLEMENTED=true" in do_section
-    assert "EXTERNAL_EFFECT_AUTHORIZED=false" in do_section
-    assert "REAL_EXTERNAL_EFFECT_AUTHORIZED=false" in do_section
-    assert "STEP_29Q_STATUS=PLAN_ONLY" in do_section
-    assert "POST_COUNT=0" in do_section
-    assert "PERMIT_CREATED=false" in do_section
-    assert "EXTERNAL_EFFECT_PERMIT_CREATED=false" in do_section
-    assert SPEC_PATH.name in mot
+    assert "PEAK_TRADE_MASTER_RUNBOOK.md#betriebsgrenzen" in mot
+    assert "## Betriebsgrenzen" in runbook
+    assert "system_atlas/source/current-files.jsonl.gz" in mot
+    with gzip.open(ATLAS_PATH, "rt", encoding="utf-8") as atlas:
+        paths = {json.loads(line)["path"] for line in atlas}
+    assert SPEC_PATH.relative_to(REPO_ROOT).as_posix() in paths
+    assert (
+        "src/ops/governed_productive_account_equity_authority_producer_v1/"
+        "current_productive_fresh_runtime_cycle_after_non_executable_decision_v1.py"
+    ) in paths
+    assert "11.2.1.DO" in spec
+    assert "ONE_SHOT_REAL_POST_SEAM_IMPLEMENTED=true" in spec
+    assert "EXTERNAL_EFFECT_AUTHORIZED=false" in spec
+    assert "REAL_EXTERNAL_EFFECT_AUTHORIZED=false" in spec
+    assert "STEP_29Q_STATUS=PLAN_ONLY" in spec
+    assert "POST_COUNT=0" in spec
+    assert "PERMIT_CREATED=false" in spec
+    assert "EXTERNAL_EFFECT_PERMIT_CREATED=false" in spec
     assert (
         "DOCS_TOKEN_FULL_CORE_CURRENT_PRODUCTIVE_FRESH_RUNTIME_CYCLE_AFTER_"
         "NON_EXECUTABLE_DECISION_V1"
     ) in spec
-    assert "11.2.1.DO" in atlas
-    assert "current_productive_fresh_runtime_cycle_after_non_executable_decision_v1.py" in atlas
     pack = REPO_ROOT / CANONICAL_PACK_RELPATH
     claims = json.loads((pack / "claims.json").read_text(encoding="utf-8"))
+    assert claims["THIS_SLICE"] == THIS_SLICE
     assert claims["ONE_SHOT_REAL_POST_SEAM_IMPLEMENTED"] == "true"
     assert claims["EXTERNAL_EFFECT_AUTHORIZED"] == "false"
     assert claims["REAL_EXTERNAL_EFFECT_AUTHORIZED"] == "false"

@@ -28,9 +28,9 @@ from src.ops.current_productive_eea_universe_inventory_acquisition_v1.transport_
     EeaPublicUniverseGetPortV1,
     EeaUniverseAcquisitionError,
 )
+from src.ops.economic_md_input_producer_v1.public_md_source_v1 import EconomicMdPublicSourceV1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_canonical_price_provenance_v1 import (
-    INDEX_SOURCE_OKX_MARK_IDX_PX,
-    build_provenance_from_resolved_cmc_mark_and_index_v1,
+    build_cmc_mark_provenance_from_okx_mark_price_payload_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_runtime_cycle_v1 import (
     ENDPOINT_MARKET_CANDLES,
@@ -96,6 +96,9 @@ from src.ops.governed_productive_account_equity_authority_producer_v1.d4_d5_gene
 )
 from src.ops.governed_productive_account_equity_authority_producer_v1.package_1_s6_mapping_classification_v1 import (
     verify_manifest_sha256_v1,
+)
+from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
+    CanonicalVolatilityTypedRuntimeProducerScaffoldV1,
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import ExistingPositionSide
 from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
@@ -179,6 +182,21 @@ def _assert_do_pins() -> None:
         raise CurrentProductiveFreshRuntimeCycleAfterNonExecutableError("DO_ADAPTER_NOT_CREATED")
 
 
+@dataclass(frozen=True)
+class MarkPriceObservationV1:
+    """Original mark GET before inventory aggregation, with its own receipt clock."""
+
+    payload: Mapping[str, Any]
+    acquired_at_utc: str
+
+    def matches(self, inventory: Mapping[str, Any], native_id: str) -> bool:
+        def selected(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+            return [r for r in _data_rows(payload) if r.get("instId") == native_id]
+
+        rows = selected(inventory)
+        return len(rows) == 1 and rows == selected(self.payload)
+
+
 def _transport_payload(
     transport: FullCoreFreshPretradeGetTransportV1,
     *,
@@ -186,7 +204,7 @@ def _transport_payload(
     query: Mapping[str, str],
     auth_required: bool,
     native_id: str,
-) -> tuple[Any, str]:
+) -> tuple[Any, str, str]:
     endpoint = f"{path}?{urlencode(dict(query))}" if query else path
     result = transport.get(
         endpoint=endpoint,
@@ -194,8 +212,8 @@ def _transport_payload(
         pretrade_decision_id=native_id,
     )
     if result.get_performed is not True or result.payload is None:
-        return None, str(result.error_class or "GET_NOT_PERFORMED")
-    return result.payload, ""
+        return None, str(result.error_class or "GET_NOT_PERFORMED"), ""
+    return result.payload, "", result.acquired_at_utc
 
 
 def _data_rows(payload: Any) -> list[Mapping[str, Any]]:
@@ -366,6 +384,9 @@ def execute_current_productive_fresh_runtime_cycle_after_non_executable_decision
     vault_file: Path | str | None = None,
     acquisition_transport: EeaPublicUniverseGetPortV1 | None = None,
     acquisition_result: EeaUniverseAcquisitionResultV1 | None = None,
+    economic_md_public_source: EconomicMdPublicSourceV1 | None = None,
+    mark_observation: MarkPriceObservationV1 | None = None,
+    g17_typed_vol_producer: CanonicalVolatilityTypedRuntimeProducerScaffoldV1 | None = None,
     fresh_get_transport: FullCoreFreshPretradeGetTransportV1 | None = None,
     replay: Optional[IntegratedOfflineReplayResultV1] = None,
     execute_network: bool = False,
@@ -423,21 +444,21 @@ def execute_current_productive_fresh_runtime_cycle_after_non_executable_decision
         occupancy_facts["OCCUPANCY_STATUS"] = occupancy_blocker
     else:
         try:
-            positions_payload, positions_err = _transport_payload(
+            positions_payload, positions_err, _ = _transport_payload(
                 fresh_get_transport,
                 path=ENDPOINT_ACCOUNT_POSITIONS,
                 query={},
                 auth_required=True,
                 native_id=_OCCUPANCY_DECISION_ID,
             )
-            pending_payload, pending_err = _transport_payload(
+            pending_payload, pending_err, _ = _transport_payload(
                 fresh_get_transport,
                 path=ENDPOINT_ORDERS_PENDING,
                 query={},
                 auth_required=True,
                 native_id=_OCCUPANCY_DECISION_ID,
             )
-            config_payload, config_err = _transport_payload(
+            config_payload, config_err, _ = _transport_payload(
                 fresh_get_transport,
                 path=ENDPOINT_ACCOUNT_CONFIG,
                 query={},
@@ -501,10 +522,13 @@ def execute_current_productive_fresh_runtime_cycle_after_non_executable_decision
         if acquisition_result.ok is not True:
             first_blocker = "EEA_UNIVERSE_ACQUISITION_FAIL_CLOSED"
             cap_status = first_blocker
+        elif economic_md_public_source is None:
+            first_blocker = cap_status = "ECONOMIC_MD_PUBLIC_SOURCE_REQUIRED"
         else:
             cap_status, identities, bound, _selection, mv2_reconciliation_admission = (
                 _run_cap21_to_cap24_v1(
                     acquisition=acquisition_result,
+                    economic_md_public_source=economic_md_public_source,
                     store=store,
                     repo_sha=repo_sha,
                     observed_unix=observed_unix,
@@ -557,30 +581,32 @@ def execute_current_productive_fresh_runtime_cycle_after_non_executable_decision
                 market_blocker = pos_status
             ticker_payload = candles_payload = oi_payload = funding_payload = None
             ticker_err = candles_err = oi_err = funding_err = ""
+            index_payload = None
+            ticker_acquired = index_acquired = ""
             if not market_blocker:
                 try:
-                    ticker_payload, ticker_err = _transport_payload(
+                    ticker_payload, ticker_err, ticker_acquired = _transport_payload(
                         fresh_get_transport,
                         path=ENDPOINT_MARKET_TICKER,
                         query={"instId": native_id},
                         auth_required=False,
                         native_id=native_id,
                     )
-                    candles_payload, candles_err = _transport_payload(
+                    candles_payload, candles_err, _ = _transport_payload(
                         fresh_get_transport,
                         path=ENDPOINT_MARKET_CANDLES,
                         query={"instId": native_id, "bar": "1m", "limit": "100"},
                         auth_required=False,
                         native_id=native_id,
                     )
-                    oi_payload, oi_err = _transport_payload(
+                    oi_payload, oi_err, _ = _transport_payload(
                         fresh_get_transport,
                         path=ENDPOINT_PUBLIC_OPEN_INTEREST,
                         query={"instId": native_id},
                         auth_required=False,
                         native_id=native_id,
                     )
-                    funding_payload, funding_err = _transport_payload(
+                    funding_payload, funding_err, _ = _transport_payload(
                         fresh_get_transport,
                         path=ENDPOINT_PUBLIC_FUNDING_RATE,
                         query={"instId": native_id},
@@ -613,7 +639,7 @@ def execute_current_productive_fresh_runtime_cycle_after_non_executable_decision
             index_px = index_from_mark if index_from_mark is not None else index_from_ticker
             if index_px is None and not market_blocker:
                 index_inst = _index_ticker_inst_id_v1(native_id)
-                index_payload, index_ticker_err = _transport_payload(
+                index_payload, index_ticker_err, index_acquired = _transport_payload(
                     fresh_get_transport,
                     path=ENDPOINT_MARKET_INDEX_TICKERS,
                     query={"instId": index_inst},
@@ -647,6 +673,12 @@ def execute_current_productive_fresh_runtime_cycle_after_non_executable_decision
                 market_blocker = "MASTER_V2_REQUIRED_GET_INCOMPLETE:" + ",".join(missing)
             elif mv2_reconciliation_admission is None and not market_blocker:
                 market_blocker = "MASTER_V2_RECONCILIATION_ADMISSION_MISSING"
+            elif not isinstance(mark_observation, MarkPriceObservationV1):
+                market_blocker = market_blocker or "ORIGINAL_MARK_OBSERVATION_REQUIRED"
+            elif not market_blocker and not mark_observation.matches(
+                acquisition_result.mark_price_payload, native_id
+            ):
+                market_blocker = "ORIGINAL_MARK_INVENTORY_MISMATCH"
             elif not market_blocker:
                 try:
                     cycle_result = run_current_productive_master_v2_runtime_cycle_v1(
@@ -664,11 +696,15 @@ def execute_current_productive_fresh_runtime_cycle_after_non_executable_decision
                         last_finalized_event_ts_unix=float(last_ts),
                         venue_flat=venue_flat,
                         existing_position_side=existing_side,
-                        canonical_price_provenance=build_provenance_from_resolved_cmc_mark_and_index_v1(
+                        g17_typed_vol_producer=g17_typed_vol_producer,
+                        canonical_price_provenance=build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
                             venue_native_id=native_id,
-                            mark_px=float(mark_px),
-                            index_px=float(index_px),
-                            index_source=INDEX_SOURCE_OKX_MARK_IDX_PX,
+                            mark_price_payload=mark_observation.payload,
+                            mark_acquired_at_utc=mark_observation.acquired_at_utc,
+                            index_from_ticker=ticker_payload,
+                            ticker_acquired_at_utc=ticker_acquired,
+                            index_from_index_tickers=index_payload,
+                            index_acquired_at_utc=index_acquired,
                         ),
                         master_v2_reconciliation_admission=mv2_reconciliation_admission,
                     )
