@@ -114,7 +114,7 @@ def _has_windows(panel):
     return any("walk_forward_windows" in t["supplemental"]["observations"] for t in panel["trials"])
 
 
-def _additional_suite(unit, measured, points, stamp, *, windows):
+def _additional_suite(unit, measured, points, stamp, *, windows, fixed_path=None):
     """Reuse the original policy, costs and disjoint, separately executed splits."""
     original = unit.research_loop_record["robustness_evidence"]
     policy = sl04.canonical_robustness_policy_v1()
@@ -180,6 +180,18 @@ def _additional_suite(unit, measured, points, stamp, *, windows):
         core._require(center["sharpe"] == dimensions.get("sharpe"), "PARAMETER_CENTER")
         observations["parameter_sensitivity"] = dict(center=center, points=points)
     original = sl04.canonical_record_payload(original)
+    if fixed_path is not None:
+        # Only the offline, independently reconstructed path may supply the
+        # remaining dimensions. Never fill gaps in a historical summary.
+        core._require(
+            windows
+            and len(points) > 1
+            and fixed_path == original["observations"]
+            and all(fixed_path.get(k) == v for k, v in observations.items() if k != "metrics")
+            and all(fixed_path["metrics"].get(k) == v for k, v in dimensions.items()),
+            "FIXED_PATH_MISMATCH",
+        )
+        observations = fixed_path
     request = sl04.CanonicalRobustnessSuiteRequestV1(
         **{
             k: original[k]

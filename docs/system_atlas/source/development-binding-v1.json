@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "47fbe7e838a879bdab4e32d3104d7b56ea14eda438ad6c361479b3c4c359f3e9"
+      "sha256": "f90a3746509e1a6b966c1b06f365227774af66e6512b7273b1d133a0b80521cc"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2265,6 +2265,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsauftrag.md",
       "before_sha256": null,
       "sha256": "68d9688c323c290831fb2eb3bf72aab189ee8951390839e9e6b6578780fd6ef0"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsvergleich.md",
+      "before_sha256": null,
+      "sha256": "c738cf624db76673decac07144ce8f91098d22f5b2db25c2be140bae877083ac"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Gefahrreferenz.md",
@@ -5249,7 +5254,7 @@
     {
       "path": "src/experiments/scheduled_research_evaluation_v1.py",
       "before_sha256": null,
-      "sha256": "953e530dd83efe2101a8767718e5189baa98f31a22647839466d530d68c4165b"
+      "sha256": "7d687c51a33051cf1c4d5e547310c09afd52743d53faa74a61647b1ced567134"
     },
     {
       "path": "src/experiments/scheduled_shadow_feedback_v1.py",
@@ -5790,6 +5795,11 @@
       "path": "src/learning/stunde_null_research_plan_v1.py",
       "before_sha256": null,
       "sha256": "c3e59fa5579d6c240d944a80cafb8b4b7eb41870790ef783221fb32e042760a4"
+    },
+    {
+      "path": "src/learning/stunde_null_research_review_v1.py",
+      "before_sha256": null,
+      "sha256": "7fdbb5da5370c7a3063c2d8b0c1d5ac26bec74384f4c8528b766b9787d48c8c8"
     },
     {
       "path": "src/learning/stunde_null_safety_v1.py",
@@ -9535,6 +9545,11 @@
       "path": "tests/learning/test_stunde_null_research_plan_v1.py",
       "before_sha256": null,
       "sha256": "bc287aab7c77d3b9aa9c7fb859f300316805d62c9aabb7a5e13e2179ebdb6137"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_research_review_v1.py",
+      "before_sha256": null,
+      "sha256": "cd06741030989c3db726cb77df32597469b29a607f5f99f39767811d5ae0fe7d"
     },
     {
       "path": "tests/learning/test_stunde_null_safety_v1.py",
