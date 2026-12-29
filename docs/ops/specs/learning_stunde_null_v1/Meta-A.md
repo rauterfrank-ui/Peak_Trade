@@ -1,0 +1,19 @@
+# 10a · Meta A vor der nächsten Entscheidung
+
+Die lokale Schnittstelle in `src/learning/stunde_null_meta_a_v1.py` setzt auf den vorhandenen 04c-Originalen, dem Vorwärtsleser und den fünf Ansichten aus 07a auf. Sie startet keinen Dienst und ändert weder die Slotbelegung noch den schnellen N1-Wechsel. Alle Ausgaben bleiben auf HOLD ohne Trainings-, Handels- oder Übernahmerecht.
+
+## Zwei vor der Entscheidung festgelegte Prognosen
+
+1. Der Aufrufer übergibt an `freeze` mindestens zwei aufeinanderfolgende abgeschlossene Entwicklungsfälle desselben Slots. Jeder enthält die 04c-Verzeichnisse für Fall und Forschung sowie unabhängig gesicherte Prüfwerte für die frühere Frage und das spätere Archiv. Die bisherige öffentliche 04c-Gesamtauswertung verlangt weiterhin mindestens drei Fälle.
+2. Für die spätere Sitzung liefert der Aufrufer das bestätigte 07a-Rollenpaket, dessen unabhängig gesicherten Prüfwert und den Lauf. Slot 3 bindet das Instrument für alle fünf Rollen. Die Quellfrage stammt aus dem öffentlichen Buch ohne Fill. Nur die zugehörige Zeitreihe von Shadow 1 oder 4 beziehungsweise Paper 2 oder 5 geht in einen Vergleich ein. Alle Reihen hier dienen der Entwicklung. Die Bezeichnung Kontrolle garantiert keine unabhängige Validierung.
+3. Der Leser öffnet die Originalentscheidungen, Ziele, Versuchsspeicher und Vorwärtspläne erneut. Er berechnet die Häufigkeiten ohne den jüngsten Fall und setzt genau diesen Fall wieder ein. Beide Modellstände müssen den gespeicherten Ständen entsprechen. Die Schätzung ohne Beitrag muss mit der alten, vor dessen Beobachtung festgeschriebenen Prognose übereinstimmen.
+4. Die konkrete Vergleichsgruppe ist der gesamte ursprüngliche Entscheidungskontext des jüngsten Beitrags im identischen Geltungsbereich. Ein weiterer im Modell bekannter Kontext kann eine allgemeine 04c-Messung erhalten. Die spezielle 10a-Frage beantwortet er nicht. Ohne verwertbaren jüngsten Beitrag oder ohne zwei Prognosen wird kein Paar bewertet.
+5. Der Aufrufer muss den Prüfwert des Vergleichs vor der nächsten Entscheidung unabhängig aufbewahren. `evaluate` erhält die ursprüngliche Reihe mit genau einem weiteren, zeitlich reifen Fall und rekonstruiert den Vergleich. Die registrierte Sitzung, die ursprüngliche Frage und die beiden Pläne müssen übereinstimmen. Fehlende Ziele bleiben offen. Die Bewertung ist deterministisch und führt keine neue Buchung aus. Ein Aufrufer muss bei wiederholtem Lesen nach dem gebundenen Vergleich und dem ursprünglichen Fall entdoppeln.
+
+Shadow bewertet eine bestätigte O4-Richtung. Im Paper-Pfad zählt das positive simulierte Nettoergebnis der abgeschlossenen Episode. Brier ist das Quadrat der Differenz zwischen eingefrorener Wahrscheinlichkeit und Ereigniswert. Die Reduktion ist der Fehler ohne Beitrag abzüglich des Fehlers mit Beitrag auf demselben späteren Ziel. Erst nach dieser ursprünglichen Prognosebewertung geht das neue Ziel in den nächsten Vorwärtsplan ein. Ein kleinerer Einzelfehler belegt keine allgemeine Verbesserung.
+
+## Weitere, getrennte Leser
+
+`quote_series` prüft eine vollständig gebundene archivierte Double-Play-Sitzung. Der Vergleich gilt nur innerhalb derselben Sitzung, Richtung, Währung, Instrumentkennung und Dauer. Der Schätzwert folgt aus dem Mittel der früher bekannten Nettoanteile und dem aktuellen Nominal. Das Ziel ist die isolierte Differenz aus Wechsel und Ausstieg. Die Fehlerreduktion hat die ursprüngliche Kurswährung als Einheit. Ein Veto erzeugt keine Ersatzmessung. Das Archiv liefert Eingangsbelege, keine neue authentifizierte Marktaufnahme.
+
+`replication` liest einen separat geprüften kanonischen Meta-Beleg für Z04. Die bestehenden Funktionen entscheiden über ein ungeklärtes Paar, Tagesabhängigkeit oder eine Auswahl über einer gemeinsamen Referenz. Eine Replikationsfrage bleibt ein Forschungsvorschlag. Sie erzeugt weder einen neuen Versuch noch eine neue Marktbeobachtung.

@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "380e5787951e78206f24dc67576cd07fb70bfee988b85655ce70f168ae98f226"
+      "sha256": "a115209a804314f038c7c6745737a5350954c73bf28685abda4b690f4f3bd2c6"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2320,6 +2320,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Marktdaten.md",
       "before_sha256": null,
       "sha256": "d656a573f4467fe02328842fdd741ddb9194df922769d7a1c5b439721278114c"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Meta-A.md",
+      "before_sha256": null,
+      "sha256": "37eff3e98399b4edde37d36a0ac6f28fe6e7366c0affc52ade73ad3b03375587"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Modellwirkung.md",
@@ -5739,7 +5744,7 @@
     {
       "path": "src/learning/stunde_null_attribution_v1.py",
       "before_sha256": null,
-      "sha256": "b8f0e0dff88f40dc6427715a5d22428702e3c558e00d0c12f4c4e13fbc72e6ec"
+      "sha256": "ad5231f95d457365b1a0f2af3866ec73111d7a5f78095ff4b9b16e918145cce6"
     },
     {
       "path": "src/learning/stunde_null_candidate_return_v1.py",
@@ -5785,6 +5790,11 @@
       "path": "src/learning/stunde_null_market_v1.py",
       "before_sha256": null,
       "sha256": "91306bd964588efcada3df3894f0ac74672f66a946d4c1a84e2dd271efec63a0"
+    },
+    {
+      "path": "src/learning/stunde_null_meta_a_v1.py",
+      "before_sha256": null,
+      "sha256": "2208bd5e3fb018097031d1bc7d43de3d3b8b2680a3913872ecde52b15ac36b58"
     },
     {
       "path": "src/learning/stunde_null_ols_v1.py",
@@ -9550,6 +9560,11 @@
       "path": "tests/learning/test_stunde_null_market_v1.py",
       "before_sha256": null,
       "sha256": "ea009b5e8aad3255ab2cdbbf00fabc2587290348ed2cf008df708958d5c8803f"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_meta_a_v1.py",
+      "before_sha256": null,
+      "sha256": "0bb8eac864b5625666c2f3c2024966dfe7b64787360a41bc49206cdc00cff3dd"
     },
     {
       "path": "tests/learning/test_stunde_null_ols_v1.py",
