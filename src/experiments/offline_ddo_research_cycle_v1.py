@@ -928,9 +928,16 @@ def _execute(
     provider = NativeResearchExperimentProviderV1(
         bars, cfg, request.strategy_id, request.strategy_version, request.instrument_id, context
     )
+    provider_ref = _PROVIDER
+    if "scheduled_spread" in bound:
+        from src.experiments import scheduled_research_family_v1 as family
+
+        prepared = family.prepare(provider, next_search, bound)
+        if prepared is not None:
+            provider, provider_ref = prepared
     step_args = {
         "archive": archive,
-        "provider_ref": _PROVIDER,
+        "provider_ref": provider_ref,
         "evidence_source_class": request.evidence_source_class,
         "campaign_regions": campaign_regions,
     }

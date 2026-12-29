@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "9ae1584049225aaf3c76271f498e03a897b0f339f2537282c721dcb24534bb58"
+      "sha256": "4cbfda0bdb5567cd84a443b8bff1a43e2e577416c14b1d748f6deb604704b882"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2277,6 +2277,11 @@
       "sha256": "dc0db9f5472dc89f743f1949923a8a5e6e59aee486c3f7cd2306a744a8a7bd2f"
     },
     {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Folgehypothese.md",
+      "before_sha256": null,
+      "sha256": "7410cb9e960cf1a4c649b8b5ff4fbdd3874b22002b68c92fab731d43d370093d"
+    },
+    {
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsauftrag.md",
       "before_sha256": null,
       "sha256": "68d9688c323c290831fb2eb3bf72aab189ee8951390839e9e6b6578780fd6ef0"
@@ -2342,6 +2347,11 @@
       "sha256": "d656a573f4467fe02328842fdd741ddb9194df922769d7a1c5b439721278114c"
     },
     {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Masterkreislauf.md",
+      "before_sha256": null,
+      "sha256": "3a842a043448a752ee69b31b376f98696edb364eb1fde25145b7fa413ff1c6ef"
+    },
+    {
       "path": "docs/ops/specs/learning_stunde_null_v1/Meta-A.md",
       "before_sha256": null,
       "sha256": "37eff3e98399b4edde37d36a0ac6f28fe6e7366c0affc52ade73ad3b03375587"
@@ -2390,6 +2400,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Rangbindung.md",
       "before_sha256": null,
       "sha256": "8473ee4a992ca970dcd0385010f54eeb3baecca501df2ebc35b8f83b784faafb"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Schedule.md",
+      "before_sha256": null,
+      "sha256": "51b403fb82c4002f99f9c7955562470c90bb72a20e3bf0620d9c88a5505a0dd0"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schutzfragen.md",
@@ -2674,7 +2689,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "1e23bdfa593d9c5c26ccb2681ce4169a8d0c5bd05418b5dc0efc30d314fa7fee"
+      "sha256": "3e13b9957a9935cafed63224097218badc958a72b3a67b927f63329b7625364f"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -4004,7 +4019,7 @@
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "4baa4584217044949ffbd28b11924af41f04347f238d12a963a716ae3e12b184"
+      "sha256": "60f6dbffde77083274e51ba1a9e1742302c1bfe9a4f8e9e3c98552d960fb8c6e"
     },
     {
       "path": "scripts/ops/scheduled_market_feedback_v1.py",
@@ -5209,12 +5224,12 @@
     {
       "path": "src/experiments/learning_research_chain_readback_v1.py",
       "before_sha256": null,
-      "sha256": "bd649d984deb99ba9f71c71989177d9528c7bf7bbc5b574d9ee5bc9873100a29"
+      "sha256": "ddc5088b79dd3919c4acc1194003b83f89c0bc05df7bcecc56e351b11aefb745"
     },
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "d177aa26bb048dd0392131ef71f71406507293438d027cc530d2f6c48c6c24a4"
+      "sha256": "e72ff0370fc4c257a30aec992cfec7a774cda2085890e296f2853f9f1a09c3db"
     },
     {
       "path": "src/experiments/offline_killswitch_feed_host_v1.py",
@@ -5309,7 +5324,12 @@
     {
       "path": "src/experiments/scheduled_research_evaluation_v1.py",
       "before_sha256": null,
-      "sha256": "01744d0a532a77a2ae0c82b7269a074b6d9f027f302a329f30b3f585f20670ca"
+      "sha256": "f8cc5695835d9c0d80512cb5635c4a6235dcc32c92b366ee2a3a815a5e752c0d"
+    },
+    {
+      "path": "src/experiments/scheduled_research_family_v1.py",
+      "before_sha256": null,
+      "sha256": "f9e6f88ff576960809c468740b9d03e1b2ea99b00256b2a9958e9438d0358041"
     },
     {
       "path": "src/experiments/scheduled_shadow_feedback_v1.py",
@@ -5789,7 +5809,7 @@
     {
       "path": "src/learning/stunde_null_candidate_v1.py",
       "before_sha256": null,
-      "sha256": "bf8f37e389d7221a5b585b4242bd127d7f4a5b3537996a11a521abd79577708b"
+      "sha256": "001bafc699a380a082b2bb5c9b1f236a2cc91d5603eaada200d177f33d670222"
     },
     {
       "path": "src/learning/stunde_null_capital_v1.py",
@@ -5832,6 +5852,11 @@
       "sha256": "c3fa2de567233b10b1a317b954eaf228e0efd03233787e323da0d5a42fa306f9"
     },
     {
+      "path": "src/learning/stunde_null_handoff_v1.py",
+      "before_sha256": null,
+      "sha256": "6251a527e5292ae7a8b13fa0543b414aca5a01ccb4d2cf1760e522fb5099b6ba"
+    },
+    {
       "path": "src/learning/stunde_null_information_v1.py",
       "before_sha256": null,
       "sha256": "f901e18220ca4dd1fa5381f06cea2e27877927fc7a2c4fb6acf4c067e6beb396"
@@ -5840,6 +5865,11 @@
       "path": "src/learning/stunde_null_market_v1.py",
       "before_sha256": null,
       "sha256": "91306bd964588efcada3df3894f0ac74672f66a946d4c1a84e2dd271efec63a0"
+    },
+    {
+      "path": "src/learning/stunde_null_master_v1.py",
+      "before_sha256": null,
+      "sha256": "fcdd9399c8d9c30703143aa1f7d639f67260591334b83faca41bfd0e01c2309a"
     },
     {
       "path": "src/learning/stunde_null_meta_a_v1.py",
@@ -5910,6 +5940,11 @@
       "path": "src/learning/stunde_null_safety_v1.py",
       "before_sha256": null,
       "sha256": "c7b26b34b1950eb04a3a28b40355d2eb3162d2b3172bf693022b1a46f502db67"
+    },
+    {
+      "path": "src/learning/stunde_null_schedule_v1.py",
+      "before_sha256": null,
+      "sha256": "634cb1a556209f9eb0afc260ea697aa8612afc235fa7b0ce8792df90424bc975"
     },
     {
       "path": "src/learning/stunde_null_slot3_followup_v1.py",
@@ -9637,6 +9672,11 @@
       "sha256": "9a8924cd1e20415d013d0799efd46a3ad1b721d0b67736d3a772ca2e13c5f8ac"
     },
     {
+      "path": "tests/learning/test_stunde_null_handoff_v1.py",
+      "before_sha256": null,
+      "sha256": "752c54061afb0e4e54a6d942b9458cf94e7a9504be4c18f76dfd3a22c0906142"
+    },
+    {
       "path": "tests/learning/test_stunde_null_information_v1.py",
       "before_sha256": null,
       "sha256": "8b2af6ad5e0acd1fbffe6eedd9d443d165b783ac6829849e0b0811bf92024ffc"
@@ -9645,6 +9685,11 @@
       "path": "tests/learning/test_stunde_null_market_v1.py",
       "before_sha256": null,
       "sha256": "ea009b5e8aad3255ab2cdbbf00fabc2587290348ed2cf008df708958d5c8803f"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_master_v1.py",
+      "before_sha256": null,
+      "sha256": "58599b5f1a30416daf8dacb42565996241db22cc48058cb3ad6ac78e8cc43c0d"
     },
     {
       "path": "tests/learning/test_stunde_null_meta_a_v1.py",
@@ -9715,6 +9760,11 @@
       "path": "tests/learning/test_stunde_null_safety_v1.py",
       "before_sha256": null,
       "sha256": "335539099a86362eb2fd6b09b7bea95ff9590717388ad7ee9c4ff0b021d1d9b5"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_v1.py",
+      "before_sha256": null,
+      "sha256": "7b52ffeeeff951d588f8e4d42876f863228b2a852d32aadcdd4add3eda923f18"
     },
     {
       "path": "tests/learning/test_stunde_null_slot3_followup_v1.py",

@@ -206,9 +206,10 @@ def _profile(root, packet, bars, market, config, *, with_history=False):
 
 def _experiment_identity_code(work, run, packet, executor):
     """Pin before the first core write. Reconstruct older, unpinned origins from memory."""
-    from scripts.ops.admit_scheduled_learning_v1 import BASE
+    from scripts.ops.admit_scheduled_learning_v1 import _research_paths
     from scripts.ops.autonomy_control_v1.steuerung import verified_origin
 
+    base, _ = _research_paths()
     evidence = packet["learning_evidence"]
     admission = digest_v1(packet)
     path = work / "jobs" / (evidence["content_hash"] + ".json")
@@ -234,7 +235,7 @@ def _experiment_identity_code(work, run, packet, executor):
         )
     elif stored is not None:
         origin = stored["experiment"]
-    require(verified_origin(BASE, run, origin) == executor.git_sha, "RESEARCH_ORIGIN_CHANGED")
+    require(verified_origin(base, run, origin) == executor.git_sha, "RESEARCH_ORIGIN_CHANGED")
     expected = dict(experiment=origin, admission=admission, run=run.identity(), authority="NONE")
     require(stored is None or stored == expected, "RESEARCH_ORIGIN_CHANGED")
     if prior is not None:
@@ -259,8 +260,7 @@ def _experiment_identity_code(work, run, packet, executor):
 
 def continue_admission(run, root, packet, handoff, *, lease=None, shadow_event=None):
     from scripts.ops.admit_scheduled_learning_v1 import (
-        BASE,
-        STORE,
+        _research_paths,
         SURFACES,
         gate,
         _require_current_receiver,
@@ -270,12 +270,13 @@ def continue_admission(run, root, packet, handoff, *, lease=None, shadow_event=N
     require(case is not None and lease is not None, "RESEARCH_ORIGINAL_HANDOFF_REQUIRED")
 
     b = packet["binding"]
+    base, store = _research_paths()
     evidence = packet["learning_evidence"]
     key = evidence["content_hash"]
     work = root / "research"
     require(
         work.resolve() == work
-        and root == STORE / b["session"] / b["review_key"]
+        and root == store / b["session"] / b["review_key"]
         and case.surface == b["surface"] == SURFACES[b["slot"]]
         and case.provenance_digest == b["provenance"]
         and case.decision_ref == b["decision"]
@@ -287,12 +288,12 @@ def continue_admission(run, root, packet, handoff, *, lease=None, shadow_event=N
         "UNBOUND_SCHEDULED_RESEARCH",
     )
     work.mkdir(mode=0o700, exist_ok=True)
-    _require_current_receiver(consumer_revision(BASE, run))
+    _require_current_receiver(consumer_revision(base, run))
     from scripts.ops.admit_scheduled_learning_v1 import paper, shadow
 
     initial_code = scheduled.inspect_code_provenance_v1(scheduled.ROOT)
     require(
-        initial_code.git_sha == consumer_revision(BASE, run)
+        initial_code.git_sha == consumer_revision(base, run)
         and initial_code.working_tree_status == "CLEAN",
         "RESEARCH_REVISION_CHANGED",
     )
@@ -314,7 +315,7 @@ def continue_admission(run, root, packet, handoff, *, lease=None, shadow_event=N
     pins = _source_pins(root, b["slot"])
     lease.close()
     forward = continuation.forward_test(work, now=scheduled.now)
-    metadata = _venue(BASE, run, b["native"])
+    metadata = _venue(base, run, b["native"])
     from src.experiments.scheduled_spread_gap_v1 import contract_v1
 
     spread = contract_v1(b["instrument"], metadata["instId"], metadata["instType"])
@@ -335,7 +336,7 @@ def continue_admission(run, root, packet, handoff, *, lease=None, shadow_event=N
         config,
         spread,
         initial_code,
-        lambda: _require_current_receiver(consumer_revision(BASE, run)),
+        lambda: _require_current_receiver(consumer_revision(base, run)),
         scheduled_session=True,
         pins=pins,
         original_shadow=receipt if b["slot"] in (1, 4) else None,
@@ -355,6 +356,11 @@ def _publish_checked(work, packet, path, value, scheduled_session, pins):
     from scripts.ops.admit_scheduled_learning_v1 import exclusive_v1
 
     def write():
+        from src.experiments import scheduled_research_family_v1 as family
+
+        current = family._active.get()
+        if current is not None:
+            require(current[0] == work and current[3]() is False, "FAMILY_STOP")
         publish_v1(path, value)
         require(read_v1(path) == value, "RESEARCH_PUBLICATION_CHANGED")
 
@@ -422,6 +428,17 @@ def _research(
 
     # Pin new jobs before measuring. Never add windows on a legacy retry.
     policy = {"panel_windows": SPLIT_WINDOWS} if prior is None or "panel_windows" in prior else {}
+    from src.experiments import scheduled_research_family_v1 as family
+
+    design = family.binding(work, packet, run, config, market, bars)
+    if prior is not None:
+        require(prior.get("family_design") == design, "RESEARCH_FAMILY_CHANGED")
+    if design is not None:
+        require(
+            scheduled_session and experiment == code and run.sha == code.git_sha,
+            "FAMILY_ORIGINAL_RECEIVER",
+        )
+        policy["family_design"] = design
     inputs = digest_v1(
         dict(
             **policy,
@@ -592,6 +609,16 @@ def _research(
         )
     from src.experiments.scheduled_research_decision_v1 import research_decision
 
+    if design is not None:
+        from src.experiments.canonical_native_research_session_v1 import (
+            NativeResearchExecutionArchiveV1,
+        )
+
+        archive = NativeResearchExecutionArchiveV1(
+            work / "offline-ddo-research" / key / "native-archive"
+        )
+        packets = [archive._read_packet(i) for i in timing["artifacts"]]
+        family.replay(work, packets, bars, config, design)
     decision = research_decision(work, chain, timing)
     _publish_checked(work, packet, work / "chain.json", chain, scheduled_session, pins)
     _candidate_return(run, work, packet, chain, decision, scheduled_session, shadow_event)

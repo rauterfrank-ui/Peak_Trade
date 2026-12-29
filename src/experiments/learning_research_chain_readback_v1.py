@@ -563,6 +563,9 @@ def _read_one(workspace, learning_digest, completed, job, inputs, *, cold):
             portfolio_review,
         )
 
+        from src.experiments import scheduled_research_family_v1 as family
+
+        family.verify(panel_inputs, job, completed)
         extra.update(
             forward_test=job["forward_test"],
             prior_campaign=job["history"],

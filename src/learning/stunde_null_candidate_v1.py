@@ -116,6 +116,7 @@ def inspect(
     study,
     answers,
     prior_plan=None,
+    design=None,
 ):
     """Read the independent preflight and detect the first missing receipt before any write."""
     _check(
@@ -164,6 +165,7 @@ def inspect(
     _check(
         set(p)
         == {
+            *({"realization"} if design is not None else set()),
             "schema",
             "instruction",
             "question",
@@ -177,7 +179,7 @@ def inspect(
             "status",
             "authority",
         }
-        and p["schema"] == VERSION
+        and p["schema"] == (VERSION if design is None else "stunde_null_candidate.v2")
         and p["instruction"] == trusted
         and p["authority"] == "NONE"
         and p["status"] == "PASS"
@@ -201,21 +203,49 @@ def inspect(
         and all(pin(v) for v in p["criteria"].values()),
         "11A",
     )
-    # This independent pin predates development. The later preflight cannot replace it.
-    _check(
-        digest_v1(
-            dict(
-                schema=VERSION,
-                native=b["native"],
-                experiment=eid,
-                frozen_ns=p["frozen_ns"],
-                development_ns=p["development_ns"],
-                criteria=p["criteria"],
-            )
+    job_path = shadow._safe(work, "jobs/" + chain["learning_digest"] + ".json")
+    if job_path.exists():
+        _check(("family_design" in read_v1(job_path)) == (design is not None), "VERSION")
+    if design is not None:
+        from src.learning import stunde_null_schedule_v1 as schedule
+
+        d = schedule._read(design, design_pin)
+        realized = schedule.resolve(work, chain, design, design_pin)
+        _check(
+            read_v1(shadow._safe(work, "s4-schedule/design.json")) == design
+            and read_v1(shadow._safe(work, "s4-schedule/realization.json")) == realized,
+            "REALIZATION",
         )
-        == design_pin,
-        "DESIGN",
-    )
+        r = read(realized, p["realization"])
+        _check(
+            d["native"] == b["native"]
+            and d["instrument"] == b["instrument"]
+            and d["revision"] == run.sha
+            and d["slot"] == slot
+            and d["due"] == run.created // 86400 * 86400 + schedule.master.CRON
+            and d["frozen_ns"] == p["frozen_ns"]
+            and d["development_ns"] == p["development_ns"]
+            and r["experiment"] == eid
+            and r["criteria"] == p["criteria"]
+            and r["decision"] == verdict,
+            "RESOLUTION",
+        )
+    else:
+        # This independent pin predates development. The later preflight cannot replace it.
+        _check(
+            digest_v1(
+                dict(
+                    schema=VERSION,
+                    native=b["native"],
+                    experiment=eid,
+                    frozen_ns=p["frozen_ns"],
+                    development_ns=p["development_ns"],
+                    criteria=p["criteria"],
+                )
+            )
+            == design_pin,
+            "DESIGN",
+        )
     ctx = read(study, p["study"])
     identity = _roles(run, b, ctx, trial)
     _check(
@@ -273,7 +303,8 @@ def dispatch(run, work, packet, chain, request):
     """Called under the original research lease. Never handles a minute or supplies a clock."""
     _check(
         isinstance(request, dict)
-        and set(request) - {"prior_plan"}
+        and ("design" not in request or isinstance(request["design"], dict))
+        and set(request) - {"prior_plan", "design"}
         == {
             "instruction",
             "trusted",

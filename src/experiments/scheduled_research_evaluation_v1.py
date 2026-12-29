@@ -339,6 +339,13 @@ def _panel_pairs(packets, stamp):
 
 def measured_panel(packets, stamp, *, windows=True):
     """One historical window. Pairs are research variants, never two actual slot accounts."""
+    from src.experiments.scheduled_research_family_v1 import PREFIX
+
+    packets = list(packets)
+    refs = {getattr(x, "evidence", {}).get("provider_ref", "") for x, _ in packets}
+    fixed = any(r.startswith(PREFIX) for r in refs)
+    if fixed:
+        core._require(windows and len(refs) == 1 and len(packets) == 3, "FIXED_FAMILY")
     entries, pairs, comparable = _panel_pairs(packets, stamp)
     points = []
     if comparable and len({m["parameters"]["slow_window"] for _, m in entries}) == 1:
@@ -358,7 +365,13 @@ def measured_panel(packets, stamp, *, windows=True):
     trials = []
     for unit, measured in entries:
         loop = unit.research_loop_record
-        extended = _additional_suite(unit, measured, points, stamp, windows=windows)
+        if fixed:
+            original = sl04.canonical_record_payload(loop["robustness_evidence"])
+            extended = _additional_suite(
+                unit, measured, points, stamp, windows=windows, fixed_path=original["observations"]
+            )
+        else:
+            extended = _additional_suite(unit, measured, points, stamp, windows=windows)
         splits, split_metrics = _splits(measured)
         test = splits["holdout"]
         trials.append(
