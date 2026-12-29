@@ -161,6 +161,28 @@ def _proof(source, receipts, bundle, bundle_pin, as_of, cohort):
     return dict(source, evidence=evidence, trusted=evidence["sha256"], bundle_pin=bundle_pin)
 
 
+def _fixed_observer(design, design_pin, proof, observe):
+    """Bind every request in A and B to the original public choice, including after restart."""
+    d = schedule._read(design, design_pin)
+    facts = schedule.read(proof["evidence"], proof["trusted"])
+    bundle = schedule.read(facts["bundle"], proof["bundle_pin"])
+    shared = schedule.read(bundle["shared"], bundle["shared"]["sha256"])
+    scope = shared["question"]["scope"]
+    contract = scope["native"]
+    schedule._check(
+        (scope["instrument"], contract) == (d["instrument"], d["native"])
+        and shared["receipt"] == facts["role_returns"]["public"],
+        "ORIGINAL_CHOICE",
+    )
+    index = contract.removesuffix("-SWAP")
+
+    def read_minute(*, native, underlying, close):
+        schedule._check((native, underlying) == (contract, index), "INSTRUMENT_CHANGE")
+        return observe(native=contract, underlying=index, close=close)
+
+    return read_minute
+
+
 def _ticket(design, design_pin, back, approval, readers):
     """Reconstruct the only admissible instruction from the independent attestations."""
     facts = back["realization"]["body"]
@@ -192,11 +214,14 @@ def _ticket(design, design_pin, back, approval, readers):
         and mandate["parent"] == h.schedule_parent(reg, back["proof"]),
         "INDEPENDENT_REVIEW",
     )
+    observe = readers.observe
+    if isinstance(readers.episode, roles.FiveRoles):
+        observe = _fixed_observer(design, design_pin, back["proof"], observe)
     handoff = h.Handoff(
         approval["mandate"],
         approval["mandate_pin"],
         approval["search"],
-        readers.observe,
+        observe,
         readers.veto,
     )
     h._guard(handoff)

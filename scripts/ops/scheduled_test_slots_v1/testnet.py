@@ -54,7 +54,12 @@ def _paths(queue, run):
 def _sources(queue, run):
     """The same public generation as 1/2/4/5. No sibling outcome is needed."""
     parent = queue.root.parent / "inputs" / str(run.id)
-    gen = _read(parent / "generation.json")
+    return _generation_sources(queue, run, _read(parent / "generation.json"))
+
+
+def _generation_sources(queue, run, gen):
+    """Validate one original capture. The operational caller always supplies its current file."""
+    parent = queue.root.parent / "inputs" / str(run.id)
     require(
         gen["identity"] == run.identity()
         and re.fullmatch("capture-[a-f0-9]{32}", gen["folder"])

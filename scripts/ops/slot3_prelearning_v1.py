@@ -38,13 +38,19 @@ def _active(base):
         require(not path.exists() and not path.is_symlink(), "SLOT3_PAUSED")
 
 
-def _scope(base, run):
+def _scope(base, run, *, frozen_generation=None):
     _active(base)
     queue = Journal(base / "receiver")
     rows, deadline = review._snapshot(queue, run)
     require(3 in rows[3]["requested"], "SLOT3_NOT_REQUESTED")
-    # Same approved public generation, before and independent of Demo nomination.
-    pins, args = testnet._sources(queue, run)
+
+    # Only offline study replays may supply a generation pinned by the original plan.
+    def sources():
+        if frozen_generation is None:
+            return testnet._sources(queue, run)
+        return testnet._generation_sources(queue, run, frozen_generation)
+
+    pins, args = sources()
     paths = dict(zip(args[::2], args[1::2], strict=True))
     topology = paths["--topology"]
     pub = load_completed_selection_publication_v1(topology)
@@ -80,7 +86,7 @@ def _scope(base, run):
             if (c.canonical_instrument_id, c.venue_native_inst_id) == pair and c.eligibility
         )
         == 1
-        and testnet._sources(queue, run)[0] == pins,
+        and sources()[0] == pins,
         "SLOT3_ASSIGNMENT_CHANGED",
     )
     return dict(

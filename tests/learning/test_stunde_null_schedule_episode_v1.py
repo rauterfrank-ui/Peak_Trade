@@ -1,6 +1,7 @@
 """Only synthetic publications. The public mandate cannot book a technical slot."""
 
 from dataclasses import replace
+import json
 import pytest
 import pandas as pd
 
@@ -82,6 +83,11 @@ def test_public_dispatch_before_four_decisions(five, monkeypatch):
     db.initialize(journal.RECEIVER_MAX_AGE_S)
     journal.time.now = source.NOW + 1
     db.enqueue(c.run, requested=[1, 2, 4, 5])
+    rank = source.intake.load_and_validate_ranking_snapshot_v1(
+        c.capture / "ranking", expected_repository_sha=c.run.sha
+    ).snapshot
+    other = next(x for x in rank.ranked_candidates if x.venue_native_id != c.scope["native"])
+    later = source.plan(c, instrument=other.canonical_instrument_id, native=other.venue_native_id)
     plan = source.freeze(c, source.plan(c))
     receipt = source.ready(c)
     monkeypatch.setattr(cycle.h, "_now", lambda: pd.Timestamp(c.clock.time_ns(), tz="UTC"))
@@ -115,6 +121,12 @@ def test_public_dispatch_before_four_decisions(five, monkeypatch):
 
         assert collect()["status"] == "WAIT_ROLES"
         assert sorted(tasks) == [1, 2, 4, 5]
+        # Publish another valid LANE_3 assignment. The next reader must replay the original.
+        source.publish(c, later)
+        assert source.intake._scope(c.base, c.run)["native"] == other.venue_native_id
+        assert other.venue_native_id != plan["body"]["scope"]["native"]
+        transport = replace(transport, source=replace(endpoint, plan=json.loads(json.dumps(plan))))
+        assert collect()["pending"] == dict.fromkeys(tasks, "QUEUED")
         for k, task in tasks.items():
             body = task["body"]
             assert body["public_receipt"] == receipt and body["public"]["slot"] == 3
@@ -141,6 +153,13 @@ def test_public_dispatch_before_four_decisions(five, monkeypatch):
             assert bound["schedule_task"] == task["sha256"]
         assert collect()["pending"] == dict.fromkeys(tasks, "PREPARING")
         assert db.plan(c.run)["state"] == "NOT_REQUESTED"
+        c.clock.now += 3 * 86400
+        assert collect()["pending"] == dict.fromkeys(tasks, "PREPARING")
         (c.base / "PAUSE").touch()
         with pytest.raises(ValueError):
+            collect()
+        (c.base / "PAUSE").unlink()
+        capture = c.capture / "market-capture.json"
+        capture.write_text("{}")
+        with pytest.raises((ValueError, KeyError)):
             collect()

@@ -435,3 +435,37 @@ def test_wrong_comparison(day):
     with pytest.raises(ValueError, match="PUBLIC_ROLE"):
         cycle.run_cycle(**day.args)
     assert not day.tasks
+
+
+def test_frozen_market_reader(day):
+    d = day
+    requests = []
+    design = d.args["design"]
+    shared = d.bundle["shared"]["body"]
+    bundle = s.sealed(d.bundle)
+    evidence = s.sealed(dict(bundle=bundle, role_returns=dict(public=shared["receipt"])))
+    proof = dict(evidence=evidence, trusted=evidence["sha256"], bundle_pin=bundle["sha256"])
+
+    def sensor(**kw):
+        requests.append(kw)
+
+    observe = cycle._fixed_observer(design, design["sha256"], proof, sensor)
+    for native, index in [("ETH-USD-SWAP", "ETH-USD"), ("SOL-USD-SWAP", "ETH-USD")]:
+        with pytest.raises(ValueError, match="INSTRUMENT_CHANGE"):
+            observe(native=native, underlying=index, close="2027-01-01T00:00:00Z")
+    assert not requests
+    for close in ["2027-01-01T00:00:00Z", "2027-03-01T00:00:00Z"]:
+        observe(native="SOL-USD-SWAP", underlying="SOL-USD", close=close)
+    assert len(requests) == 2
+    changed = deepcopy(bundle["body"])
+    changed["shared"]["body"]["question"]["scope"]["native"] = "ETH-USD-SWAP"
+    changed["shared"] = s.sealed(changed["shared"]["body"])
+    other = s.sealed(changed)
+    data = s.sealed(dict(evidence["body"], bundle=other))
+    with pytest.raises(ValueError, match="ORIGINAL_CHOICE"):
+        cycle._fixed_observer(
+            design,
+            design["sha256"],
+            dict(evidence=data, trusted=data["sha256"], bundle_pin=other["sha256"]),
+            sensor,
+        )
