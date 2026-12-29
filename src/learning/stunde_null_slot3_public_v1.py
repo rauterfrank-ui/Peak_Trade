@@ -197,11 +197,18 @@ def study_plan(base, run, nomination, *, nomination_pin, mode, comparison_pin):
         "NOT_SELECTED",
     )
     _before_capture(base, run)
+    frozen = {}
+    if mode == "LEARNING":
+        # Keep the locator under the independent plan pin. Never reselect on replay.
+        generation = owner.testnet._read(base / "inputs" / str(run.id) / "generation.json")
+        _check(owner.testnet.digest(generation) == scope["generation"], "GENERATION_CHANGED")
+        frozen["generation"] = generation
     return sealed(
         dict(
             schema=VERSION,
             mode=mode,
             nomination=nomination_pin,
+            **frozen,
             scope=scope,
             frozen_ns=now,
             comparison=comparison_pin,
@@ -228,7 +235,7 @@ def _result(status, **fields):
     )
 
 
-def _prior(base, run, cutoff_ns, receipt_pin):
+def _prior(base, run, cutoff_ns, receipt_pin, *, frozen_generation=None):
     _check(stamp(cutoff_ns) and cutoff_ns <= owner.time.time_ns(), "CUTOFF")
     third, deadline = _mandate(base, run)
     plan_path, observation, result = _paths(base, run)
@@ -244,10 +251,10 @@ def _prior(base, run, cutoff_ns, receipt_pin):
         _check(not any(exists), "ORPHAN")
         return _result("NOT_REQUESTED")
     generation = base / "inputs" / str(run.id) / "generation.json"
-    if not generation.exists() and not generation.is_symlink():
+    if frozen_generation is None and not generation.exists() and not generation.is_symlink():
         _check(not any(exists), "GENERATION")
         return _result("WAITING_FOR_ASSIGNMENT" if cutoff_ns / 1e9 < deadline else "NO_OBSERVATION")
-    scope = owner._scope(base, run)
+    scope = owner._scope(base, run, frozen_generation=frozen_generation)
     if not exists[0]:
         return _result(
             "WAITING_FOR_OBSERVATION" if cutoff_ns / 1e9 < scope["ends"] else "NO_OBSERVATION"
@@ -293,7 +300,7 @@ def _prior(base, run, cutoff_ns, receipt_pin):
         and owner._stamp(observation) == known
         and owner.read_v1(owner.check_file(result)) == receipt
         and _mandate(base, run) == (third, deadline)
-        and owner._scope(base, run) == scope,
+        and owner._scope(base, run, frozen_generation=frozen_generation) == scope,
         "CHANGED",
     )
     return _result(
@@ -331,7 +338,15 @@ def study_roles(base, run, plan, *, plan_pin, mode, cutoff_ns, receipt_pin):
     )
     third, _ = _mandate(base, run)
     _check(third and third["requested"] == list(journal.ALL_SLOTS), "FIVE_REQUESTS")
-    prior = audit(base, run, cutoff_ns=cutoff_ns, receipt_pin=receipt_pin)["body"]
+    if mode == "LEARNING" and "generation" in body:
+        gen = body["generation"]
+        _check(owner.testnet.digest(gen) == body["scope"]["generation"], "GENERATION_CHANGED")
+        try:
+            prior = _prior(base, run, cutoff_ns, receipt_pin, frozen_generation=gen)["body"]
+        except Exception as exc:
+            raise ValueError("SLOT3_PUBLIC_PUBLIC_BINDING") from exc
+    else:
+        prior = audit(base, run, cutoff_ns=cutoff_ns, receipt_pin=receipt_pin)["body"]
     _check(
         prior["status"] == "QUESTION_READY"
         and stamp(body["frozen_ns"])

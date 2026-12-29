@@ -92,7 +92,7 @@ def _read(path):
     return json.loads(_input(path).read_bytes())
 
 
-def _snapshot(queue, run):
+def _snapshot(queue, run, *, exact_attempt=False):
     """Use a read transaction only. In particular do not call sweep, change, or drive."""
     uri = _regular(queue.db).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
@@ -111,7 +111,8 @@ def _snapshot(queue, run):
             0 < owner["max_age"] <= 86400
             and owner["activated"] <= run.created <= time.time()
             and source["deadline"] == deadline
-            and 1 <= source["first_attempt"] <= run.attempt,
+            and 1 <= source["first_attempt"] <= run.attempt
+            and (not exact_attempt or source["first_attempt"] == run.attempt),
             "SCHEDULE_OR_DEADLINE_MISMATCH",
         )
         for slot, row in rows.items():
@@ -184,10 +185,17 @@ def _binding(base, run, slot, row, deadline, approval):
         "CAPTURE_NOT_BOUND",
     )
     source = cfg["n5_source"]
-    paths = (capture / "topology", capture / "ranking", capture / f"cap21-{generation['round']}")
+    if "schedule_task" in binding:
+        from src.learning.stunde_null_schedule_receiver_v1 import checked_projection
+
+        topology, selection = checked_projection(base, run, slot, binding, generation, first_start)
+    else:
+        topology = capture / "topology"
+        selection = generation["selections"][cfg["lane"]]
+    paths = (topology, capture / "ranking", capture / f"cap21-{generation['round']}")
     require(
         source["repository_sha"] == run.sha
-        and source["selection_digest"] == generation["selections"][cfg["lane"]]
+        and source["selection_digest"] == selection
         and all(
             path.is_dir() and path.resolve() == path and str(path) == source[key]
             for path, key in zip(
@@ -485,6 +493,12 @@ def _inspect(base, run, slot, row, deadline, approval, now):
             reason = f"{row['state']}:{reason}"
         return dict(status="NO_CONFIRMED_RETURN", reason=reason)
     binding = _binding(base, run, slot, row, deadline, approval)
+    return _completed(base, run, slot, binding, row["reason"], row["updated"], now, approval)
+
+
+@accounting_decimal_context_v1()
+def _completed(base, run, slot, binding, reason, updated, now, approval):
+    """Check original archives, also before the private journal accepts a return."""
     cfg = binding["config"]
     root = base / "receiver" / run.session(slot)
     require(root.resolve() == root and root.is_dir(), "FOREIGN_SESSION")
@@ -505,16 +519,16 @@ def _inspect(base, run, slot, row, deadline, approval, now):
             outcome = host.read_completion(
                 slot, root, cfg, run.sha, binding["profile_digest"], binding["dispatch_at"]
             )
-        require(row["reason"] == outcome, "CLOSEOUT_CHANGED")
+        require(reason == outcome, "CLOSEOUT_CHANGED")
         if outcome != "BLOCKED":
             require(
                 paper_end(root, _read(root / "window.json")["started_at"], DURATION, run.sha)
-                <= row["updated"],
+                <= updated,
                 "PREMATURE_PAPER_RETURN",
             )
         details = _paper(root, cfg, run, slot, outcome)
     else:
-        require(row["reason"] == "SHADOW_BUNDLE_VERIFIED", "SHADOW_RETURN_REQUIRED")
+        require(reason == "SHADOW_BUNDLE_VERIFIED", "SHADOW_RETURN_REQUIRED")
         details = _shadow(root, cfg, run, slot, binding["dispatch_at"], now, approval)
         if binding.get("guard_receipt"):
             try:

@@ -219,7 +219,9 @@ def _signal_receipt(run, data, design_pin, calendar_pin):
     )
 
 
-def collect(design, *, design_pin, calendar, calendar_pin, baseline, term, get, veto):
+def collect(
+    design, *, design_pin, calendar, calendar_pin, baseline, term, get, veto, allow_pending=False
+):
     """Read the repository-relative resources from an explicitly supplied evidence reader."""
     _guard(veto)
     d = _read(design, design_pin)
@@ -244,6 +246,9 @@ def collect(design, *, design_pin, calendar, calendar_pin, baseline, term, get, 
             run = journal.Run.from_github(row, d["revision"])
             if d["due"] <= run.created < d["due"] + master.DAY - master.CRON:
                 matching.append((run, row))
+    if allow_pending and not matching:
+        _guard(veto)
+        return None
     _check(len(matching) == 1, "AMBIGUOUS_RUN")
     ((run, row),) = matching
     _guard(veto)
