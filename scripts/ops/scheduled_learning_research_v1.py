@@ -618,7 +618,37 @@ def _candidate_return(run, work, packet, chain, decision, scheduled_session, sha
         from src.learning.stunde_null_candidate_v1 import dispatch
 
         require(set(shadow_event) == {"candidate"}, "SHADOW_FIRST_ONLY")
-        followup = dispatch(run, work, packet, chain, shadow_event["candidate"])
+        request = shadow_event["candidate"]
+        if isinstance(request, dict) and "search" in request:
+            from src.learning.stunde_null_candidate_return_v1 import reopen
+            from src.learning.stunde_null_candidate_v1 import inspect
+
+            require(set(request) == {"registration", "search", "trusted"}, "SHADOW_SEARCH_FIELDS")
+            duty = inspect(run, work, packet, chain, **request["registration"])
+            require(
+                duty["status"] == "REGISTERED"
+                and core._safe(work, "candidate-shadow/ready.json").is_file(),
+                "SHADOW_SEARCH_PARENT",
+            )
+            require(
+                read_v1(core._safe(work, "candidate-shadow/delivery.json"))["registration"]
+                == digest_v1(duty),
+                "SHADOW_SEARCH_BINDING",
+            )
+            followup = advance(work, chain)
+            require(
+                followup and followup["status"] == "VERIFIED" and followup["plan"] == duty["plan"],
+                "SHADOW_SEARCH_READY",
+            )
+            followup["contrast"] = reopen(
+                work, chain, request["search"], trusted=request["trusted"]
+            )
+        elif isinstance(request, dict) and "delivery" in request:
+            from src.learning.stunde_null_candidate_return_v1 import deliver
+
+            followup = deliver(run, work, packet, chain, request)
+        else:
+            followup = dispatch(run, work, packet, chain, request)
     else:
         if shadow_event is not None and shadow_event.get("instruction") is not None:
             require(

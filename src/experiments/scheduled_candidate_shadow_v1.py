@@ -151,6 +151,50 @@ def _minute(plan, close, row):
     return selected
 
 
+def _funding(points, close, selected):
+    point = selected["funding"]
+    at = int(point["fundingTime"])
+    if not points:
+        _require(at == (close - MINUTE).value // 1000000, "SHADOW_FUNDING_ANCHOR")
+    _require(points.setdefault(at, point) == point, "SHADOW_REVISED_POINT")
+
+
+def minute_prefix(base, plan, now):
+    """Cold read in plan order. A hole can never be hidden by a later close."""
+    directory = _safe(base, "observations")
+    paths = set(directory.iterdir()) if directory.exists() else set()
+    pins, funding = [], {}
+    first = _utc(plan["first_close"])
+    for offset in range(plan["count"]):
+        close = first + offset * MINUTE
+        path = _safe(base, f"observations/{close.value}.json")
+        if path not in paths:
+            break
+        paths.remove(path)
+        row = read_v1(path)
+        _require(_utc(row["recorded"]) <= now, "SHADOW_FUTURE")
+        _funding(funding, close, _minute(plan, close, row))
+        pins.append(digest_v1(row))
+    _require(not paths, "SHADOW_PREFIX")
+    return pins, funding
+
+
+def _expiry(base, plan, pins, now):
+    close = _utc(plan["first_close"]) + len(pins) * MINUTE
+    expired = len(pins) < plan["count"] and now >= close + MINUTE
+    row = dict(status="EXPIRED", plan=digest_v1(plan), missing=core._z(close))
+    path = _safe(base, "expired.json")
+    if path.exists():
+        _require(expired and read_v1(path) == row, "SHADOW_EXPIRY")
+    if expired:
+        _require(
+            not any(_safe(base, name).exists() for name in ("ready.json", "measurement.json")),
+            "SHADOW_PARTIAL_RESULT",
+        )
+        return row
+    return None
+
+
 def record_minute(work, *, close, requested, received, responses, expected_plan=None):
     """Append already received public responses during the original minute only."""
     base = _safe(work, "candidate-shadow")
@@ -171,7 +215,12 @@ def record_minute(work, *, close, requested, received, responses, expected_plan=
         recorded=read_v1(path)["recorded"] if path.exists() else _clock(),
         responses=responses,
     )
-    _minute(plan, t, row)
+    selected = _minute(plan, t, row)
+    _require(not _safe(base, "expired.json").exists(), "SHADOW_EXPIRED")
+    pins, funding = minute_prefix(base, plan, _utc(_clock()))
+    if not path.exists():
+        _require(t == _utc(plan["first_close"]) + len(pins) * MINUTE, "SHADOW_PREFIX")
+        _funding(funding, t, selected)
     publish_v1(path, row)
     return digest_v1(row)
 
@@ -180,6 +229,7 @@ def _frame(base, plan):
     from scripts.ops import run_scheduled_offline_research_v1 as owner
     from scripts.ops import scheduled_research_market_data_v1 as public
 
+    _require(not _safe(base, "expired.json").exists(), "SHADOW_EXPIRED")
     grid = pd.date_range(_utc(plan["first_close"]), periods=plan["count"], freq="min")
     sources = {role: {} for role in public.SERIES}
     digests = []
@@ -190,6 +240,12 @@ def _frame(base, plan):
         for role, point in selected.items():
             stamp = int(point["fundingTime"] if role == "funding" else point[0])
             _require(sources[role].setdefault(stamp, point) == point, "SHADOW_REVISED_POINT")
+    if _safe(base, "delivery.json").exists():
+        _require(
+            read_v1(_safe(base, "tape.json"))
+            == dict(plan=digest_v1(plan), tape=digest_v1(digests)),
+            "SHADOW_TAPE",
+        )
     # Same normalizer and first funding anchor as the scheduled research path.
     _require((grid[0] - MINUTE).value // 1000000 in sources["funding"], "SHADOW_FUNDING_ANCHOR")
     with tempfile.TemporaryDirectory() as tmp:
@@ -385,8 +441,17 @@ def finish_if_due(work, chain):
     if not path.exists():
         return None
     plan = read_v1(path)
+    if (
+        _safe(path.parent, "delivery.json").exists()
+        and not _safe(path.parent, "tape.json").exists()
+    ):
+        return None
     if _utc(_clock()) < _utc(plan["first_close"]) + MINUTE * plan["count"]:
         return None
+    _require(
+        chain["measurements"] and all(m.get("artifact_id") for m in chain["measurements"]),
+        "SHADOW_NATIVE_ARCHIVE",
+    )
     archive = NativeResearchExecutionArchiveV1(
         _safe(work, "offline-ddo-research/" + chain["learning_digest"] + "/native-archive")
     )
@@ -419,6 +484,7 @@ def advance(work, chain, *, instruction=None, trusted=None, minute=None):
         )
         # A first observation cannot retrospectively authorize its own registration.
         if minute is not None:
+            _require(not _safe(base, "delivery.json").exists(), "SHADOW_BOUND_DELIVERY")
             _require(path.is_file(), "SHADOW_NOT_REGISTERED")
         plan = register(
             work,
@@ -443,6 +509,12 @@ def advance(work, chain, *, instruction=None, trusted=None, minute=None):
             )
     plan = read_v1(path)
     _require(plan["chain"] == digest_v1(chain), "SHADOW_PARENT")
+    now = _utc(_clock())
+    if now >= _utc(plan["first_close"]) + MINUTE or _safe(base, "expired.json").exists():
+        pins, _ = minute_prefix(base, plan, now)
+        expired = _expiry(base, plan, pins, now)
+        if expired:
+            return dict(**expired, result=None, authority="NONE", economic_acceptance=False)
     ready = finish_if_due(work, chain)
     _require(digest_v1(read_v1(path)) == digest_v1(plan), "SHADOW_CHANGED")
     return dict(

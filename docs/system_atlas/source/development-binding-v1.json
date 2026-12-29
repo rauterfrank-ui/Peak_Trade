@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "304030e261d8dc3ea8e3b8a15917d2d5c83dc63f04a429ddf57c8f6f16709ecf"
+      "sha256": "380e5787951e78206f24dc67576cd07fb70bfee988b85655ce70f168ae98f226"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2285,6 +2285,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Informationsvergleich.md",
       "before_sha256": null,
       "sha256": "51af28c53a5e1739245224c279f20d023600115a2a9f46da43ea9f4043fb7197"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Kandidatenantwort.md",
+      "before_sha256": null,
+      "sha256": "03743b14de75d6cb2b36861e74677b0322a87860ff3839b292b727e0ae446077"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Kandidatenauftrag.md",
@@ -3959,7 +3964,7 @@
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "3e0b3df5e8234c6fd3acded16c32fcc668bfc3250650a1e4acfb681460edd469"
+      "sha256": "4baa4584217044949ffbd28b11924af41f04347f238d12a963a716ae3e12b184"
     },
     {
       "path": "scripts/ops/scheduled_market_feedback_v1.py",
@@ -5219,7 +5224,7 @@
     {
       "path": "src/experiments/scheduled_candidate_shadow_v1.py",
       "before_sha256": null,
-      "sha256": "0840ba4467bf1e5ce20a27e1be4f78fece8d69ded32bc501063071d7123e368d"
+      "sha256": "4cbe246216a7d65c5938dde5b814be415d84549eb899bcf54c954a047c4c9c5c"
     },
     {
       "path": "src/experiments/scheduled_core_learning_v1.py",
@@ -5239,7 +5244,7 @@
     {
       "path": "src/experiments/scheduled_learning_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "2a6781f2f6269183d7e384fa4511699ecca04fd5d77e2f315f5a4cf29a16995e"
+      "sha256": "e24f1308b45b35f3cc61533a8d898231266b4bb6e743e9919726b86ade936f59"
     },
     {
       "path": "src/experiments/scheduled_learning_cycle_v1.py",
@@ -5259,7 +5264,7 @@
     {
       "path": "src/experiments/scheduled_research_decision_v1.py",
       "before_sha256": null,
-      "sha256": "ddc89260bb2464ec5a6d4c9738ed30e90a1187c16be96b36591231b0dd94d4be"
+      "sha256": "517a0bb4f58744d9109dcb59cabdfdcb100701a9d4af499dc5afdd6f4a6249fd"
     },
     {
       "path": "src/experiments/scheduled_research_evaluation_v1.py",
@@ -5735,6 +5740,11 @@
       "path": "src/learning/stunde_null_attribution_v1.py",
       "before_sha256": null,
       "sha256": "b8f0e0dff88f40dc6427715a5d22428702e3c558e00d0c12f4c4e13fbc72e6ec"
+    },
+    {
+      "path": "src/learning/stunde_null_candidate_return_v1.py",
+      "before_sha256": null,
+      "sha256": "49d6535f456c65583d894589d497cf070f2f595581292075e19665637ba3b59b"
     },
     {
       "path": "src/learning/stunde_null_candidate_v1.py",
@@ -9495,6 +9505,11 @@
       "path": "tests/learning/test_stunde_null_attribution_v1.py",
       "before_sha256": null,
       "sha256": "ec57e034a385571bf1208e2bd1eb28a9b8e381a4b69dcbb918ba164efa537ead"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_candidate_return_v1.py",
+      "before_sha256": null,
+      "sha256": "c29666917065b062df60a7f4cc8479c0103a01604d920d1df3871ec7b4996712"
     },
     {
       "path": "tests/learning/test_stunde_null_candidate_v1.py",
