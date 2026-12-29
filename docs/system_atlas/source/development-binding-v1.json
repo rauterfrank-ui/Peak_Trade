@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "f90a3746509e1a6b966c1b06f365227774af66e6512b7273b1d133a0b80521cc"
+      "sha256": "760cea3508ca7a765102e510b2142fb5062e86146bf904dc36b2430c694f25fe"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2265,6 +2265,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsauftrag.md",
       "before_sha256": null,
       "sha256": "68d9688c323c290831fb2eb3bf72aab189ee8951390839e9e6b6578780fd6ef0"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsumfeld.md",
+      "before_sha256": null,
+      "sha256": "a5b521cdb09df699b7aed4304b43a7e5c971db19a17343c2ed8cf43ebf6bc66d"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsvergleich.md",
@@ -5254,7 +5259,7 @@
     {
       "path": "src/experiments/scheduled_research_evaluation_v1.py",
       "before_sha256": null,
-      "sha256": "7d687c51a33051cf1c4d5e547310c09afd52743d53faa74a61647b1ced567134"
+      "sha256": "01744d0a532a77a2ae0c82b7269a074b6d9f027f302a329f30b3f585f20670ca"
     },
     {
       "path": "src/experiments/scheduled_shadow_feedback_v1.py",
@@ -5790,6 +5795,11 @@
       "path": "src/learning/stunde_null_replies_v1.py",
       "before_sha256": null,
       "sha256": "03c98ddb09e00c476fb54292f459f97a64d4f9e12bb3c58967fe449f95851c4e"
+    },
+    {
+      "path": "src/learning/stunde_null_research_context_v1.py",
+      "before_sha256": null,
+      "sha256": "d6604dbee5a8d5b08c6ea65986706000a07faa6f1134ed622fc685a72b2950ae"
     },
     {
       "path": "src/learning/stunde_null_research_plan_v1.py",
@@ -9540,6 +9550,11 @@
       "path": "tests/learning/test_stunde_null_replies_v1.py",
       "before_sha256": null,
       "sha256": "419c2bea409ab528b2e0b0d9c821a8b026d3f1645284cbf074cf72cfbf3b8c7d"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_research_context_v1.py",
+      "before_sha256": null,
+      "sha256": "2c5232327bd6d54506d004dae54b19bbdb1d5214c9ce0e17a8232f5d763d49eb"
     },
     {
       "path": "tests/learning/test_stunde_null_research_plan_v1.py",

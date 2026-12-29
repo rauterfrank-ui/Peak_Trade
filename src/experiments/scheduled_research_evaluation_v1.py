@@ -110,8 +110,34 @@ def use_split_windows(job, completed):
     return True
 
 
+def panel_window_status(panel):
+    """Classify stored evidence before trying to replay the split-window policy."""
+    if panel is None:
+        return "NO_PANEL"
+    trials = panel.get("trials") if isinstance(panel, dict) else None
+    core._require(isinstance(trials, list) and trials, "PANEL_TRIALS")
+    states = set()
+    for trial in trials:
+        part = trial.get("supplemental") if isinstance(trial, dict) else None
+        core._require(isinstance(part, dict), "PANEL_SUPPLEMENTAL")
+        if "observations" not in part:
+            states.add("LEGACY_NO_OBSERVATIONS")
+            continue
+        obs = part["observations"]
+        core._require(isinstance(obs, dict) and obs, "PANEL_OBSERVATIONS")
+        split = "walk_forward_windows" in obs
+        core._require(split != ("rolling_holdout_returns" in obs), "PANEL_WINDOW_SOURCE")
+        field = "walk_forward_windows" if split else "rolling_holdout_returns"
+        core._require(isinstance(obs[field], list) and obs[field], "PANEL_WINDOW_SOURCE")
+        states.add("SPLIT_WINDOWS" if split else "NO_SPLIT_WINDOWS")
+    core._require(len(states) == 1, "MIXED_PANEL_WINDOWS")
+    return states.pop()
+
+
 def _has_windows(panel):
-    return any("walk_forward_windows" in t["supplemental"]["observations"] for t in panel["trials"])
+    status = panel_window_status(panel)
+    core._require(status in ("SPLIT_WINDOWS", "NO_SPLIT_WINDOWS"), status)
+    return status == "SPLIT_WINDOWS"
 
 
 def _additional_suite(unit, measured, points, stamp, *, windows, fixed_path=None):
@@ -661,9 +687,10 @@ def bind_study(work, *, kind, data, source_digest, known_at, policy=None):
     )
     from src.experiments.scheduled_learning_continuation_v1 import _sample
 
+    chain = read_v1(core._safe(work, "chain.json"))
+    windows = _has_windows(chain.get("research_panel"))
     sample = _sample(work)
     key = sample["learning_digest"]
-    chain = read_v1(core._safe(work, "chain.json"))
     completed = read_v1(core._safe(work, f"completed/{key}.json"))
     root = core._safe(work, f"offline-ddo-research/{key}/native-archive")
     archive = NativeResearchExecutionArchiveV1(root)
@@ -673,7 +700,7 @@ def bind_study(work, *, kind, data, source_digest, known_at, policy=None):
         core._utc(known_at) <= pd.Timestamp.now(tz="UTC")
         and chain["learning_digest"] == key == completed["learning_digest"]
         and digest_v1(chain["research_panel"])
-        == digest_v1(measured_panel(packets, stamp, windows=_has_windows(chain["research_panel"])))
+        == digest_v1(measured_panel(packets, stamp, windows=windows))
         and kind in ("regime", "portfolio")
         and (policy is None) == (kind == "regime"),
         "STUDY_ORIGINAL",
