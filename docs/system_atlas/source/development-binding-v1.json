@@ -12337,6 +12337,11 @@
       "sha256": "fd054be1d381848d5937cd64c6ba940d4ac109b00bbe019ed67f5478935002a9"
     },
     {
+      "path": "tests/trading/master_v2/test_offline_master_v2_double_play_scenario_replay_binding_contract_v0.py",
+      "before_sha256": "d30337c22111de110d4a29050a5b7a9d1154e24f6d92f88fd71687ff05708637",
+      "sha256": "536cf2972b2633dec3871edbd3f251974f2409910b53969f136d3e7417c085ce"
+    },
+    {
       "path": "tests/trading/master_v2/test_scope_event_generator_scenario_replay_binding_parity_rewire_contract_v0.py",
       "before_sha256": "560c8e09e7b9bdc3ac2aae38250b34646a3026a49570cde8c572510ce8f034fa",
       "sha256": "ce1f07f07d1ec5c006ccb090bb00247911bdf663833ca9b1f1a094f68020fc71"

@@ -19,6 +19,7 @@ from trading.master_v2.double_play_futures_input import (
     FuturesMarketDataProvenanceStatus,
     FuturesReadinessStatus,
     evaluate_futures_input_snapshot,
+    futures_instrument_identity_allowed_v1,
 )
 from trading.master_v2.double_play_state import (
     ActiveSide,
@@ -184,11 +185,24 @@ def test_decision_and_state_digests_canonical_and_stable() -> None:
     assert binding.master_v2_decision_digest == digests[-1]
 
 
-@pytest.mark.parametrize(
-    "instrument",
-    ["BTC-PERP", "XBT-PERP", "ETH/USD", "BTCUSDT"],
-)
-def test_btc_spot_instruments_fail_closed(instrument: str) -> None:
+@pytest.mark.parametrize("instrument", ["BTC-PERP", "XBT-PERP"])
+def test_common_futures_admission_preserves_zero_order_replay(instrument: str) -> None:
+    inp = replace(_default_input(), selected_future_id=instrument)
+    assert futures_instrument_identity_allowed_v1(instrument)
+    assert not validate_offline_double_play_scenario_replay_input_v0(inp)
+    result = run_offline_double_play_scenario_replay_v0(inp)
+    assert result.replay_pass, result.fail_reasons
+    assert result.selected_future_id == instrument
+    assert len(result.tick_records) == len(inp.ticks)
+    assert replay_result_digest_coherent(result)
+    assert all(
+        tick.orders == tick.cancels == tick.fills == tick.positions_opened == 0
+        for tick in result.tick_records
+    )
+
+
+@pytest.mark.parametrize("instrument", ["BTC-SPOT-PERP", "XBT-SPOT-PERP", "ETH/USD", "BTCUSDT"])
+def test_spot_and_non_perpetual_inputs_fail_closed(instrument: str) -> None:
     inp = OfflineDoublePlayScenarioReplayInputV0(
         selected_future_id=instrument,
         ticks=build_default_bull_bear_bull_scenario_ticks(),
@@ -382,7 +396,7 @@ def test_replay_display_snapshot_does_not_mutate_replay_decisions() -> None:
 
 def test_replay_display_projection_absent_on_validation_failure() -> None:
     inp = OfflineDoublePlayScenarioReplayInputV0(
-        selected_future_id="BTC-PERP",
+        selected_future_id="BTC-SPOT-PERP",
         ticks=build_default_bull_bear_bull_scenario_ticks(),
         allow_test_scope_event_injection=True,
     )
