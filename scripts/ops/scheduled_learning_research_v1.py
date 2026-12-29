@@ -355,6 +355,11 @@ def _publish_checked(work, packet, path, value, scheduled_session, pins):
     from scripts.ops.admit_scheduled_learning_v1 import exclusive_v1
 
     def write():
+        from src.experiments import scheduled_research_family_v1 as family
+
+        current = family._active.get()
+        if current is not None:
+            require(current[0] == work and current[3]() is False, "FAMILY_STOP")
         publish_v1(path, value)
         require(read_v1(path) == value, "RESEARCH_PUBLICATION_CHANGED")
 
@@ -422,6 +427,17 @@ def _research(
 
     # Pin new jobs before measuring. Never add windows on a legacy retry.
     policy = {"panel_windows": SPLIT_WINDOWS} if prior is None or "panel_windows" in prior else {}
+    from src.experiments import scheduled_research_family_v1 as family
+
+    design = family.binding(work, packet, run, config, market, bars)
+    if prior is not None:
+        require(prior.get("family_design") == design, "RESEARCH_FAMILY_CHANGED")
+    if design is not None:
+        require(
+            scheduled_session and experiment == code and run.sha == code.git_sha,
+            "FAMILY_ORIGINAL_RECEIVER",
+        )
+        policy["family_design"] = design
     inputs = digest_v1(
         dict(
             **policy,
@@ -592,6 +608,16 @@ def _research(
         )
     from src.experiments.scheduled_research_decision_v1 import research_decision
 
+    if design is not None:
+        from src.experiments.canonical_native_research_session_v1 import (
+            NativeResearchExecutionArchiveV1,
+        )
+
+        archive = NativeResearchExecutionArchiveV1(
+            work / "offline-ddo-research" / key / "native-archive"
+        )
+        packets = [archive._read_packet(i) for i in timing["artifacts"]]
+        family.replay(work, packets, bars, config, design)
     decision = research_decision(work, chain, timing)
     _publish_checked(work, packet, work / "chain.json", chain, scheduled_session, pins)
     _candidate_return(run, work, packet, chain, decision, scheduled_session, shadow_event)
