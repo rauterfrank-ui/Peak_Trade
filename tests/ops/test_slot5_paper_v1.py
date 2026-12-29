@@ -560,7 +560,7 @@ def _matched_slots():
 
 
 @pytest.mark.parametrize("direction", [1, -1])
-@pytest.mark.parametrize("expired", [False, True])
+@pytest.mark.parametrize("expired", [None, "continuation", "fill"])
 def test_slot5_matches_slot2_on_identical_mark_and_book(tmp_path, direction, expired):
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_continuation_v1 import (
@@ -604,9 +604,18 @@ def test_slot5_matches_slot2_on_identical_mark_and_book(tmp_path, direction, exp
         assert funding["status"] == "FUNDING_BOOKED" and len(host.fills) == 1
         host = resume()
         if expired:
-            denied = apply(host, market, 6)
-            assert denied["status"] == "REVERSAL_BLOCKED"
-            assert "ZKP_PAPER_MARKET_EXPIRED_AT_FILL" in denied["reason_codes"]
+            if expired == "continuation":
+                denied = apply(host, market, 6)
+                assert denied["status"] == "BLOCKED"
+                assert denied["reason"] == "PAPER_PRICE_EXPIRED_AT_CONTINUATION"
+            else:
+                # The funding (when present) and index clocks are still fresh.
+                # Only the later fill check sees the six-second delay.
+                checks = 1 + int(market.funding_deadline is not None)
+                times = iter([market.observed_unix + 0.01] * checks + [market.observed_unix + 6])
+                denied = host.step_v1(market, clock=lambda: next(times))
+                assert denied["status"] == "REVERSAL_BLOCKED"
+                assert "ZKP_PAPER_MARKET_EXPIRED_AT_FILL" in denied["reason_codes"]
             assert len(host.fills) == 1
             host = resume()
             market = packet(34, price=price, depth=1000, settled_rate="0.0012")

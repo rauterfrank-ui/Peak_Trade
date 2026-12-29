@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a0f2cc303b10ca5879ddbcd6697c59a6f1b13fcc16643770bb1b76f818fa251e"
+      "sha256": "ca7191ad8f48eb68a08a1f5d88b72a42898338cec37e4de544b184a29d1fd9fd"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2260,6 +2260,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Gefahrreferenz.md",
       "before_sha256": null,
       "sha256": "ad4eed74569b5fc85e1595be56244a499312c78fb94acdc41def046db61a8b03"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Kapitalbindung.md",
+      "before_sha256": null,
+      "sha256": "9f27273b15e233ea05655d9b355fd02ae774e7cda883197d46f710c2e00d904c"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Kernentscheidung.md",
@@ -5660,6 +5665,11 @@
       "path": "src/learning/stunde_null_attribution_v1.py",
       "before_sha256": null,
       "sha256": "b8f0e0dff88f40dc6427715a5d22428702e3c558e00d0c12f4c4e13fbc72e6ec"
+    },
+    {
+      "path": "src/learning/stunde_null_capital_v1.py",
+      "before_sha256": null,
+      "sha256": "d5cb9549fed5be38fffa1e199d6624fffd26fbc61a3385915bd795fca506b2bb"
     },
     {
       "path": "src/learning/stunde_null_core_v1.py",
@@ -9352,6 +9362,11 @@
       "sha256": "ec57e034a385571bf1208e2bd1eb28a9b8e381a4b69dcbb918ba164efa537ead"
     },
     {
+      "path": "tests/learning/test_stunde_null_capital_v1.py",
+      "before_sha256": null,
+      "sha256": "206d4a947b173aef135fadf5feec93b4faed3433cd0f722003bfe56fba75a728"
+    },
+    {
       "path": "tests/learning/test_stunde_null_core_v1.py",
       "before_sha256": null,
       "sha256": "0f09b50028f6d289f9f99da2cbdb25055cd995f027fc64e87e80f6c3d55e8860"
@@ -11884,7 +11899,7 @@
     {
       "path": "tests/ops/test_slot5_paper_v1.py",
       "before_sha256": null,
-      "sha256": "5db8440221ceea2d2b0b839892a78fa606c10f84b5fd535082b5e9d44a51a194"
+      "sha256": "68a39b8cee34df5c45301ed94c6e1852c2c3758d0d79c2cf08c40dc6f1142555"
     },
     {
       "path": "tests/ops/test_slot_economics_capital_contract_v1.py",
