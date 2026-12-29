@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a4f4731b01eb998d6223f1296d502e1edc60e59fe74b41155c97befc2ef694e0"
+      "sha256": "31a9f1996ab807c51ad43e5e6f990779f35a3cd9df7d8c874bb9f62709cea5e3"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2300,6 +2300,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Modellwirkung.md",
       "before_sha256": null,
       "sha256": "9e446bcde19268ff651aa88ab7349fae6726538c8bae30fc005bccccd8bdc3a5"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/OeffentlicheSlot3Frage.md",
+      "before_sha256": null,
+      "sha256": "a9d16577b05bda94302ef83d464675ab0bfef69398531d33f4bc055e0d2c30b4"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Prognoseziel.md",
@@ -5765,6 +5770,11 @@
       "path": "src/learning/stunde_null_safety_v1.py",
       "before_sha256": null,
       "sha256": "c7b26b34b1950eb04a3a28b40355d2eb3162d2b3172bf693022b1a46f502db67"
+    },
+    {
+      "path": "src/learning/stunde_null_slot3_public_v1.py",
+      "before_sha256": null,
+      "sha256": "0b23fed73d963cbc4198b34e7e0c9acad054d47ec6260b55334429e392a390d4"
     },
     {
       "path": "src/learning/stunde_null_v1.py",
@@ -9485,6 +9495,11 @@
       "path": "tests/learning/test_stunde_null_safety_v1.py",
       "before_sha256": null,
       "sha256": "335539099a86362eb2fd6b09b7bea95ff9590717388ad7ee9c4ff0b021d1d9b5"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_slot3_public_v1.py",
+      "before_sha256": null,
+      "sha256": "ec26581b3c910d34da5fb202f60862e7fe276e1d31f10fa8ba19ac3a7501022b"
     },
     {
       "path": "tests/learning/test_stunde_null_v1.py",
