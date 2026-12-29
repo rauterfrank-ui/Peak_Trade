@@ -493,6 +493,12 @@ def _inspect(base, run, slot, row, deadline, approval, now):
             reason = f"{row['state']}:{reason}"
         return dict(status="NO_CONFIRMED_RETURN", reason=reason)
     binding = _binding(base, run, slot, row, deadline, approval)
+    return _completed(base, run, slot, binding, row["reason"], row["updated"], now, approval)
+
+
+@accounting_decimal_context_v1()
+def _completed(base, run, slot, binding, reason, updated, now, approval):
+    """Check original archives, also before the private journal accepts a return."""
     cfg = binding["config"]
     root = base / "receiver" / run.session(slot)
     require(root.resolve() == root and root.is_dir(), "FOREIGN_SESSION")
@@ -513,16 +519,16 @@ def _inspect(base, run, slot, row, deadline, approval, now):
             outcome = host.read_completion(
                 slot, root, cfg, run.sha, binding["profile_digest"], binding["dispatch_at"]
             )
-        require(row["reason"] == outcome, "CLOSEOUT_CHANGED")
+        require(reason == outcome, "CLOSEOUT_CHANGED")
         if outcome != "BLOCKED":
             require(
                 paper_end(root, _read(root / "window.json")["started_at"], DURATION, run.sha)
-                <= row["updated"],
+                <= updated,
                 "PREMATURE_PAPER_RETURN",
             )
         details = _paper(root, cfg, run, slot, outcome)
     else:
-        require(row["reason"] == "SHADOW_BUNDLE_VERIFIED", "SHADOW_RETURN_REQUIRED")
+        require(reason == "SHADOW_BUNDLE_VERIFIED", "SHADOW_RETURN_REQUIRED")
         details = _shadow(root, cfg, run, slot, binding["dispatch_at"], now, approval)
         if binding.get("guard_receipt"):
             try:

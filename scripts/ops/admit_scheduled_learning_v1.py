@@ -449,8 +449,17 @@ def drive_offline_candidate(run, slot, row, ticket, *, wait):
             return result
 
 
-def _slot(run, slot, row, *, research=False, handoffs=None):
+def _slot(run, slot, row, *, research=False, handoffs=None, capture_only=False):
     base, store = _research_paths()
+    if capture_only:
+        require(
+            _research_copy.get() is not None
+            and not research
+            and handoffs is None
+            and slot in (1, 4)
+            and row["status"] == "O4_DUE_UNVERIFIED",
+            "OFFLINE_SHADOW_ONLY",
+        )
     if handoffs is not None:
         require(research and len(handoffs) == 1 and slot in (1, 2, 4, 5), "HANDOFF_RESEARCH_ONLY")
         _handoff_guard(next(iter(handoffs.values())))
@@ -511,6 +520,10 @@ def _slot(run, slot, row, *, research=False, handoffs=None):
                         results.append(dict(status="O4_PENDING", due=row["measurement_end"]))
                         continue
                     prepared = _shadow(run, slot, row, session, root)
+                    if capture_only:
+                        # Keep the original in time. No ledger handoff or admission here.
+                        results.append(dict(status="O4_ARCHIVED", receipt=prepared[1]))
+                        continue
                 else:
                     prepared = _paper(run, slot, row, item, session, root)
                 if handoffs is not None:
@@ -959,7 +972,7 @@ def _series(revision, run_id, *, research=False, progress=None):
     return slots
 
 
-def _require_current_receiver(revision):
+def _require_current_source(revision):
     base, store = _research_paths()
     host.clean_revision(revision)
     require(
@@ -970,6 +983,11 @@ def _require_current_receiver(revision):
         and github("branches/main")["commit"]["sha"] == revision,
         "SCHEDULED_LEARNING_PAUSED_OR_STALE",
     )
+    return base
+
+
+def _require_current_receiver(revision):
+    base = _require_current_source(revision)
     status = review._read(base / "status.json")
     require(
         status["state"] == "POLL_OK"

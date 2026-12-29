@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b96aa6e05ee20aeb8226ae497e8752cf23346a7f5288271b445c959f20659698"
+      "sha256": "38f56c2c6620f40927ad20d9e37b7640fec9d815ee73283f6496519056de3c75"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "3561f6d27e0e3992c72c50e939633d97d677c1f8f98416058a1e1011d3c024ba"
+      "sha256": "8fb26dd6aa4ba424bd88840dfef70c8775b710b2e232bdb7ab04c4728dc31a66"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -2699,7 +2699,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "3e13b9957a9935cafed63224097218badc958a72b3a67b927f63329b7625364f"
+      "sha256": "ccd55a9823c12237805e6db4439194d5582bd51da7cbd6d9dc4162302768640c"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -3239,7 +3239,12 @@
     {
       "path": "scripts/ops/offline_schedule_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "f7de04cdded04e3cb71e5c995c21029597463102b6801e02f07e39994382d4d6"
+      "sha256": "9f517abfe1e1f72f3c799ccb2d9c614bfa94d6bc6d330d8d0aa086da18c9f386"
+    },
+    {
+      "path": "scripts/ops/offline_schedule_receiver_v1.py",
+      "before_sha256": null,
+      "sha256": "f009523b54c63bac857c4b6c7afd6883e2f8ec6f99ced8f72e6fb66c80aa43cd"
     },
     {
       "path": "scripts/ops/offline_solo_roles_v1.py",
@@ -3699,7 +3704,7 @@
     {
       "path": "scripts/ops/prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "89b8da6ed1e9086fa1520bd18646d066db3688c66625f4c646bf1c265a4ed881"
+      "sha256": "c5602008fff8252590dcaeb981a2b95f6ee0195209da407d483547d5d4164fb3"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
@@ -5974,7 +5979,7 @@
     {
       "path": "src/learning/stunde_null_schedule_v1.py",
       "before_sha256": null,
-      "sha256": "634cb1a556209f9eb0afc260ea697aa8612afc235fa7b0ce8792df90424bc975"
+      "sha256": "ba5db9b4d7318f43401b754cd2a716fb62dad06011caa346457cedddb72b705b"
     },
     {
       "path": "src/learning/stunde_null_slot3_followup_v1.py",
@@ -9820,6 +9825,11 @@
       "path": "tests/learning/test_stunde_null_schedule_v1.py",
       "before_sha256": null,
       "sha256": "7b52ffeeeff951d588f8e4d42876f863228b2a852d32aadcdd4add3eda923f18"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_worker_v1.py",
+      "before_sha256": null,
+      "sha256": "f0e7e4ecf5a0677db94d0864566089cb5371b680a0288de921186e47d71e61e9"
     },
     {
       "path": "tests/learning/test_stunde_null_slot3_followup_v1.py",

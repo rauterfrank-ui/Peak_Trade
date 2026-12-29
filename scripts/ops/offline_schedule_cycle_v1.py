@@ -74,22 +74,29 @@ def resume_day(
     receiver, learning, *, term, design_pin, calendar_pin, baseline, readers, await_change
 ):
     """Reacquire independent pins. A directory cannot authorize its own replay."""
-    schedule._check(schedule.pin(term), "TERM")
     with schedule.offline_copy(receiver, learning):
-        schedule._guard(readers.veto)
-        path = cycle.h._safe(receiver, f"s4-calendar/{term}.json")
-        appointment = cycle._appointment(path, readers)
-        keys = {
-            "term": term,
-            "design_pin": design_pin,
-            "calendar_pin": calendar_pin,
-            "baseline": baseline,
-        }
-        schedule._check(
-            set(appointment) == {*keys, "calendar", "design"}
-            and all(appointment[key] == value for key, value in keys.items()),
-            "FOREIGN_APPOINTMENT",
-        )
-        schedule._read(appointment["design"], design_pin)
-        schedule.read(appointment["calendar"], calendar_pin)
+        appointment = read_booking(receiver, term, design_pin, calendar_pin, baseline, readers)
     return _follow(receiver, learning, appointment, readers, await_change, None)
+
+
+def read_booking(receiver, term, design_pin, calendar_pin, baseline, readers):
+    """Reopen an independently pinned appointment in the current copy."""
+    schedule._check(schedule.pin(term), "TERM")
+    intake = schedule._guard(readers.veto)
+    schedule._check(intake._research_paths()[0] == receiver, "COPY_SCOPE")
+    path = cycle.h._safe(receiver, f"s4-calendar/{term}.json")
+    appointment = cycle._appointment(path, readers)
+    keys = {
+        "term": term,
+        "design_pin": design_pin,
+        "calendar_pin": calendar_pin,
+        "baseline": baseline,
+    }
+    schedule._check(
+        set(appointment) == {*keys, "calendar", "design"}
+        and all(appointment[key] == value for key, value in keys.items()),
+        "FOREIGN_APPOINTMENT",
+    )
+    schedule._read(appointment["design"], design_pin)
+    schedule.read(appointment["calendar"], calendar_pin)
+    return appointment
