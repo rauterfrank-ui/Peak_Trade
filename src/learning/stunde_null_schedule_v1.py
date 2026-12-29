@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from unicodedata import normalize
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -127,6 +128,34 @@ def _read(design, trusted):
     return d
 
 
+def _identity(path):
+    return Path(normalize("NFC", str(path.resolve())).casefold())
+
+
+@contextmanager
+def offline_copy(receiver, learning):
+    """Select existing private inputs without changing either global service root."""
+    from scripts.ops import admit_scheduled_learning_v1 as intake
+
+    bridge.attribution._offline()
+    _check(
+        intake._research_copy.get() is None
+        and family._active.get() is None
+        and not _identity(receiver).is_relative_to(_identity(learning))
+        and not _identity(learning).is_relative_to(_identity(receiver)),
+        "COPY_SCOPE",
+    )
+    for path in (receiver, learning):
+        bridge.require_nonlive_write_paths_v1(path)
+        bridge.reject_reserved_learning_target(path)
+    token = intake._research_copy.set((receiver, learning))
+    try:
+        _copy(lambda: False)
+        yield
+    finally:
+        intake._research_copy.reset(token)
+
+
 def _guard(veto):
     bridge.attribution._offline()
     return _copy(veto)
@@ -135,12 +164,14 @@ def _guard(veto):
 def _copy(veto):
     from scripts.ops import admit_scheduled_learning_v1 as intake
 
-    for path in (intake.BASE, intake.STORE):
+    service = _identity(Path.home() / ".local/state/peak_trade")
+    for path in intake._research_paths():
         _check(
             path.is_absolute()
             and path.resolve() == path
             and path.is_dir()
-            and not path.is_relative_to(Path.home() / ".local/state/peak_trade")
+            and not _identity(path).is_relative_to(service)
+            and not service.is_relative_to(_identity(path))
             and not (path / "PAUSE").exists()
             and not (path / "PAUSE").is_symlink(),
             "COPY_STOP",
@@ -170,7 +201,7 @@ def _signal(design, design_pin, proof):
 
 
 def _receiver(intake):
-    root = intake.BASE / "receiver"
+    root = intake._research_paths()[0] / "receiver"
     db = journal.Journal(root)
     _check(db.db.is_file() and db.db.resolve() == db.db and db.db.stat().st_nlink == 1, "JOURNAL")
     return db
@@ -323,7 +354,7 @@ def _case(row, design, design_pin, proof, veto, *, starting=False):
         and family._active.get() is None,
         "ORIGIN",
     )
-    work = intake.STORE / run.session(slot) / item["review_key"] / "research"
+    work = intake._research_paths()[1] / run.session(slot) / item["review_key"] / "research"
     _check(work.resolve() == work and work.parent.is_dir(), "PATH")
     admission = bridge._safe(work.parent, "admitted.json")
     _check(admission.is_file() and pin(row["initial_selection"]), "ADMISSION")

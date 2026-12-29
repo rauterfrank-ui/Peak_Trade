@@ -1,6 +1,6 @@
 # Vor 12b · Prospektiver Schedule in einer getrennten Kopie
 
-Der Einstieg ist `src.learning.stunde_null_schedule_v1`. Das Modul hat weder Startbefehl noch Poller. Es ändert keine Dienste und keinen Workflow. Laufzeit-, Order- und Anwendungsbefugnis bleiben ausgeschlossen. Der bisherige Weg und frühere Urteile bleiben erhalten.
+Der Einstieg ist `src.learning.stunde_null_schedule_v1`. `offline_copy(receiver, learning)` bindet zwei vorbereitete getrennte Verzeichnisse für die Dauer des Aufrufs. Die globalen Dienstpfade bleiben erhalten. Die Kopie braucht ein initialisiertes Journal und die ursprünglichen Belege. Die Prüfung von aktuellem Empfängerstatus, Revision und main bleibt verpflichtend. Das Modul hat weder Startbefehl noch Poller. Es ändert keine Dienste und keinen Workflow. Laufzeit-, Order- und Anwendungsbefugnis bleiben ausgeschlossen. Der bisherige Weg und frühere Urteile bleiben erhalten.
 
 ## Früher Auftrag und spätere Auflösung
 

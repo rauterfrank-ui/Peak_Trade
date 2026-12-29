@@ -3,6 +3,7 @@
 from scripts.ops.autonomy_control_v1.steuerung import consumer_revision, replay_point
 import argparse
 from contextlib import ExitStack, contextmanager, nullcontext
+from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -49,6 +50,13 @@ STORE = BASE.parent / "scheduled-learning-v1"
 APPROVAL = host.LocalApproval("Codex", "Frank")
 
 
+_research_copy = ContextVar("scheduled_research_copy", default=None)
+
+
+def _research_paths():
+    return _research_copy.get() or (BASE, STORE)
+
+
 def _stamp(value):
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     require(dt.tzinfo is not None, "UTC_REQUIRED")
@@ -56,17 +64,19 @@ def _stamp(value):
 
 
 def _case_path(run, slot, item):
+    base, store = _research_paths()
     key = item["review_key"]
     require(re.fullmatch("[0-9a-f]{64}", key) and slot in SURFACES, "INVALID_MEASUREMENT")
-    root = STORE / run.session(slot) / key
-    require(root.resolve() == root and not root.is_relative_to(BASE), "UNBOUND_LEARNING_ROOT")
+    root = store / run.session(slot) / key
+    require(root.resolve() == root and not root.is_relative_to(base), "UNBOUND_LEARNING_ROOT")
     require_nonlive_write_paths_v1(root)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     return root
 
 
 def _binding(run, slot, row, evidence, root):
-    parent = BASE / "inputs" / str(run.id)
+    base, _ = _research_paths()
+    parent = base / "inputs" / str(run.id)
     generation = review._read(parent / "generation.json")
     require(
         generation["identity"] == run.identity()
@@ -371,11 +381,12 @@ def _consume(run, slot, row, item, root, prepared, *, research=False, lease=None
 
 
 def _handoff_guard(ticket):
+    base, store = _research_paths()
     from dataclasses import replace
     from src.learning import stunde_null_handoff_v1 as bridge
 
     def stop():
-        for path in (BASE, STORE):
+        for path in (base, store):
             if (
                 path.resolve() != path
                 or not path.is_dir()
@@ -439,6 +450,7 @@ def drive_offline_candidate(run, slot, row, ticket, *, wait):
 
 
 def _slot(run, slot, row, *, research=False, handoffs=None):
+    base, store = _research_paths()
     if handoffs is not None:
         require(research and len(handoffs) == 1 and slot in (1, 2, 4, 5), "HANDOFF_RESEARCH_ONLY")
         _handoff_guard(next(iter(handoffs.values())))
@@ -451,7 +463,7 @@ def _slot(run, slot, row, *, research=False, handoffs=None):
         and row["policy"] == gate.TEST_SOURCE_EXCLUDED,
         "SOURCE_SCOPE_CHANGED",
     )
-    session = BASE / "receiver" / run.session(slot)
+    session = base / "receiver" / run.session(slot)
     results = []
     for item in row["episodes"] if slot in (2, 5) else [row]:
         try:
@@ -459,7 +471,7 @@ def _slot(run, slot, row, *, research=False, handoffs=None):
                 key = item["review_key"]
                 require(handoffs is None or key in handoffs, "HANDOFF_KEY")
                 require(re.fullmatch("[0-9a-f]{64}", key), "INVALID_MEASUREMENT")
-                original = STORE / run.session(slot) / key
+                original = store / run.session(slot) / key
                 require(original.resolve() == original, "UNBOUND_LEARNING_ROOT")
                 if not (original / "admitted.json").exists():
                     results.append(dict(status="WAITING_FOR_ADMISSION"))
@@ -948,16 +960,17 @@ def _series(revision, run_id, *, research=False, progress=None):
 
 
 def _require_current_receiver(revision):
+    base, store = _research_paths()
     host.clean_revision(revision)
     require(
-        BASE.resolve() == BASE
-        and STORE.resolve() == STORE
-        and not (BASE / "PAUSE").exists()
-        and not (STORE / "PAUSE").exists()
+        base.resolve() == base
+        and store.resolve() == store
+        and not (base / "PAUSE").exists()
+        and not (store / "PAUSE").exists()
         and github("branches/main")["commit"]["sha"] == revision,
         "SCHEDULED_LEARNING_PAUSED_OR_STALE",
     )
-    status = review._read(BASE / "status.json")
+    status = review._read(base / "status.json")
     require(
         status["state"] == "POLL_OK"
         and status["revision"] == revision

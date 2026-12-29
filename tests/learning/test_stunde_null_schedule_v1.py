@@ -134,9 +134,10 @@ def arrival(mp, row, run, slot=5, *, fault=None):
         ],
     )
     data["observations"] = old.seal(observed)
-    db = j.Journal(admit.BASE / "receiver")
+    base, _ = admit._research_paths()
+    db = j.Journal(base / "receiver")
     mp.setattr(j, "time", SimpleNamespace(time=lambda: clock[0].timestamp()))
-    admit.BASE.mkdir(exist_ok=True)
+    base.mkdir(exist_ok=True)
     db.initialize(j.RECEIVER_MAX_AGE_S)
     clock[0] = pd.Timestamp(CREATED) + pd.Timedelta(seconds=3)
     params = dict(design_pin=design["sha256"], proof=old.pins(data), veto=no)
@@ -209,8 +210,37 @@ def arrival(mp, row, run, slot=5, *, fault=None):
     ), clock
 
 
-def test_full(case, monkeypatch):
-    run, row, work, bars = setup(monkeypatch)
+def test_full(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        admit, "time", SimpleNamespace(time=lambda: admit._stamp(regular.inputs.END) + 30)
+    )
+    restore = admit._require_current_receiver
+    destinations = admit.BASE, admit.STORE
+    base = tmp_path.resolve() / "receiver-deployment"
+    store = tmp_path.resolve() / "store"
+    # Prepare the original case under test data. Exercise the copy entry point with default roots.
+    with monkeypatch.context() as paths:
+        paths.setattr(admit, "BASE", base)
+        paths.setattr(admit, "STORE", store)
+        run, row, work, _ = setup(monkeypatch)
+    monkeypatch.setattr(admit, "_require_current_receiver", restore)
+    monkeypatch.setattr(admit.host, "clean_revision", lambda revision: None)
+    monkeypatch.setattr(
+        admit,
+        "github",
+        lambda path: {"commit": {"sha": run.sha}} if path == "branches/main" else {},
+    )
+    utc = "2026-09-01T19:00:30Z"
+    monkeypatch.setattr(admit, "time", SimpleNamespace(time=lambda: admit._stamp(utc)))
+    base.mkdir(exist_ok=True)
+    (base / "status.json").write_text(json.dumps(dict(state="POLL_OK", revision=run.sha, utc=utc)))
+    with s.offline_copy(base, store):
+        assert (admit.BASE, admit.STORE) == destinations
+        _full(run, row, work, monkeypatch)
+    assert admit._research_paths() == destinations
+
+
+def _full(run, row, work, monkeypatch):
     params, clock = arrival(monkeypatch, row, run)
     result = s.research(row, **params)
     assert "body" in result, result
@@ -420,3 +450,28 @@ def test_units_and_raw_digest(case, monkeypatch):
     page.write_bytes(page.read_bytes() + b" ")
     with pytest.raises(ValueError, match="PAGE_HASH"):
         family._stress_frame(work, bars)
+
+
+def test_copy_context_restores_and_rejects_stale_status(tmp_path, monkeypatch):
+    roots = admit.BASE, admit.STORE
+    base = tmp_path.resolve() / "receiver"
+    learning = tmp_path.resolve() / "learning"
+    base.mkdir()
+    learning.mkdir()
+    monkeypatch.setattr(admit.host, "clean_revision", lambda revision: None)
+    monkeypatch.setattr(admit, "github", lambda path: {"commit": {"sha": "a" * 40}})
+    (base / "status.json").write_text(
+        json.dumps(dict(state="POLL_OK", revision="a" * 40, utc="2020-01-01T00:00:00Z"))
+    )
+    with pytest.raises(ValueError, match="RECEIVER_NOT_CURRENT"):
+        with s.offline_copy(base, learning):
+            with pytest.raises(ValueError, match="COPY_SCOPE"):
+                with s.offline_copy(base, learning):
+                    pytest.fail("nested copy")
+            admit._require_current_receiver("a" * 40)
+    assert admit._research_paths() == roots
+    (base / "PAUSE").touch()
+    with pytest.raises(ValueError, match="COPY_STOP"):
+        with s.offline_copy(base, learning):
+            pytest.fail("pause")
+    assert admit._research_paths() == roots
