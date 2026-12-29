@@ -7,7 +7,11 @@ import pandas as pd
 
 from scripts.ops import run_scheduled_offline_research_v1 as history
 from scripts.ops.scheduled_test_slots_v1 import journal
+from src.evaluation.golden_vectors.integration import evaluation_receipt_v1 as receipts
 from src.experiments import scheduled_candidate_shadow_v1 as shadow
+from src.experiments import canonical_meta_learning_v1 as meta
+from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
+from src.experiments.canonical_failure_memory_store_v1 import CanonicalFailureMemoryStoreV1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
 from src.experiments.double_play_comparison_lock_v1 import pin, read, sealed, stamp
 from src.learning import stunde_null_candidate_v1 as candidate
@@ -99,6 +103,92 @@ def _experiments(output, ids, result, bars, known):
             )
         )
     return records
+
+
+def _memory(output, result, records):
+    """Distinguish an archived failure read by a search from an effective Meta proposal."""
+    memory = CanonicalExperimentMemoryStoreV1(output / "memory")
+    failures = CanonicalFailureMemoryStoreV1(output / "failures")
+    archive = history.NativeResearchExecutionArchiveV1(output / "archive")
+    produced = set()
+    for rec in records:
+        ev = archive.get(rec["artifact"]).evidence
+        loop = ev["research_loop_record"]
+        eid = rec["experiment"]
+        stored = memory.get(eid)
+        read_ids = ev["search_record"]["input_lineage"]["failure_record_ids"]
+        _check(
+            stored["integrity"] == loop["experiment_record"]["integrity"]
+            and len(read_ids) == len(set(read_ids))
+            and produced.issubset(read_ids),
+            "MEMORY",
+        )
+        rec["failures_read"] = list(read_ids)
+        rec["failures_bound"] = []
+        for item in loop["failure_records"]:
+            key = item["failure_record_id"]
+            failure = failures.get(key)
+            _check(
+                failure["integrity"] == item["integrity"]
+                and failure["experiment_id"] == eid
+                and failure["failure_memory_has_runtime_authority"] is False
+                and key not in produced
+                and key not in read_ids,
+                "FAILURE",
+            )
+            rec["failures_bound"].append(key)
+            produced.add(key)
+    fb = result["feedback"]
+    value = fb["meta_input_binding"]["meta_learning_record"]
+    status = "REPLAYED" if "analysis_inputs" in value else "NEUTRAL_ARCHIVE"
+    try:
+        meta.validate_canonical_meta_learning_v1(value)
+    except meta.MetaLearningValidationError as exc:
+        # Keep the denial visible on old days. No fallback to a permissive validator.
+        if (
+            "analysis_inputs" in value
+            or str(exc) != "historical meta evidence requires original inputs"
+        ):
+            raise
+        status = "BLOCKED_HISTORICAL_INPUTS"
+    consumed = fb["next_search_record"]["input_lineage"]["meta_learning_identity"]
+    proposals = value["research_proposals"]
+    _check(consumed == (value["meta_learning_identity"] if proposals else None), "META_CONSUMER")
+    return dict(
+        status=status,
+        record=value["meta_learning_identity"],
+        proposals=len(proposals),
+        archived_search_input=consumed,
+    )
+
+
+def _evaluation(output, result, records):
+    """Reopen both receipts and their retained numeric originals, without using old host paths."""
+    ev = result["evaluation"]
+    store = receipts.EvaluationReceiptArchiveV1(output / "evaluation/evidence")
+    system = store.get_v1("system", ev["receipt_id"])
+    domain = store.get_v1("domain", ev["domain_receipt_id"])
+    numeric = domain["numeric_evidence"]
+    _check(
+        system["plan_id"] == domain["plan_id"]
+        and system["domains"]["self_learning"]
+        == dict(receipt_id=ev["domain_receipt_id"], status=domain["status"])
+        and system["mechanism_status"] == ev["mechanism_status"] == domain["status"] == "PASS"
+        and system["economic_quality"]["status"] == ev["economic_status"]
+        and system["productive_apply_authorized"] is False
+        and len(numeric) == 2
+        and {(p["original_artifact_id"], p["experiment_id"]) for p in numeric}
+        == {(r["artifact"], r["experiment"]) for r in records[:2]},
+        "GVEF",
+    )
+    for p in numeric:
+        receipts.validate_numeric_packet_v1(store, p)
+    return dict(
+        plan=system["plan_id"],
+        scope=system["claim_scope"],
+        source_authenticated=system["source_authenticated"],
+        full_system_accepted=system["full_system_accepted"],
+    )
 
 
 def previous_day(data, output, *, evidence, trusted, previous=None):
@@ -200,6 +290,8 @@ def previous_day(data, output, *, evidence, trusted, previous=None):
         first_close_ns=bars.index[0].value,
         last_close_ns=bars.index[-1].value,
         known_ns=known.value,
+        meta=_memory(output, result, records),
+        gvef=_evaluation(output, result, records),
         experiments=records,
         prior=old,
         evaluation=result["evaluation"],

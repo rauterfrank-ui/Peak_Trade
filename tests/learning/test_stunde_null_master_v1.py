@@ -72,13 +72,23 @@ def test_two_utc_days_preserve_blockers_and_consume_history(tmp_path, monkeypatc
         assert not receipt["master_cycle_verified"] and not receipt["productive_apply_authorized"]
         assert receipt["last_close_ns"] - receipt["first_close_ns"] == 1439 * 60 * NS
         assert receipt["evaluation"]["economic_status"] == "BLOCKED"
+        assert receipt["meta"]["status"] == "REPLAYED"
+        assert receipt["gvef"]["full_system_accepted"] is False
+        assert receipt["gvef"]["scope"] == "EXPLICIT_REPLAY_CONTRACTS_ONLY"
         assert len(receipt["experiments"]) == 3
+        with pytest.raises(ValueError, match="MASTER_GVEF"):
+            master._evaluation(output, result, list(reversed(receipt["experiments"])))
         assert all(
             r["loop"] == "LOOP_INCOMPLETE"
             and r["robustness"] == "BLOCKED"
             and not r["gap_recorded"]
             for r in receipt["experiments"]
         )
+        # A foreign search cannot inherit the original record as an effective proposal.
+        forged = deepcopy(result)
+        forged["feedback"]["next_search_record"]["input_lineage"]["meta_learning_identity"] = H
+        with pytest.raises(ValueError, match="MASTER_META_CONSUMER"):
+            master._memory(output, forged, deepcopy(receipt["experiments"]))
         if prior:
             assert receipt["prior"] == experiments
             assert receipt["first_close_ns"] == end + 60 * NS
