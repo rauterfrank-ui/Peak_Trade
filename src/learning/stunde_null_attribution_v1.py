@@ -510,8 +510,8 @@ def unanswered(question, *, trusted, as_of):
     )
 
 
-def development(entries):
-    """Replay the entire ordered series. Each entry supplies independent pre/post pins."""
+def _development_rows(entries):
+    """Verify a development prefix before the next observation is supplied."""
     _offline()
     history = []
     results = []
@@ -627,6 +627,12 @@ def development(entries):
         )
         history.append(plan)
         last_work = work
+    return results
+
+
+def development(entries):
+    """Replay the entire ordered series. Each entry supplies independent pre/post pins."""
+    results = _development_rows(entries)
     _require(len(results) >= 3, "SERIES")
     return sealed(
         dict(

@@ -44,6 +44,12 @@ def require(ok, reason):
 
 
 def controls(path, case, result, steps):
+    return _controls_with_requests(path, case, result, steps)[0]
+
+
+def _controls_with_requests(path, case, result, steps):
+    """Retain the exact pre-hint inputs for isolated counterfactual searches."""
+    requests = []
     bound = read_v1(path / "request.json")
     require(
         digest(bound) == case["request"] == result["request_digest"]
@@ -168,6 +174,7 @@ def controls(path, case, result, steps):
             and row["control"] in (None, old),
             "CHOICE",
         )
+        requests.append(base)
         used[new] = measured["artifact_id"]
         pairs.append(
             dict(
@@ -191,7 +198,7 @@ def controls(path, case, result, steps):
                 additional_benefit=None,
             )
         )
-    return pairs
+    return pairs, requests
 
 
 def question(plan, evidence, *, trusted_plan, trusted_evidence, **search):

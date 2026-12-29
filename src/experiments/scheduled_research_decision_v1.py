@@ -158,11 +158,26 @@ def _retest_feedback(review, result):
     return events
 
 
+def _question_sources(history):
+    for item in history:
+        yield item
+        for source in item.get("overlap_questions", ()):
+            # An old top-level question may predate receipts. A retained overlap cannot.
+            _require(
+                "overlap_questions" not in source
+                and (source.get("candidate_return") is not None) == ("candidate_feedback" in source)
+                and ("candidate_feedback" in source or source.get("panel_rejections")),
+                "RESEARCH_OVERLAP_SOURCE",
+            )
+            yield source
+
+
 def _prior_questions(history):
     """Keep distinct questions for independent Shadow and supplemental tests."""
     questions = []
     seen = set()
-    for previous in history:
+    # Each retained original keeps its own source and candidate receipt.
+    for previous in _question_sources(history):
         for eid, failures in previous.get("panel_rejections", {}).items():
             questions.append(
                 dict(

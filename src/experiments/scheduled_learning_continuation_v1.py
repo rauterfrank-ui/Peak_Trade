@@ -651,14 +651,19 @@ def campaign(work, start, config_digest, pinned=None):
     sample = _sample(work)
     cutoff = min(_utc(sample["decision_at"]), _utc(start))
     # Path is relative to the A store. Discovery requires a published forward plan.
+    # Reopen the original sources of questions even when their window had no weight.
+    origins = [
+        source for item in pinned or () for source in (item, *item.get("overlap_questions", ()))
+    ]
     cases = (
-        [r["case"] for r in pinned]
+        [r["case"] for r in origins]
         if pinned is not None
         else _candidates(work, sample, "core/forward.json")
     )
     from src.experiments.scheduled_learning_cycle_v1 import prior_market
 
-    pinned_by_case = {item["case"]: item for item in pinned or []}
+    pinned_by_case = {item["case"]: item for item in origins}
+    _require(len(pinned_by_case) == len(origins), "PINNED_CAMPAIGN")
     rows = []
     for path in cases:
         found = _prior(work, sample, path)
@@ -681,6 +686,26 @@ def campaign(work, start, config_digest, pinned=None):
         rows, key=lambda pair: (_utc(pair[0]["window"]["start"]), pair[0]["case"])
     ):
         if history and _utc(link["window"]["start"]) <= _utc(history[-1]["window"]["end"]):
+            # Only top-level legacy jobs predate the separate receipt.
+            _require(
+                (link.get("candidate_return") is not None) == ("candidate_feedback" in link),
+                "CANDIDATE_FEEDBACK_MISSING",
+            )
+            if "candidate_feedback" in link or link.get("panel_rejections"):
+                # No extra unit, market weight or spread return. Preserve the separate receipt.
+                keys = (
+                    "case",
+                    "window",
+                    "chain",
+                    "reviews",
+                    "market_return",
+                    "candidate_return",
+                    "candidate_feedback",
+                    "panel_rejections",
+                )
+                history[-1].setdefault("overlap_questions", []).append(
+                    {key: link[key] for key in keys if key in link}
+                )
             continue
         history.append(link)
         units.extend(group)
