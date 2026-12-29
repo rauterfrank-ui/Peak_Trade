@@ -497,6 +497,13 @@ def optimization(
 
 
 def representation(plan, evidence, *, trusted_plan, trusted_evidence):
+    history = _representation_history(
+        plan, evidence, trusted_plan=trusted_plan, trusted_evidence=trusted_evidence
+    )
+    return agenda(plan, history, trusted_plan=trusted_plan, trusted_history=history["sha256"])
+
+
+def _representation_history(plan, evidence, *, trusted_plan, trusted_evidence):
     """Derive separate C questions from time-eligible paired feature findings."""
     p = unpack(plan, trusted_plan)
     h = unpack(evidence, trusted_evidence)
@@ -550,7 +557,7 @@ def representation(plan, evidence, *, trusted_plan, trusted_evidence):
     for field in sorted(features):
         if not any(k == field for k, _ in seen):
             gaps.append(digest([trusted_plan, field, "MISSING_FEATURE"]))
-    history = sealed(
+    return sealed(
         dict(
             role="DEVELOPMENT",
             lane="C",
@@ -563,4 +570,3 @@ def representation(plan, evidence, *, trusted_plan, trusted_evidence):
             gaps=gaps,
         )
     )
-    return agenda(plan, history, trusted_plan=trusted_plan, trusted_history=history["sha256"])
