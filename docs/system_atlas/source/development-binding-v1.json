@@ -7002,6 +7002,11 @@
       "sha256": "8b7ebfdd42f257482e35ba6e7c801bbef55070e24409273a3bf5fc7a8c157617"
     },
     {
+      "path": "src/ops/governed_productive_account_equity_authority_producer_v1/current_productive_fresh_runtime_cycle_after_non_executable_decision_v1.py",
+      "before_sha256": "754bba3374f73b7c6dbf4d9d6cd49ca25f3ab8e56953726eba765b66c504f5b5",
+      "sha256": "346b92457be34201e699c47d1be4c190d863bc3411922864da2210795aa5730e"
+    },
+    {
       "path": "src/ops/governed_productive_account_equity_authority_producer_v1/current_productive_fresh_runtime_cycle_to_exact_envelope_bound_single_use_post_boundary_v1.py",
       "before_sha256": "4dc6d6f154e4fd40d42af397963b547b17486df367f6b40ff9b0c54df839b9a6",
       "sha256": "1409d3a97de5b306099545e06129d71a76ed18aef6801f92247f7710eb30de0e"
@@ -10655,6 +10660,11 @@
       "path": "tests/ops/test_full_core_current_productive_envelope_bound_single_use_external_effect_send_seam_v1.py",
       "before_sha256": "1f7b10e87d0c0dca4803816609303d160bfb798210ddccc95b57ea90c19afcc4",
       "sha256": "133d0343c081cbcb6139b877916d824e8affe7fa69161ada36770e3bc331fac6"
+    },
+    {
+      "path": "tests/ops/test_full_core_current_productive_fresh_runtime_cycle_after_non_executable_decision_v1.py",
+      "before_sha256": "56a153f2d7e5c28c1c6c24553f2f8e467e438459465b8184fbfddcece5b34a22",
+      "sha256": "4288b42bbbff0993c917bdedbdb6d28fe6a68e32ee3f47debd3863696020052e"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_fresh_runtime_from_persisted_cursor_to_pre_external_effect_applicability_v1.py",
