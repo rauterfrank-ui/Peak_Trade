@@ -11,7 +11,7 @@ Vor 12b gelten der [Masterkreislauf](Masterkreislauf.md) und die Grenzen aus dem
 
 ## Eindeutige Zuordnung im Abschlussbeleg
 
-`stunde-null-handoff/lineage.json` bindet die nachstehenden Wege über eigene Eltern und Quittungen an das Register `538600fd511cd6d60e3f068de440ae897e069c186e16e8f00bd69542cbdd790c`. Der gemeinsame Rahmen enthält Auftrag, Quelle, Slot, Rollen, Instrument und native Kennung. Alle anderen Registerzeilen behalten ihre eigene Kausal- und Semantikkette ohne zusätzliche Anrechnung.
+`stunde-null-handoff&#47;lineage.json` bindet die nachstehenden Wege über eigene Eltern und Quittungen an das Register `538600fd511cd6d60e3f068de440ae897e069c186e16e8f00bd69542cbdd790c`. Der gemeinsame Rahmen enthält Auftrag, Quelle, Slot, Rollen, Instrument und native Kennung. Alle anderen Registerzeilen behalten ihre eigene Kausal- und Semantikkette ohne zusätzliche Anrechnung.
 
 | Weg | Ursache und zuständiger Empfänger | Bedeutung und messbare Grenze |
 |---|---|---|

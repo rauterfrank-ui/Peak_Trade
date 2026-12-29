@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "82a8486946aa549e71d917cbb0084add16d702c69170585e6023dfb62fb88fea"
+      "sha256": "4cbfda0bdb5567cd84a443b8bff1a43e2e577416c14b1d748f6deb604704b882"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2279,7 +2279,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Folgehypothese.md",
       "before_sha256": null,
-      "sha256": "07f0ad0c2c3af6aa869d7806f59322f4b320bed0ad90ed212086f1e062a9eaa7"
+      "sha256": "7410cb9e960cf1a4c649b8b5ff4fbdd3874b22002b68c92fab731d43d370093d"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsauftrag.md",
