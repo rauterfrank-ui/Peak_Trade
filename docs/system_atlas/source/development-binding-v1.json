@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "40de263a49be928d42e06afa2d63a3af1f612ec96c67210a4d73ba23a52efb5e"
+      "sha256": "37ad8838db2cee7a0d5ce41af871b95f589a34b6b82b2f72df128864d396d56d"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2275,6 +2275,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Folgefenster.md",
       "before_sha256": null,
       "sha256": "dc0db9f5472dc89f743f1949923a8a5e6e59aee486c3f7cd2306a744a8a7bd2f"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Folgehypothese.md",
+      "before_sha256": null,
+      "sha256": "07f0ad0c2c3af6aa869d7806f59322f4b320bed0ad90ed212086f1e062a9eaa7"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsauftrag.md",
@@ -2679,7 +2684,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "1e23bdfa593d9c5c26ccb2681ce4169a8d0c5bd05418b5dc0efc30d314fa7fee"
+      "sha256": "84a3065b7933d2cb0713bb9eca946940019f3bb16fd5ad0cd467357f6c854a89"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -5835,6 +5840,11 @@
       "path": "src/learning/stunde_null_governance_v1.py",
       "before_sha256": null,
       "sha256": "c3fa2de567233b10b1a317b954eaf228e0efd03233787e323da0d5a42fa306f9"
+    },
+    {
+      "path": "src/learning/stunde_null_handoff_v1.py",
+      "before_sha256": null,
+      "sha256": "6251a527e5292ae7a8b13fa0543b414aca5a01ccb4d2cf1760e522fb5099b6ba"
     },
     {
       "path": "src/learning/stunde_null_information_v1.py",
@@ -9645,6 +9655,11 @@
       "path": "tests/learning/test_stunde_null_governance_v1.py",
       "before_sha256": null,
       "sha256": "9a8924cd1e20415d013d0799efd46a3ad1b721d0b67736d3a772ca2e13c5f8ac"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_handoff_v1.py",
+      "before_sha256": null,
+      "sha256": "752c54061afb0e4e54a6d942b9458cf94e7a9504be4c18f76dfd3a22c0906142"
     },
     {
       "path": "tests/learning/test_stunde_null_information_v1.py",

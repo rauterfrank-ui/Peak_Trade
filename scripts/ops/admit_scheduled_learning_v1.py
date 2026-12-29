@@ -370,7 +370,78 @@ def _consume(run, slot, row, item, root, prepared, *, research=False, lease=None
     )
 
 
-def _slot(run, slot, row, *, research=False):
+def _handoff_guard(ticket):
+    from dataclasses import replace
+    from src.learning import stunde_null_handoff_v1 as bridge
+
+    def stop():
+        for path in (BASE, STORE):
+            if (
+                path.resolve() != path
+                or not path.is_dir()
+                or path.is_relative_to(Path.home() / ".local/state/peak_trade")
+                or (path / "PAUSE").exists()
+                or (path / "PAUSE").is_symlink()
+            ):
+                return True
+        return ticket["handoff"].veto()
+
+    guarded = replace(ticket["handoff"], veto=stop)
+    bridge._guard(guarded)
+    return guarded
+
+
+def _handoff_step(run, slot, row, item, root, prepared, lease, ticket):
+    from src.learning import stunde_null_handoff_v1 as bridge
+
+    handoff = _handoff_guard(ticket)
+    binding = read_v1(review._regular(root / "admitted.json"))["binding"]
+    require(
+        binding["review_key"] == item["review_key"]
+        and binding["slot"] == slot
+        and binding["session"] == run.session(slot)
+        and binding["native"] == row["native"]
+        and binding["instrument"] == row["instrument"],
+        "HANDOFF_CASE",
+    )
+    results = []
+
+    def submit(event):
+        bridge._guard(handoff)
+        require(not results, "HANDOFF_DUPLICATE")
+        result = _consume(
+            run, slot, row, item, root, prepared, research=True, lease=lease, candidate=event
+        )
+        results.append(result)
+        return result["research_decision"]["candidate_shadow"]
+
+    state = bridge.scheduled(run, root, submit, **dict(ticket, handoff=handoff))
+    bridge._guard(handoff)
+    if not results:
+        # No admission event is needed to wait or collect the second tape.
+        return dict(status="OFFLINE_HANDOFF", research_decision=dict(candidate_handoff=state))
+    results[0]["research_decision"]["candidate_handoff"] = state
+    return results[0]
+
+
+def drive_offline_candidate(run, slot, row, ticket, *, wait):
+    """Drive exactly one prepared offline copy. No service or CLI entry point."""
+    from src.learning import stunde_null_handoff_v1 as bridge
+
+    handoff = _handoff_guard(ticket)
+    require(slot in (1, 2, 4, 5), "HANDOFF_SLOT")
+    (item,) = row["episodes"] if slot in (2, 5) else [row]
+    while True:
+        (result,) = _slot(run, slot, row, research=True, handoffs={item["review_key"]: ticket})
+        state = result.get("research_decision", {}).get("candidate_handoff")
+        if not state or not bridge._continue(handoff, state, wait):
+            return result
+
+
+def _slot(run, slot, row, *, research=False, handoffs=None):
+    if handoffs is not None:
+        require(research and len(handoffs) == 1 and slot in (1, 2, 4, 5), "HANDOFF_RESEARCH_ONLY")
+        _handoff_guard(next(iter(handoffs.values())))
     if row["status"] not in ("O4_PENDING", "O4_DUE_UNVERIFIED", "CLOSED_EPISODES_FOR_REVIEW"):
         return [dict(status=row["status"], reason=row.get("reason"))]
     require(
@@ -386,6 +457,7 @@ def _slot(run, slot, row, *, research=False):
         try:
             if research:
                 key = item["review_key"]
+                require(handoffs is None or key in handoffs, "HANDOFF_KEY")
                 require(re.fullmatch("[0-9a-f]{64}", key), "INVALID_MEASUREMENT")
                 original = STORE / run.session(slot) / key
                 require(original.resolve() == original, "UNBOUND_LEARNING_ROOT")
@@ -429,9 +501,16 @@ def _slot(run, slot, row, *, research=False):
                     prepared = _shadow(run, slot, row, session, root)
                 else:
                     prepared = _paper(run, slot, row, item, session, root)
-                results.append(
-                    _consume(run, slot, row, item, root, prepared, research=research, lease=lease)
-                )
+                if handoffs is not None:
+                    results.append(
+                        _handoff_step(run, slot, row, item, root, prepared, lease, handoffs[key])
+                    )
+                else:
+                    results.append(
+                        _consume(
+                            run, slot, row, item, root, prepared, research=research, lease=lease
+                        )
+                    )
         except Exception as exc:
             results.append(dict(status="BLOCKED", reason=host.reason(exc)))
     return results
@@ -652,6 +731,9 @@ def _finished(key, rows, *, research):
         from src.experiments.scheduled_research_decision_v1 import AWAITING
 
         decision = row.get("research_decision", {})
+        if "candidate_handoff" in decision:
+            # The separate copy never qualifies as a scheduled-run cache entry.
+            return False
         if any(t["status"] == AWAITING for t in decision.get("trials", ())):
             receipt = decision.get("candidate_shadow") or {}
             result = receipt.get("result") or {}
