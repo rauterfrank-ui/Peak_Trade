@@ -7,6 +7,10 @@ import subprocess
 
 import pytest
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
+)
+
 from src.experiments.canonical_advanced_search_v1 import (
     STATUS_ALREADY_MEASURED,
     build_canonical_advanced_search_v1,
@@ -58,6 +62,7 @@ def _proposed(search):
     return candidate
 
 
+@offline_test_intake_v1("SHADOW")
 def test_reopened_measured_history_changes_next_native_trial(measured_session, tmp_path):
     provider, request, archive, seen = _isolated(measured_session, tmp_path, gap=0.01)
     first = _step(provider, request, archive)
@@ -116,7 +121,11 @@ import sys
 from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
 from src.experiments.canonical_advanced_search_v1 import canonical_record_payload_v1
 archive = NativeResearchExecutionArchiveV1(sys.argv[1])
-first, later = [archive.get(key).next_meta_input for key in sys.argv[2:]]
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
+)
+with offline_test_intake_v1("SHADOW"):
+    first, later = [archive.get(key).next_meta_input for key in sys.argv[2:]]
 assert later.search_record["input_lineage"]["archived_experiment_artifacts"] == {
     first.research_loop_record["selected_experiment_id"]: sys.argv[2]
 }
@@ -154,6 +163,7 @@ print(json.dumps(canonical_record_payload_v1(later.search_record), sort_keys=Tru
     assert read_v1(proof_path) == proof
 
 
+@offline_test_intake_v1("SHADOW")
 def test_measured_failure_retains_its_search_disposition(measured_session, tmp_path):
     provider, request, archive, seen = _isolated(measured_session, tmp_path)
     first = _step(provider, request, archive)

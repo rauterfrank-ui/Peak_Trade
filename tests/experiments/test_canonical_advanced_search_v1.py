@@ -17,9 +17,7 @@ from src.experiments.canonical_advanced_search_v1 import (
     ADVANCED_SEARCH_AUTHORITY,
     ADVANCED_SEARCH_PRESENT,
     AUTONOMOUS_PROMOTION,
-    AdvancedSearchValidationError,
     BEST_SHARPE_IS_NOT_AUTO_WINNER,
-    CanonicalAdvancedSearchRequestV1,
     PHASE_13_STARTED,
     PROMOTION_AUTHORITY,
     SEARCH_CAN_PROMOTE,
@@ -31,6 +29,8 @@ from src.experiments.canonical_advanced_search_v1 import (
     STATUS_PROPOSED,
     STATUS_REJECTED_DUPLICATE_WITHOUT_RETEST,
     SUPPORTED_SEARCH_METHODS,
+    AdvancedSearchValidationError,
+    CanonicalAdvancedSearchRequestV1,
     SearchAxisV1,
     SearchSpaceV1,
     build_canonical_advanced_search_v1,
@@ -40,8 +40,8 @@ from src.experiments.canonical_advanced_search_v1 import (
     validate_canonical_advanced_search_v1,
 )
 from src.experiments.canonical_experiment_identity_v1 import (
-    CanonicalExperimentIdentityRequestV1,
     WORKING_TREE_CLEAN,
+    CanonicalExperimentIdentityRequestV1,
     build_canonical_experiment_identity_v1,
 )
 from src.experiments.canonical_experiment_memory_v1 import derive_experiment_id_v1
@@ -52,14 +52,19 @@ from src.experiments.canonical_failure_memory_v1 import (
 from src.experiments.canonical_meta_learning_v1 import (
     META_LEARNING_AUTHORITY,
     PROPOSAL_PRIORITIZE_RESEARCH,
-    PROMOTION_AUTHORITY as META_PROMOTION_AUTHORITY,
     QUESTION_STRATEGY_FAMILY_OOS_SURVIVAL,
 )
+from src.experiments.canonical_meta_learning_v1 import (
+    PROMOTION_AUTHORITY as META_PROMOTION_AUTHORITY,
+)
 from src.experiments.canonical_reality_gap_store_v1 import (
-    CanonicalRealityGapRecordRequestV1,
     OBSERVED_SURFACE_SHADOW,
+    CanonicalRealityGapRecordRequestV1,
     RealityGapDimensionV1,
     build_canonical_reality_gap_record_v1,
+)
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
 )
 from src.meta.learning_loop.contract_safety_v1 import deterministic_json_dumps
 
@@ -178,12 +183,17 @@ def _failure(
     )
 
 
-def _gap(identity: Mapping[str, Any], *, created_at: str = _EVIDENCE_AT) -> Mapping[str, Any]:
+def _gap(
+    identity: Mapping[str, Any],
+    *,
+    created_at: str = _EVIDENCE_AT,
+    surface: str = OBSERVED_SURFACE_SHADOW,
+) -> Mapping[str, Any]:
     experiment_id = derive_experiment_id_v1(str(identity["identity_digest"]))
     return build_canonical_reality_gap_record_v1(
         CanonicalRealityGapRecordRequestV1(
             experiment_identity=identity,
-            observed_surface=OBSERVED_SURFACE_SHADOW,
+            observed_surface=surface,
             metric_definitions="canonical_robustness_metrics_v1",
             threshold_policy_digest=_digest("threshold-policy"),
             gap_dimensions=(
@@ -240,6 +250,7 @@ def _request(**overrides: Any) -> CanonicalAdvancedSearchRequestV1:
         ("2026-08-18T14:00:01Z", True),
     ],
 )
+@offline_test_intake_v1("SHADOW")
 def test_search_memory_evidence_must_be_known_before_candidate_choice(
     monkeypatch, record_kind, evidence_at, future
 ):
@@ -442,6 +453,7 @@ def test_budget_excludes_without_silent_omission() -> None:
     )
 
 
+@offline_test_intake_v1("SHADOW")
 def test_reality_gap_signal_deprioritizes_matching_region() -> None:
     gap_identity = _identity(strategy_params={"fast": 10, "slow": 100})
     record = build_canonical_advanced_search_v1(_request(reality_gap_records=(_gap(gap_identity),)))
@@ -599,3 +611,30 @@ def test_phase_1_to_11_authority_invariants_remain_fail_closed() -> None:
     assert META_LEARNING_HAS_RUNTIME_AUTHORITY is False
     assert META_LEARNING_CAN_PROMOTE is False
     assert PHASE_12_STARTED is False
+
+
+@pytest.mark.parametrize("surface", ["TESTNET", "SHADOW", "PAPER_EXCHANGE"])
+def test_direct_gap_requires_matching_archive_even_on_replay(surface, monkeypatch):
+    from src.experiments import canonical_advanced_search_v1 as owner
+
+    identity = _identity(strategy_params={"fast": 10, "slow": 100})
+    with offline_test_intake_v1(surface):
+        gap = _gap(identity, surface=surface)
+        request = _request(reality_gap_records=(gap,))
+        record = build_canonical_advanced_search_v1(request)
+        validate_canonical_advanced_search_v1(record, require_replay=True)
+        assert record["search_evidence"]["deprioritized_known_failure_count"] == 1
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unadmitted archive reached the search")
+
+    monkeypatch.setattr(owner, "_evaluate_combination", forbidden)
+    with pytest.raises(AdvancedSearchValidationError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        build_canonical_advanced_search_v1(request)
+    with pytest.raises(AdvancedSearchValidationError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        validate_canonical_advanced_search_v1(record, require_replay=True)
+    other = "TESTNET" if surface != "TESTNET" else "SHADOW"
+    with offline_test_intake_v1(other):
+        valid = _gap(identity, surface=other)
+        with pytest.raises(AdvancedSearchValidationError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+            build_canonical_advanced_search_v1(_request(reality_gap_records=(valid, gap)))
