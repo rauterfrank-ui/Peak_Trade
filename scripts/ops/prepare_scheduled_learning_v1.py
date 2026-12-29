@@ -184,10 +184,17 @@ def _binding(base, run, slot, row, deadline, approval):
         "CAPTURE_NOT_BOUND",
     )
     source = cfg["n5_source"]
-    paths = (capture / "topology", capture / "ranking", capture / f"cap21-{generation['round']}")
+    if "schedule_task" in binding:
+        from src.learning.stunde_null_schedule_receiver_v1 import checked_projection
+
+        topology, selection = checked_projection(base, run, slot, binding, generation, first_start)
+    else:
+        topology = capture / "topology"
+        selection = generation["selections"][cfg["lane"]]
+    paths = (topology, capture / "ranking", capture / f"cap21-{generation['round']}")
     require(
         source["repository_sha"] == run.sha
-        and source["selection_digest"] == generation["selections"][cfg["lane"]]
+        and source["selection_digest"] == selection
         and all(
             path.is_dir() and path.resolve() == path and str(path) == source[key]
             for path, key in zip(

@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "cf2bbeb0f50e8909fb120fc5788e685456d8a559c73871381b7a94d92dbfb3c1"
+      "sha256": "5e015dd28897cefac0176b869af313dbcb8cc85cb66e565f03f4a46968ce9f12"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2409,7 +2409,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
       "before_sha256": null,
-      "sha256": "e548331802b4c7cfdd8d6a4de76ecba1359a9391801a20d39df795d8a27bce39"
+      "sha256": "ba7606fcbb5af2f0c4f38339cb7701273012ea5bba7915d60bf96f45b991e8f2"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule.md",
@@ -3699,7 +3699,7 @@
     {
       "path": "scripts/ops/prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "e240f71742198d9e81d0dda495b79f6b9732e9e1f5869bb05e3ca73d6230b965"
+      "sha256": "46fd588c16b36b3a0d5a22f10ae2c1e00e40ff2a65f5a3409bf67a1488ce2898"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
@@ -5960,6 +5960,11 @@
       "path": "src/learning/stunde_null_schedule_cycle_v1.py",
       "before_sha256": null,
       "sha256": "83e68f513e1e57ac3da1139496f423e5b2966e59e0f33a3538bc849586ee26c3"
+    },
+    {
+      "path": "src/learning/stunde_null_schedule_receiver_v1.py",
+      "before_sha256": null,
+      "sha256": "3413dfa1c1803deca5026f56a4cc4712cc03e2c57c516b96661c9b196a8aa16b"
     },
     {
       "path": "src/learning/stunde_null_schedule_roles_v1.py",
@@ -9795,6 +9800,11 @@
       "path": "tests/learning/test_stunde_null_schedule_episode_v1.py",
       "before_sha256": null,
       "sha256": "5e8da7c40438ea1ffed1742e3f8b60adff19f0ba7e7e613660cbef49d4606e5d"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_receiver_v1.py",
+      "before_sha256": null,
+      "sha256": "6a7682e33cc23bb383be6401a2cf66db55906d40b8c3b6b31516163621001ae5"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_roles_v1.py",
