@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "dad3fc543421f362e29aad4d1aad91cba908dd546b02186293cb08da0d31db31"
+      "sha256": "96984b51dd3219e27d69710e82add80a8ae98175c73c9c69d76cd60a6c18538b"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2245,6 +2245,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Antworten.md",
       "before_sha256": null,
       "sha256": "6d1a262456396b6198a23f0ab3a134f0a4d1d9577c4167d1f6e0c7dfcae73229"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Folgefenster.md",
+      "before_sha256": null,
+      "sha256": "dc0db9f5472dc89f743f1949923a8a5e6e59aee486c3f7cd2306a744a8a7bd2f"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Marktdaten.md",
@@ -5635,6 +5640,11 @@
       "path": "src/learning/stunde_null_ranking_v1.py",
       "before_sha256": null,
       "sha256": "d241c15ab08b49bb64f6277060129803014f45ab0e1b717619a9122744e3783a"
+    },
+    {
+      "path": "src/learning/stunde_null_readers_v1.py",
+      "before_sha256": null,
+      "sha256": "55928c2baf987294b2a4ba5782878f7de2d1206b4c566af1e0031ca71d8ba587"
     },
     {
       "path": "src/learning/stunde_null_recovery_v1.py",
@@ -9290,6 +9300,11 @@
       "path": "tests/learning/test_stunde_null_ranking_v1.py",
       "before_sha256": null,
       "sha256": "063587da14a6cac86b6534afa1d0bf3ce39cb807d1f4d24dec39ca2947f07d58"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_readers_v1.py",
+      "before_sha256": null,
+      "sha256": "0e6794a9cf597749aacf6597e30a7c2a6351ece36a17540a095f544f27ec49b8"
     },
     {
       "path": "tests/learning/test_stunde_null_recovery_v1.py",
