@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "2b23dfc9c732cc209bd76ee97d2bc9830dc6f87f9aa5cdad72cdaf289d0a5eac"
+      "sha256": "973e57b5e33c863a0a30487554e11ae25b40c8e72cae3719dc025dcb2f5ecca6"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2290,6 +2290,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Marktdaten.md",
       "before_sha256": null,
       "sha256": "d656a573f4467fe02328842fdd741ddb9194df922769d7a1c5b439721278114c"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Modellwirkung.md",
+      "before_sha256": null,
+      "sha256": "9e446bcde19268ff651aa88ab7349fae6726538c8bae30fc005bccccd8bdc3a5"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Prognoseziel.md",
@@ -5715,6 +5720,11 @@
       "path": "src/learning/stunde_null_market_v1.py",
       "before_sha256": null,
       "sha256": "91306bd964588efcada3df3894f0ac74672f66a946d4c1a84e2dd271efec63a0"
+    },
+    {
+      "path": "src/learning/stunde_null_ols_v1.py",
+      "before_sha256": null,
+      "sha256": "02763a931152548d8cccfdcb6b82686e8d69ab1c12d75c5c010566c04db64d18"
     },
     {
       "path": "src/learning/stunde_null_protection_v1.py",
@@ -9425,6 +9435,11 @@
       "path": "tests/learning/test_stunde_null_market_v1.py",
       "before_sha256": null,
       "sha256": "ea009b5e8aad3255ab2cdbbf00fabc2587290348ed2cf008df708958d5c8803f"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_ols_v1.py",
+      "before_sha256": null,
+      "sha256": "420bef9b50e0246cd8af15fa01d351e825777f493377c637258eddb5609d710d"
     },
     {
       "path": "tests/learning/test_stunde_null_protection_v1.py",
