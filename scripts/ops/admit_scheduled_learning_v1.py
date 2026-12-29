@@ -237,11 +237,22 @@ def _paper(run, slot, row, item, session, root):
 
 
 @accounting_decimal_context_v1()
-def _consume(run, slot, row, item, root, prepared, *, research=False, lease=None):
+def _consume(run, slot, row, item, root, prepared, *, research=False, lease=None, candidate=None):
+    require(candidate is None or research, "SHADOW_RESEARCH_REQUIRED")
     if research and lease is None:
         with ExitStack() as owner:
             owner.enter_context(exclusive_v1(root / ".lock"))
-            return _consume(run, slot, row, item, root, prepared, research=True, lease=owner)
+            return _consume(
+                run,
+                slot,
+                row,
+                item,
+                root,
+                prepared,
+                research=True,
+                lease=owner,
+                candidate=candidate,
+            )
     outcome, digest, source, handoff = prepared
     p = outcome["outcome_evidence_provenance"]
     ref = item["opening_decision"] if slot in (2, 5) else row["decision_ref"]
@@ -335,6 +346,15 @@ def _consume(run, slot, row, item, root, prepared, *, research=False, lease=None
         selected = _scheduled_research_binding.set((p["instrument_id"], evidence["content_hash"]))
         try:
             with exclusive_v1(root / ".research.lock"):
+                if candidate is not None:
+                    return continue_admission(
+                        run,
+                        root,
+                        packet,
+                        result,
+                        lease=lease,
+                        shadow_event={"candidate": candidate},
+                    )
                 return continue_admission(run, root, packet, result, lease=lease)
         finally:
             _scheduled_research_binding.reset(selected)
@@ -628,6 +648,25 @@ def _finished(key, rows, *, research):
             or row.get("economics_study", {}).get("status") != "OFFLINE_VERIFIED"
         ):
             return False
+        # A completed parent does not satisfy its prospective candidate duty.
+        from src.experiments.scheduled_research_decision_v1 import AWAITING
+
+        decision = row.get("research_decision", {})
+        if any(t["status"] == AWAITING for t in decision.get("trials", ())):
+            receipt = decision.get("candidate_shadow") or {}
+            result = receipt.get("result") or {}
+            if (
+                receipt.get("status") != "VERIFIED"
+                or not receipt.get("plan")
+                or result.get("plan") != receipt["plan"]
+                or not result.get("candidate_shadow_evidence")
+                or result.get("experiment")
+                not in {
+                    t.get("experiment_id") for t in decision["trials"] if t["status"] == AWAITING
+                }
+                or not result.get("experiment")
+            ):
+                return False
         # Both the sibling cache and the completed-run cache use this gate.
         # Before calibration there may be no late-review marker to wake either.
         if key in ("1", "4") and row.get("prospective", {}).get("retry_pending"):

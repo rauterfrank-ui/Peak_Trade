@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "760cea3508ca7a765102e510b2142fb5062e86146bf904dc36b2430c694f25fe"
+      "sha256": "304030e261d8dc3ea8e3b8a15917d2d5c83dc63f04a429ddf57c8f6f16709ecf"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2285,6 +2285,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Informationsvergleich.md",
       "before_sha256": null,
       "sha256": "51af28c53a5e1739245224c279f20d023600115a2a9f46da43ea9f4043fb7197"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Kandidatenauftrag.md",
+      "before_sha256": null,
+      "sha256": "8a166decdf82a33f9f898b2f8b9e33e0213d68caba1ac67df4f3aff0baf93cac"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Kapitalbindung.md",
@@ -2624,7 +2629,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "243061cd070eecba6ff1abd2feb5344d4fba36622fdafde6398ecb326fe71d77"
+      "sha256": "1e23bdfa593d9c5c26ccb2681ce4169a8d0c5bd05418b5dc0efc30d314fa7fee"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -3954,7 +3959,7 @@
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "b2fdf955b43c56ecf1e031c44b80b25e01bab2b16c48d20aa50b09aede18ce70"
+      "sha256": "3e0b3df5e8234c6fd3acded16c32fcc668bfc3250650a1e4acfb681460edd469"
     },
     {
       "path": "scripts/ops/scheduled_market_feedback_v1.py",
@@ -5730,6 +5735,11 @@
       "path": "src/learning/stunde_null_attribution_v1.py",
       "before_sha256": null,
       "sha256": "b8f0e0dff88f40dc6427715a5d22428702e3c558e00d0c12f4c4e13fbc72e6ec"
+    },
+    {
+      "path": "src/learning/stunde_null_candidate_v1.py",
+      "before_sha256": null,
+      "sha256": "bf8f37e389d7221a5b585b4242bd127d7f4a5b3537996a11a521abd79577708b"
     },
     {
       "path": "src/learning/stunde_null_capital_v1.py",
@@ -9485,6 +9495,11 @@
       "path": "tests/learning/test_stunde_null_attribution_v1.py",
       "before_sha256": null,
       "sha256": "ec57e034a385571bf1208e2bd1eb28a9b8e381a4b69dcbb918ba164efa537ead"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_candidate_v1.py",
+      "before_sha256": null,
+      "sha256": "d523737f4348c1aac14ae481fef745e0dc16c13c66e1675b5130740aa4e1befe"
     },
     {
       "path": "tests/learning/test_stunde_null_capital_v1.py",

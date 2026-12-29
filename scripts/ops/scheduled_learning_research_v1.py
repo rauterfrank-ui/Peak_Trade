@@ -594,14 +594,7 @@ def _research(
 
     decision = research_decision(work, chain, timing)
     _publish_checked(work, packet, work / "chain.json", chain, scheduled_session, pins)
-    from src.experiments.scheduled_candidate_shadow_v1 import advance
-
-    if scheduled_session:
-        followup = advance(work, chain, **(shadow_event or {}))
-        if followup is not None:
-            decision["candidate_shadow"] = followup
-    else:
-        require(shadow_event is None, "SHADOW_HISTORICAL")
+    _candidate_return(run, work, packet, chain, decision, scheduled_session, shadow_event)
     return dict(
         status="RESEARCH_VERIFIED",
         research_decision=decision,
@@ -612,3 +605,25 @@ def _research(
         follow_up=chain["follow_up_status"],
         authority="NONE",
     )
+
+
+def _candidate_return(run, work, packet, chain, decision, scheduled_session, shadow_event):
+    """Only an explicitly supplied first mandate may enter the 09a path."""
+    from src.experiments.scheduled_candidate_shadow_v1 import advance
+
+    if not scheduled_session:
+        require(shadow_event is None, "SHADOW_HISTORICAL")
+        return
+    if shadow_event is not None and "candidate" in shadow_event:
+        from src.learning.stunde_null_candidate_v1 import dispatch
+
+        require(set(shadow_event) == {"candidate"}, "SHADOW_FIRST_ONLY")
+        followup = dispatch(run, work, packet, chain, shadow_event["candidate"])
+    else:
+        if shadow_event is not None and shadow_event.get("instruction") is not None:
+            require(
+                core._safe(work, "candidate-shadow/plan.json").is_file(), "SHADOW_FIRST_MANDATE"
+            )
+        followup = advance(work, chain, **(shadow_event or {}))
+    if followup is not None:
+        decision["candidate_shadow"] = followup
