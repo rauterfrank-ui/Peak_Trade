@@ -13,6 +13,7 @@ def _pending(result):
     return result["status"] in {
         "WAIT_SIGNAL",
         "WAIT_EPISODE",
+        "WAIT_ROLES",
         "WAIT_JOURNAL",
         "O4_PENDING",
         "WAITING_FOR_EVALUATION",

@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from src.learning import stunde_null_schedule_v1 as schedule
+from src.learning import stunde_null_schedule_roles_v1 as roles
 
 h = schedule.bridge
 NS = schedule.master.replies.NS
@@ -16,7 +17,7 @@ class Readers:
     """External owners supply facts, never a replacement for the learning pipeline."""
 
     get: Callable
-    episode: Callable
+    episode: Callable | roles.FiveRoles
     review: Callable
     observe: Callable
     veto: Callable
@@ -34,7 +35,7 @@ class JournalEpisode:
     approval: object
     veto: Callable
 
-    def __call__(self, run, slot):
+    def public_bundle(self, run):
         from src.learning import stunde_null_slot3_public_v1 as public
 
         intake = schedule._guard(self.veto)
@@ -53,6 +54,21 @@ class JournalEpisode:
                 ),
                 "PUBLIC_COPY",
             )
+        bundle = public.study_roles(
+            public_root,
+            run,
+            self.plan,
+            plan_pin=self.plan_pin,
+            mode="LEARNING",
+            cutoff_ns=h._now().value,
+            receipt_pin=self.receipt_pin,
+        )
+        schedule._guard(self.veto)
+        return bundle
+
+    def __call__(self, run, slot):
+        intake = schedule._guard(self.veto)
+        base, _ = intake._research_paths()
         if schedule._receiver(intake).job(run, slot)["state"] != "RETURNED":
             return None
         report = intake.review.prepare(base, run.sha, self.approval, run)
@@ -66,16 +82,7 @@ class JournalEpisode:
             and row["status"] in ("O4_PENDING", "O4_DUE_UNVERIFIED", "CLOSED_EPISODES_FOR_REVIEW"),
             "SLOT_REVIEW",
         )
-        bundle = public.study_roles(
-            public_root,
-            run,
-            self.plan,
-            plan_pin=self.plan_pin,
-            mode="LEARNING",
-            cutoff_ns=h._now().value,
-            receipt_pin=self.receipt_pin,
-        )
-        schedule._guard(self.veto)
+        bundle = self.public_bundle(run)
         return row, bundle, bundle["sha256"]
 
 
@@ -144,10 +151,12 @@ def _receipt(db, run, slot):
     )
 
 
-def _proof(source, receipt, bundle, bundle_pin, as_of):
+def _proof(source, receipts, bundle, bundle_pin, as_of, cohort):
     data = schedule.read(source["evidence"], source["trusted"])
     obs = schedule.read(data["observations"], data["observations"]["sha256"])
-    data["observations"] = schedule.sealed(dict(obs, receipts=[receipt], as_of=as_of))
+    data["observations"] = schedule.sealed(dict(obs, receipts=receipts, as_of=as_of))
+    if cohort:
+        data["role_returns"] = cohort["complete"]
     evidence = schedule.sealed(dict(data, bundle=bundle))
     return dict(source, evidence=evidence, trusted=evidence["sha256"], bundle_pin=bundle_pin)
 
@@ -204,7 +213,18 @@ def _step(design, design_pin, signal, readers):
     run, _, _, _ = schedule._signal(design, design_pin, signal["proof"])
     slot = d["slot"]
     db = schedule._receiver(intake)
-    response = readers.episode(run, slot)
+    group = readers.episode
+    cohort = None
+    if isinstance(group, roles.FiveRoles):
+        schedule._check(type(group.source) is JournalEpisode, "PUBLIC_OWNER")
+        intake._require_current_receiver(run.sha)
+        cohort = roles.collect(group, run, design, signal, db, readers.veto, _receipt)
+        if cohort["status"] != "ROLES_RECEIVED":
+            return cohort
+        response = cohort["row"], cohort["bundle"], cohort["bundle"]["sha256"]
+    else:
+        schedule._check(not h._safe(db.root, f"s4-roles/{run.id}").exists(), "ROLE_DOWNGRADE")
+        response = group(run, slot)
     schedule._guard(readers.veto)
     receipt = _receipt(db, run, slot)
     if receipt is None:
@@ -216,8 +236,19 @@ def _step(design, design_pin, signal, readers):
     decision = schedule.master.candidate._ns(item["decision_at"])
     if receipt["last_ns"] > (h._now().value // NS) * NS:
         return _result("WAIT_JOURNAL", run=run.id, slot=slot)
-    proof = _proof(signal["proof"], receipt, bundle, bundle_pin, h._now().value // NS)
+    receipts = cohort["receipts"] if cohort else [receipt]
+    proof = _proof(signal["proof"], receipts, bundle, bundle_pin, h._now().value // NS, cohort)
     _, delivery, _, _ = schedule._signal(design, design_pin, proof)
+    if cohort:
+        observed = {
+            r["slot"]: r["receipt"]
+            for r in delivery["body"]["rows"]
+            if r["term"] == signal["receipt"]["body"]["term"] and r["status"] == "OBSERVED"
+        }
+        schedule._check(
+            observed == {r["slot"]: r for r in receipts} and observed[slot] == receipt,
+            "ROLE_DELIVERY",
+        )
     (entry,) = [
         r
         for r in delivery["body"]["rows"]
@@ -259,6 +290,8 @@ def _step(design, design_pin, signal, readers):
         journal=receipt["evidence"],
         authority="NONE",
     )
+    if cohort:
+        binding["roles"] = schedule.dg(cohort["complete"])
     schedule.publish_v1(claim, binding)
     schedule._check(schedule.read_v1(claim) == binding, "EPISODE_CHANGED")
     if not h._safe(root, "admitted.json").exists():
@@ -290,7 +323,7 @@ def _step(design, design_pin, signal, readers):
     if end > now * NS:
         return _result("WAIT_READBACK", end_ns=end)
     cutoff = schedule.read_v1(cursor)["as_of"] if cursor.exists() else now
-    args["proof"] = _proof(signal["proof"], receipt, bundle, bundle_pin, cutoff)
+    args["proof"] = _proof(signal["proof"], receipts, bundle, bundle_pin, cutoff, cohort)
     back = schedule.readback(row, **args)
     schedule._check(back["realization"] == resolved, "REALIZATION_CHANGED")
     record = dict(
@@ -313,6 +346,8 @@ def _step(design, design_pin, signal, readers):
     def confirm():
         schedule._guard(readers.veto)
         intake._require_current_receiver(run.sha)
+        if cohort:
+            roles.confirm(cohort, db, run, _receipt)
         schedule._check(
             _receipt(db, run, slot) == receipt and schedule.read_v1(claim) == binding,
             "JOURNAL_CHANGED",
@@ -363,6 +398,11 @@ def _step(design, design_pin, signal, readers):
         measurement=schedule.dg(state["measurement"]),
         **h.LIMITS,
     )
+    if cohort:
+        rebuilt = roles.collect(group, run, design, signal, db, readers.veto, _receipt)
+        schedule._check(rebuilt == cohort, "ROLE_REPLAY")
+        confirm()
+        final["roles"] = binding["roles"]
     path = h._safe(work, "s4-schedule/cycle.json")
     schedule._guard(readers.veto)
     schedule.publish_v1(path, final)

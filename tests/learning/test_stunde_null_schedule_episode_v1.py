@@ -66,3 +66,81 @@ def test_separate_public_owner(five, monkeypatch):
         (receiver / "PAUSE").touch()
         with pytest.raises(ValueError, match="COPY_STOP"):
             episode(c.run, 5)
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_public_dispatch_before_four_decisions(five, monkeypatch):
+    """07a publishes an actual synthetic receipt. No caller injects a roles bundle."""
+    c = five
+    monkeypatch.setattr(journal.Journal, "enqueue", enqueue)
+    receiver = c.base.parent / "copy"
+    store = c.base.parent / "copy-learning"
+    receiver.mkdir()
+    store.mkdir()
+    db = journal.Journal(receiver / "receiver")
+    journal.time.now = source.NOW - 1
+    db.initialize(journal.RECEIVER_MAX_AGE_S)
+    journal.time.now = source.NOW + 1
+    db.enqueue(c.run, requested=[1, 2, 4, 5])
+    plan = source.freeze(c, source.plan(c))
+    receipt = source.ready(c)
+    monkeypatch.setattr(cycle.h, "_now", lambda: pd.Timestamp(c.clock.time_ns(), tz="UTC"))
+
+    def veto():
+        return False
+
+    endpoint = cycle.JournalEpisode(c.base, plan, plan["sha256"], receipt, object(), veto)
+    tasks = {}
+
+    def accept(task):
+        slot = task["body"]["view"]["slot"]
+        assert slot not in tasks
+        tasks[slot] = task
+        return task["sha256"]
+
+    transport = cycle.roles.FiveRoles(endpoint, accept, lambda task: pytest.fail("early return"))
+    design = cycle.schedule.sealed(
+        dict(
+            slot=5,
+            instrument=c.scope["instrument"],
+            native=c.scope["native"],
+            criteria=dict(comparison=plan["body"]["comparison"]),
+        )
+    )
+    signal = dict(receipt=cycle.schedule.sealed(dict(received_ns=c.run.created * 10**9)))
+    with cycle.schedule.offline_copy(receiver, store):
+
+        def collect():
+            return cycle.roles.collect(transport, c.run, design, signal, db, veto, cycle._receipt)
+
+        assert collect()["status"] == "WAIT_ROLES"
+        assert sorted(tasks) == [1, 2, 4, 5]
+        for k, task in tasks.items():
+            body = task["body"]
+            assert body["public_receipt"] == receipt and body["public"]["slot"] == 3
+            assert body["view"]["session"] == c.run.session(k)
+            assert body["question"]["scope"] == plan["body"]["scope"]
+            db.change(c.run, k, "QUEUED", "PREPARING")
+            cfg = dict(
+                session_id=c.run.session(k),
+                lane=f"LANE_{k}",
+                surface=journal.SURFACES[k],
+                authority="NONE",
+                canonical_instrument_id=c.scope["instrument"],
+                native_instrument_id=c.scope["native"],
+            )
+            with pytest.raises(ValueError, match="ROLE_BINDING"):
+                cycle.roles.bind_task(
+                    task, c.run, k, dict(config=dict(cfg, native_instrument_id="OTHER")), veto=veto
+                )
+            with pytest.raises(ValueError, match="ROLE_BINDING"):
+                cycle.roles.bind_task(
+                    tasks[1 if k != 1 else 4], c.run, k, dict(config=cfg), veto=veto
+                )
+            bound = cycle.roles.bind_task(task, c.run, k, dict(config=cfg), veto=veto)
+            assert bound["schedule_task"] == task["sha256"]
+        assert collect()["pending"] == dict.fromkeys(tasks, "PREPARING")
+        assert db.plan(c.run)["state"] == "NOT_REQUESTED"
+        (c.base / "PAUSE").touch()
+        with pytest.raises(ValueError):
+            collect()
