@@ -299,6 +299,18 @@ def collect(group, run, design, signal, db, veto, receipt_for):
         policy="FIRST_DECISION_THEN_REVIEW_KEY",
         authority="NONE",
     )
+    if "public_link" in signal:
+        # Bind every role and its eventual return to the same calendar handoff.
+        pin = signal["public_link"]["sha256"]
+        link = s.read(signal["public_link"], pin)
+        _check(
+            link["bundle"] == dispatch["bundle"]
+            and link["plan"] == shared["plan"]
+            and link["receipt"] == dispatch["public_receipt"]
+            and link["cutoff_ns"] <= link["linked_ns"] <= issued,
+            "PUBLIC_HANDOFF",
+        )
+        dispatch["public_link"] = pin
     if not path.exists():
         _check(
             not root.exists() and not h._safe(db.root, f"s4-cycles/{run.id}.json").exists(),

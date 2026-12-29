@@ -12,6 +12,7 @@ def _pending(result):
         return result["job"] in {"QUEUED", "PREPARING", "STARTING"}
     return result["status"] in {
         "WAIT_SIGNAL",
+        "WAIT_PUBLIC",
         "WAIT_EPISODE",
         "WAIT_ROLES",
         "WAIT_JOURNAL",
@@ -30,7 +31,7 @@ def _follow(receiver, learning, appointment, readers, await_change, result):
         with schedule.offline_copy(receiver, learning):
             schedule._guard(readers.veto)
             path = cycle.h._safe(receiver, f"s4-calendar/{term}.json")
-            schedule._check(schedule.read_v1(path) == appointment, "APPOINTMENT_CHANGED")
+            schedule._check(cycle._appointment(path, readers) == appointment, "APPOINTMENT_CHANGED")
             if result is not None:
                 # The event consumer wakes on a real update. No guessed timer or polling.
                 before = cycle.h._now()
@@ -39,7 +40,9 @@ def _follow(receiver, learning, appointment, readers, await_change, result):
                 if changed is not True:
                     return result
                 schedule._check(cycle.h._now() > before, "NONADVANCING_CLOCK")
-                schedule._check(schedule.read_v1(path) == appointment, "APPOINTMENT_CHANGED")
+                schedule._check(
+                    cycle._appointment(path, readers) == appointment, "APPOINTMENT_CHANGED"
+                )
         previous = result
         result = cycle.run_cycle(receiver, learning, **appointment, readers=readers)
         if previous == result:
@@ -75,7 +78,7 @@ def resume_day(
     with schedule.offline_copy(receiver, learning):
         schedule._guard(readers.veto)
         path = cycle.h._safe(receiver, f"s4-calendar/{term}.json")
-        appointment = schedule.read_v1(path)
+        appointment = cycle._appointment(path, readers)
         keys = {
             "term": term,
             "design_pin": design_pin,

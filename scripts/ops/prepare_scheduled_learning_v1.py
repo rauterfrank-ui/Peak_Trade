@@ -92,7 +92,7 @@ def _read(path):
     return json.loads(_input(path).read_bytes())
 
 
-def _snapshot(queue, run):
+def _snapshot(queue, run, *, exact_attempt=False):
     """Use a read transaction only. In particular do not call sweep, change, or drive."""
     uri = _regular(queue.db).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
@@ -111,7 +111,8 @@ def _snapshot(queue, run):
             0 < owner["max_age"] <= 86400
             and owner["activated"] <= run.created <= time.time()
             and source["deadline"] == deadline
-            and 1 <= source["first_attempt"] <= run.attempt,
+            and 1 <= source["first_attempt"] <= run.attempt
+            and (not exact_attempt or source["first_attempt"] == run.attempt),
             "SCHEDULE_OR_DEADLINE_MISMATCH",
         )
         for slot, row in rows.items():

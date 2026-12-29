@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from src.learning import stunde_null_schedule_v1 as schedule
 from src.learning import stunde_null_schedule_roles_v1 as roles
@@ -13,11 +13,18 @@ NS = schedule.master.replies.NS
 
 
 @dataclass(frozen=True)
+class ScheduledPublic:
+    """Resolve (run, sealed request) to the independent Receiver or None while pending."""
+
+    resolve: Callable
+
+
+@dataclass(frozen=True)
 class Readers:
     """External owners supply facts, never a replacement for the learning pipeline."""
 
     get: Callable
-    episode: Callable | roles.FiveRoles
+    episode: Callable | roles.FiveRoles | ScheduledPublic
     review: Callable
     observe: Callable
     veto: Callable
@@ -436,6 +443,162 @@ def _step(design, design_pin, signal, readers):
     return dict(state, cycle=schedule.sealed(final))
 
 
+def _appointment(path, readers):
+    """Read either the original route or a prospectively booked public handoff."""
+    saved = schedule.read_v1(path)
+    booked = saved.pop("public_booked_ns", None)
+    deferred = isinstance(readers.episode, ScheduledPublic)
+    schedule._check((booked is not None) == deferred, "CALENDAR_ROUTE")
+    if deferred:
+        d = schedule._read(saved["design"], saved["design_pin"])
+        cal = schedule.read(saved["calendar"], saved["calendar_pin"])
+        schedule._check(
+            schedule.stamp(booked)
+            and d["frozen_ns"] <= cal["issued"] * NS <= booked < d["development_ns"]
+            and booked <= h._now().value,
+            "PUBLIC_BOOKING",
+        )
+    return saved
+
+
+def _first_events(review, db, run, received, until, slots=roles._slots):
+    """A queued row alone is not the first event consumed by 01a."""
+    rows, deadline = review._snapshot(db, run, exact_attempt=True)
+    limit = min(until, deadline, run.created + schedule.journal.RECEIVER_MAX_AGE_S) * NS
+    now = h._now().value
+    schedule._check(received <= now and received < limit, "SIGNAL_WINDOW")
+    for slot in slots:
+        events = rows[slot]["events"]
+        if events:
+            first = round(events[0]["at"] * NS)
+            schedule._check(received <= first <= now and first < limit, "FIRST_OBSERVATION")
+        else:
+            schedule._check(rows[slot]["state"] == "QUEUED" and now < limit, "MISSING_OBSERVATION")
+    return limit
+
+
+def _public_step(path, appointment, signal, readers):
+    """The public owner may arrive later. Never infer its receipt from the local files."""
+    from src.learning.stunde_null_schedule_receiver_v1 import Receiver
+
+    intake = schedule._guard(readers.veto)
+    run, _, _, d = schedule._signal(
+        appointment["design"], appointment["design_pin"], signal["proof"]
+    )
+    db = schedule._receiver(intake)
+    received = signal["receipt"]["body"]["received_ns"]
+    until = appointment["calendar"]["body"]["until"]
+    limit = _first_events(intake.review, db, run, received, until)
+    intake._require_current_receiver(run.sha)
+    root = h._safe(path.parent, appointment["term"])
+    dispatch = h._safe(db.root, f"s4-roles/{run.id}/dispatch.json")
+    request_path = h._safe(root, "request.json")
+    link_path = h._safe(root, "public.json")
+    schedule._check(
+        not (link_path.exists() or dispatch.exists()) or request_path.exists(),
+        "PUBLIC_REQUEST_LOST",
+    )
+    schedule._check(not dispatch.exists() or link_path.exists(), "PUBLIC_LINK_LOST")
+    request = dict(
+        schema="schedule_public_request.v1",
+        appointment=schedule.dg(schedule.read_v1(path)),
+        term=appointment["term"],
+        design=appointment["design_pin"],
+        calendar=appointment["calendar_pin"],
+        baseline=appointment["baseline"],
+        signal=signal["receipt"]["sha256"],
+        run=run.identity(),
+        attempt=run.attempt,
+        received_ns=received,
+        first_before_ns=limit,
+        instrument=d["instrument"],
+        native=d["native"],
+        slot=d["slot"],
+        comparison=d["criteria"]["comparison"],
+        authority="NONE",
+    )
+    roles._save(root, request_path.name, request, readers.veto)
+    worker = readers.episode.resolve(run, schedule.sealed(deepcopy(request)))
+    schedule._guard(readers.veto)
+    schedule._check(
+        _appointment(path, readers) == appointment
+        and schedule.dg(schedule.read_v1(path)) == request["appointment"]
+        and schedule.read_v1(request_path) == request,
+        "PUBLIC_REQUEST_CHANGED",
+    )
+    _first_events(intake.review, db, run, received, until)
+    if worker is None:
+        schedule._check(not link_path.exists() and not dispatch.exists(), "PUBLIC_SOURCE_LOST")
+        schedule._check(
+            h._now().value < (run.created + schedule.journal.RECEIVER_MAX_AGE_S) * NS,
+            "PUBLIC_EXPIRED",
+        )
+        return _result("WAIT_PUBLIC", run=run.id, request=schedule.sealed(request))
+    schedule._check(
+        type(worker) is Receiver and worker.run == run and type(worker.source) is JournalEpisode,
+        "PUBLIC_RECEIVER",
+    )
+    source = worker.source
+    bundle = source.public_bundle(run)
+    # The GitHub identity string does not include the attempt number.
+    public_db = schedule.journal.Journal(source.public_root / "receiver")
+    intake.review._snapshot(public_db, run, exact_attempt=True)
+    shared = bundle["body"]["shared"]["body"]
+    scope = shared["question"]["scope"]
+    plan = schedule.read(source.plan, source.plan_pin)
+    now = h._now().value
+    linked = schedule.read_v1(link_path)["linked_ns"] if link_path.exists() else now
+    schedule._check(
+        scope["run"] == run.identity()
+        and scope["revision"] == d["revision"]
+        and (scope["instrument"], scope["native"]) == (d["instrument"], d["native"])
+        and shared["comparison"] == request["comparison"]
+        and shared["plan"] == source.plan_pin
+        and shared["receipt"] == source.receipt_pin
+        and "generation" in plan
+        and schedule.stamp(linked)
+        and run.created * NS <= plan["frozen_ns"] < shared["known_ns"] < shared["cutoff_ns"]
+        and max(received, shared["cutoff_ns"]) <= linked <= now
+        and linked / NS < scope["ends"],
+        "PUBLIC_APPOINTMENT",
+    )
+    link = dict(
+        request=schedule.dg(request),
+        plan=source.plan_pin,
+        receipt=source.receipt_pin,
+        bundle=bundle["sha256"],
+        generation=scope["generation"],
+        selection=scope["selection"],
+        frozen_ns=plan["frozen_ns"],
+        known_ns=shared["known_ns"],
+        cutoff_ns=shared["cutoff_ns"],
+        linked_ns=linked,
+        authority="NONE",
+    )
+    roles._save(root, link_path.name, link, readers.veto)
+    result = _step(
+        appointment["design"],
+        appointment["design_pin"],
+        dict(signal, public_link=schedule.sealed(link)),
+        replace(readers, episode=worker.group()),
+    )
+    schedule._guard(readers.veto)
+    issued = schedule.read_v1(dispatch)
+    schedule._check(
+        issued["public_link"] == schedule.dg(link)
+        and issued["bundle"] == link["bundle"]
+        and issued["signal"] == request["signal"]
+        and issued["public_receipt"] == link["receipt"]
+        and issued["issued_ns"] >= linked
+        and schedule.read_v1(link_path) == link
+        and schedule.read_v1(request_path) == request
+        and schedule.dg(schedule.read_v1(path)) == request["appointment"],
+        "PUBLIC_DISPATCH",
+    )
+    _first_events(intake.review, db, run, received, until)
+    return result
+
+
 def run_cycle(
     receiver, learning, *, design, design_pin, calendar, calendar_pin, baseline, term, readers
 ):
@@ -444,8 +607,23 @@ def run_cycle(
         schedule._guard(readers.veto)
         design, calendar = deepcopy((design, calendar))
         d = schedule._read(design, design_pin)
+        schedule._check(schedule.pin(term), "TERM")
+        path = h._safe(receiver, f"s4-calendar/{term}.json")
+        appointment = dict(
+            design=design,
+            design_pin=design_pin,
+            calendar=calendar,
+            calendar_pin=calendar_pin,
+            baseline=baseline,
+            term=term,
+        )
+        deferred = isinstance(readers.episode, ScheduledPublic)
+        if path.exists() or deferred:
+            schedule._check(_appointment(path, readers) == appointment, "APPOINTMENT_CHANGED")
         if h._now().value < d["due"] * NS:
             return _result("WAIT_SIGNAL", due=d["due"])
+        if deferred and h._now().value >= calendar["body"]["until"] * NS:
+            schedule._check(h._safe(path.parent, f"{term}/request.json").exists(), "PUBLIC_EXPIRED")
         signal = schedule.collect(
             design,
             design_pin=design_pin,
@@ -456,6 +634,8 @@ def run_cycle(
             get=readers.get,
             veto=readers.veto,
         )
+        if deferred:
+            return _public_step(path, appointment, signal, readers)
         return _step(design, design_pin, signal, readers)
 
 
@@ -500,8 +680,13 @@ def run_day(receiver, learning, *, terms, attest, await_signal, readers):
         appointment = dict(design=design, **booking)
         path = h._safe(receiver, f"s4-calendar/{booking['term']}.json")
         schedule._guard(readers.veto)
-        schedule.publish_v1(path, appointment)
-        schedule._check(schedule.read_v1(path) == appointment, "CALENDAR_CHANGED")
+        saved = appointment
+        if isinstance(readers.episode, ScheduledPublic):
+            booked = h._now().value
+            schedule._check(now <= booked < d["development_ns"], "PUBLIC_BOOKING")
+            saved = dict(appointment, public_booked_ns=booked)
+        schedule.publish_v1(path, saved)
+        schedule._check(schedule.read_v1(path) == saved, "CALENDAR_CHANGED")
         available = await_signal(d["due"], d["revision"])
         schedule._guard(readers.veto)
         if available is not True:

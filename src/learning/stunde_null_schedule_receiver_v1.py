@@ -76,6 +76,44 @@ def _current(cfg, slot, at):
     return original
 
 
+def _calendar_origin(db, run, slot, dispatch):
+    """Check the parent chain even when a worker resumes outside the day loop."""
+
+    def original(root, name):
+        return s.read_v1(public.review._input(_safe(root, name)))
+
+    receipt = original(db.root, f"s4-receipts/{run.id}.json")
+    term = receipt["term"]
+    _check(s.pin(term) and s.dg(receipt) == dispatch["signal"], "ROLE_SIGNAL")
+    base = _safe(db.root.parent, "s4-calendar")
+    appointment = original(base, f"{term}.json")
+    request = original(base, f"{term}/request.json")
+    link = original(base, f"{term}/public.json")
+    _check(
+        dispatch["public_link"] == s.dg(link)
+        and dispatch["bundle"] == link["bundle"]
+        and dispatch["public_receipt"] == link["receipt"]
+        and dispatch["issued_ns"] >= link["linked_ns"]
+        and link["request"] == s.dg(request)
+        and request["appointment"] == s.dg(appointment)
+        and request["term"] == appointment["term"] == term
+        and request["signal"] == dispatch["signal"]
+        and request["run"] == receipt["run"] == run.identity()
+        and request["attempt"] == receipt["attempt"] == run.attempt
+        and request["received_ns"] == receipt["received_ns"],
+        "ROLE_CALENDAR",
+    )
+    limit = cycle._first_events(
+        public.review,
+        db,
+        run,
+        receipt["received_ns"],
+        appointment["calendar"]["body"]["until"],
+        (slot,),
+    )
+    _check(limit == request["first_before_ns"], "ROLE_DEADLINE")
+
+
 def _origin(db, root, run, slot, task, generation, *, create=False):
     """Derive again on read. Each view swaps only its own lane with 3."""
     body = s.read(task, task["sha256"])
@@ -95,6 +133,8 @@ def _origin(db, root, run, slot, task, generation, *, create=False):
         and scope["run"] == run.identity(),
         "ROLE_DISPATCH",
     )
+    if "public_link" in dispatch:
+        _calendar_origin(db, run, slot, dispatch)
     at = dispatch["issued_ns"] / roles._NS
     _check(scope["starts"] <= at < scope["ends"], "ROLE_WINDOW")
     pins, args = public.testnet._generation_sources(db, run, generation)
