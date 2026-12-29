@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e93ad1f6855638ad7437a61e89736effac7b381f6e228f42d329198196d9a024"
+      "sha256": "0520358c420371576d2eaff5896d51b21cb598cac68a74e8e63a6e50901b04cb"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2335,6 +2335,11 @@
       "path": "docs/ops/specs/learning_stunde_null_v1/Meta-C.md",
       "before_sha256": null,
       "sha256": "570eca50374ffd148701855fbf857e28cf97da1154026b0de7468bfe4f7e6957"
+    },
+    {
+      "path": "docs/ops/specs/learning_stunde_null_v1/Meta-D.md",
+      "before_sha256": null,
+      "sha256": "4326b5fb44634f9351e53da86ddae91d43dcadcee5ed96d73f579c7d6b195d3e"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Modellwirkung.md",
@@ -5815,6 +5820,11 @@
       "path": "src/learning/stunde_null_meta_c_v1.py",
       "before_sha256": null,
       "sha256": "8ab76a75a85b98e9846ce3a59b10476e8291c878afa2e2ff7b3d009617e191d3"
+    },
+    {
+      "path": "src/learning/stunde_null_meta_d_v1.py",
+      "before_sha256": null,
+      "sha256": "30e28361fb0f0583779d5c522f7c089b242988b9e667835a0fe127f3f12c2111"
     },
     {
       "path": "src/learning/stunde_null_ols_v1.py",
@@ -9595,6 +9605,11 @@
       "path": "tests/learning/test_stunde_null_meta_c_v1.py",
       "before_sha256": null,
       "sha256": "ab35653720dbf89f0ebd038bceb045b24cac96f0a815f787c5fe3b82198832fd"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_meta_d_v1.py",
+      "before_sha256": null,
+      "sha256": "eda699aa1c4332d380ac1b9bce35e8f4b27b437cfb4db8d7b95e12f6e494fbb3"
     },
     {
       "path": "tests/learning/test_stunde_null_ols_v1.py",
