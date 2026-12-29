@@ -8,6 +8,10 @@ import subprocess
 
 import pytest
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
+)
+
 from src.experiments.canonical_advanced_search_v1 import (
     build_canonical_advanced_search_v1,
     canonical_record_payload_v1,
@@ -160,6 +164,20 @@ def test_actual_champion_comparison_and_owner_persistence(measured_session):
     assert archive.get(result.artifact_id).evidence == result.execution.evidence
 
 
+def test_shadow_history_requires_intake_before_next_measurement(measured_session):
+    provider, request, archive, *_ = measured_session
+    seen = []
+    provider = replace(
+        provider,
+        measurement_observer=seen.append,
+        context=replace(provider.context, created_at="2026-08-18T20:00:00Z"),
+    )
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        _step(provider, replace(request, created_at="2026-08-18T19:00:00Z"), archive)
+    assert not seen
+
+
+@offline_test_intake_v1("SHADOW")
 def test_real_failure_memory_changes_next_search_before_engine(measured_session, monkeypatch):
     provider, request, archive, _, _, _, output = measured_session
     unconditioned = build_canonical_advanced_search_v1(request)

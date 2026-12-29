@@ -4,10 +4,17 @@ import pytest
 
 from scripts.ops import verify_double_play_failures_i19_v1 as audit
 from src.experiments import double_play_memory_report_v1 as memory
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
+)
 from tests.experiments import test_canonical_advanced_search_v1 as search
 from tests.ops.test_double_play_memory_report_v1 import (
     data as data,
+)
+from tests.ops.test_double_play_memory_report_v1 import (
     failure,
+)
+from tests.ops.test_double_play_memory_report_v1 import (
     registration as registration,
 )
 
@@ -69,6 +76,7 @@ def test_review_requires_distinct_evidence_and_meaningful_question(registration,
         )
 
 
+@offline_test_intake_v1("SHADOW")
 def test_four_paired_searches_keep_original_artifact_excluded():
     build = search.build_canonical_advanced_search_v1
     base = build(search._request())

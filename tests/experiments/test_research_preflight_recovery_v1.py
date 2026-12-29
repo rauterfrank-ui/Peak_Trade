@@ -7,6 +7,10 @@ import subprocess
 
 import pytest
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
+)
+
 from tests.experiments.test_canonical_native_research_session_v1 import measured_session, _step  # noqa: F401 - pytest fixture
 from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
 from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
@@ -212,6 +216,7 @@ print('RESULT='+json.dumps({'artifact':r.artifact_id,'created_at':r.execution.ne
     assert len(seen) == 1
 
 
+@offline_test_intake_v1("SHADOW")
 def test_actual_session_reuses_without_provider_and_rejects_input_drift(
     measured_session, tmp_path, monkeypatch
 ):
@@ -314,6 +319,7 @@ def test_physical_process_death_after_original_owner_write(
     )
 
 
+@offline_test_intake_v1("SHADOW")
 def test_actual_session_rejects_same_id_replication_before_engine(
     measured_session, tmp_path, monkeypatch
 ):

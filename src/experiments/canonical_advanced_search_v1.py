@@ -53,6 +53,9 @@ from src.experiments.canonical_reality_gap_store_v1 import (
     SCHEMA_VERSION as REALITY_GAP_VERSION,
     validate_canonical_reality_gap_record_v1,
 )
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.meta.learning_loop.contract_safety_v1 import (
     classify_patch_target,
     compute_content_sha256,
@@ -1273,11 +1276,13 @@ def _canonicalize_gap_records(
                 f"reality_gap_records[{index}] is not a COMPLETE Phase 7 record"
             ) from exc
         payload = _plain_mapping(item)
+        # Admission is transient. Recheck every gap on both proposal and replay.
         try:
+            require_learning_surface_v1(payload["observed_surface"])
             validate_research_evidence_known_at_v1(
                 evidence_created_at=payload["created_at"], consumer_created_at=created_at
             )
-        except MetaLearningValidationError as exc:
+        except ValueError as exc:
             raise AdvancedSearchValidationError(f"reality_gap_records[{index}]: {exc}") from exc
         _assert_signal_identity_compatible(
             template_identity,

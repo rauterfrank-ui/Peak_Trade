@@ -1,7 +1,7 @@
 """I28. Reproducible bounded search, handoff and equal-budget counterfactuals."""
 
-from dataclasses import replace
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -9,9 +9,12 @@ from scripts.ops import verify_advanced_search_i28_v1 as audit
 from src.experiments import canonical_advanced_search_v1 as search
 from src.experiments import canonical_research_result_to_meta_input_v1 as feedback
 from src.experiments.double_play_meta_loops_v1 import archived_search_view_v1
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
+)
 from tests.experiments import test_canonical_advanced_search_v1 as examples
-from tests.experiments import test_canonical_search_candidate_research_execution_v1 as execution
 from tests.experiments import test_canonical_research_result_to_meta_input_v1 as source
+from tests.experiments import test_canonical_search_candidate_research_execution_v1 as execution
 
 build = search.build_canonical_advanced_search_v1
 validate = search.validate_canonical_advanced_search_v1
@@ -135,6 +138,7 @@ def test_no_product_allocation_before_bound(monkeypatch, readback):
             build(replace(req, search_space_cardinality_limit=3))
 
 
+@offline_test_intake_v1("SHADOW")
 def test_json_round_trip_with_all_evidence_and_exclusions():
     failure = examples._failure(examples._identity(strategy_params={"fast": 15, "slow": 50}))
     gap = examples._gap(examples._identity(strategy_params={"fast": 10, "slow": 100}))
