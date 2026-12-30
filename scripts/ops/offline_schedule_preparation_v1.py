@@ -1,0 +1,683 @@
+"""Prospective 08c prefix. Only an external author's explicit poll can acquire pages."""
+
+import json
+import os
+import re
+import time
+from contextlib import closing
+from dataclasses import replace
+from http.client import HTTPSConnection
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+
+from scripts.ops import offline_schedule_market_v1 as market
+from scripts.ops import offline_schedule_provenance_v1 as trace
+from scripts.ops import offline_schedule_regimes_v1 as regimes
+from src.experiments import scheduled_core_learning_v1 as core
+from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.integration_contracts_v1 import (
+    strict_json_v1,
+)
+from src.ops.decision_config_ownership_and_consumer_closure_v1 import canonical_values_v1 as config
+from src.ops.first_entry_mark_clock_v2 import run_first_entry_mark_cycle_v2
+from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
+    prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1 as typed_history,
+)
+from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_reconciliation_admission_v1 import (
+    build_explicit_non_productive_bounded_harness_master_v2_reconciliation_admission_v1 as offline,
+)
+from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
+from trading.master_v2.double_play_composition_matrix_v1 import (
+    serialize_composition_result_canonical,
+)
+from trading.master_v2 import double_play_composition_matrix_v1 as matrix
+from trading.master_v2 import survival_assessment_v1 as survival
+from trading.master_v2 import suitability_binding_v1 as suitability
+from trading.master_v2.directional_assessment_v1 import with_computed_directional_assessment_digest
+from trading.master_v2.deterministic_scope_event_generator_v1 import (
+    with_computed_scope_event_digest,
+)
+
+s, h, ctx = trace.s, trace.h, trace.ctx
+check, read, clock = trace._check, trace._read, trace.roles._clock
+MS = regimes.MS
+ORIGINS = regimes.ORIGINS
+
+
+def bind(result, policy, series, first):
+    check(
+        "journal" in result and policy["config"] == config.canonical_decision_config_digest_v1(),
+        "PREFIX_CONFIG",
+    )
+    journal = result["journal"]
+    regimes.validate(policy, result["channels"], journal["policy"]["lead_ns"])
+    for day in journal["calendar"].values():
+        choice = first[day["day"]]["choice"]
+        native = day["window"]["native"]
+        base, quote, kind = native.split("-")
+        check(
+            kind == "SWAP"
+            and choice["lane"] == "LANE_3"
+            and choice["authority"] == "NONE"
+            and choice["revision"] == series["revision"]
+            and day["instrument"]
+            == f"okx_eea:linear_perpetual:{base}:{quote}:{quote}:{native.lower()}"
+            and ctx._at(policy["calibration"]["known"]) < day["preparation_ns"],
+            "PREFIX_SELECTION",
+        )
+        day["selection"] = choice
+        # Resolve the original IDs once. The topology digest and the rank
+        # digest identify other objects and must not stand in for these IDs.
+        original = market.owner.load_and_validate_selection_v1(
+            Path(first[day["day"]]["source"]) / "topology" / "LANE_3",
+            expected_repository_sha=choice["revision"],
+        )
+        pick = original.selection
+        check(
+            original.ok
+            and pick.state == "SELECTED_ACTIVE"
+            and pick.instrument_id == day["instrument"]
+            and pick.venue_native_id == native
+            and pick.integrity_digest == choice["selections"]["LANE_3"]
+            and pick.ranking_integrity_digest == choice["ranking"]
+            and pick.selection_id
+            and pick.ranking_snapshot_id,
+            "PREFIX_FIRST",
+        )
+        day["selection_id"] = pick.selection_id
+        day["ranking_snapshot_id"] = pick.ranking_snapshot_id
+    result["preparation"] = policy
+
+
+def _requests(native, close, count):
+    swap = dict(instType="SWAP", instId=native)
+    one = dict(instId=native)
+    yield "venue", "/api/v5/public/instruments", swap
+    for role, limit in (("marks", "61"), ("candles", "100")):
+        path = (
+            "/api/v5/market/history-mark-price-candles"
+            if role == "marks"
+            else "/api/v5/market/history-candles"
+        )
+        yield role, path, dict(**one, bar="1m", after=str(close // MS), limit=limit)
+    yield "settled", "/api/v5/public/funding-rate-history", dict(**one, limit="1")
+    yield "funding", "/api/v5/public/funding-rate", one
+    yield "ticker", "/api/v5/market/ticker", one
+    yield "oi", "/api/v5/public/open-interest", swap
+    for _ in range(count):
+        yield "book", "/api/v5/market/books", dict(**one, sz="50")
+        yield "index", "/api/v5/market/index-tickers", dict(instId=native.removesuffix("-SWAP"))
+        yield "mark", "/api/v5/public/mark-price", swap
+
+
+def _capture(case, policy, guard):
+    pages = []
+    start = clock()
+    limiter = trace.public._Limiter(guard)
+    previous_book = None
+    for role, path, query in _requests(
+        case["day"]["window"]["native"], start // s.MIN * s.MIN, policy["samples"]
+    ):
+        guard()
+        if role == "book" and previous_book is not None:
+            delay = previous_book + policy["spacing_ns"] - clock()
+            if delay > 0:
+                time.sleep(delay / ctx.NS)
+        limiter.wait()
+        sent = clock()
+        if role == "book":
+            previous_book = sent
+        # Fixed EEA authority and generated public paths only. No redirects,
+        # credentials, proxy, cookies or externally provided transport.
+        with closing(
+            HTTPSConnection(
+                regimes.HOST, timeout=min(15, (case["day"]["opening_ns"] - sent) / ctx.NS)
+            )
+        ) as connection:
+            connection.request("GET", path + "?" + urlencode(query))
+            response = connection.getresponse()
+            check(response.status == 200, "PREFIX_HTTP")
+            raw = response.read(2_000_001)
+            check(0 < len(raw) <= 2_000_000, "PREFIX_SIZE")
+        pages.append(
+            dict(
+                role=role,
+                path=path,
+                query=query,
+                sent=sent,
+                received=clock(),
+                body=raw.decode("utf8"),
+            )
+        )
+    guard()
+    return dict(case=s.dg(case), host=regimes.HOST, start=start, pages=pages)
+
+
+def _inputs(case, policy, raw, cutoff):
+    day = case["day"]
+    native = day["window"]["native"]
+    start = raw["start"]
+    close = start // s.MIN * s.MIN
+    check(
+        set(raw) == {"case", "host", "start", "pages"}
+        and raw["host"] == regimes.HOST
+        and s.stamp(start)
+        and raw["case"] == s.dg(case)
+        and case["requested_ns"] <= start <= cutoff < min(day["opening_ns"], close + s.MIN),
+        "PREFIX_CLOCK",
+    )
+    last = start
+    data = {}
+    frames = []
+    events = {}
+    minimum = cutoff - policy["max_age_ns"]
+    for page, (role, path, query) in zip(
+        raw["pages"], _requests(native, close, policy["samples"]), strict=True
+    ):
+        check(
+            set(page) == {"role", "path", "query", "sent", "received", "body"}
+            and (role, path, query) == (page["role"], page["path"], page["query"])
+            and s.stamp(page["sent"])
+            and s.stamp(page["received"])
+            and last <= page["sent"] <= page["received"] <= cutoff,
+            "PREFIX_PAGE",
+        )
+        last = page["received"]
+        payload = strict_json_v1(page["body"].encode("utf8"))
+        check(payload["code"] == "0" and isinstance(payload["data"], list), "PREFIX_BODY")
+        rows = payload["data"]
+        if role in ("marks", "candles"):
+            data[role] = regimes.candles(
+                rows, close, int(query["limit"]), 6 if role == "marks" else 9
+            )
+            if role == "marks":
+                data["history_received"] = last
+            continue
+        [row] = rows
+        if role != "book":
+            check(
+                row["instId"] == query["instId"] and (role == "index" or row["instType"] == "SWAP"),
+                "PREFIX_NATIVE",
+            )
+        if role == "venue":
+            check(
+                row["state"] == "live"
+                and row["ctType"] == "linear"
+                and row["uly"] == native[:-5]
+                and row["ctValCcy"] == native.split("-")[0]
+                and row["settleCcy"] == native.split("-")[1]
+                and int(row["listTime"]) * MS <= close - 100 * s.MIN,
+                "PREFIX_VENUE",
+            )
+        elif role != "settled":
+            at = int(row["ts"]) * MS
+            check(
+                minimum <= at <= last
+                and (role not in events or 0 < at - events[role] <= policy["max_gap_ns"]),
+                "PREFIX_STALE",
+            )
+            events[role] = at
+        if role == "book":
+            check(row.get("instId", native) == native, "PREFIX_NATIVE")
+            depth = regimes.book(row, data["venue"], policy["limits"]["depth_bps"])
+            if frames:
+                check(
+                    type(row["seqId"]) is int
+                    and row["seqId"] > frames[-1]["book"]["seq"]
+                    and page["sent"] - frames[-1]["book"]["sent"] >= policy["spacing_ns"],
+                    "PREFIX_SEQUENCE",
+                )
+            check(s.stamp(row["seqId"]), "PREFIX_SEQUENCE")
+            frames.append(dict(book=dict(**depth, seq=row["seqId"], event=at, sent=page["sent"])))
+        elif role == "index":
+            regimes.number(row["idxPx"])
+            frames[-1].update(index=payload, index_known=last)
+        elif role == "mark":
+            regimes.number(row["markPx"])
+            check(
+                close <= at
+                and (len(frames) == 1 or 0 < last - frames[-2]["known"] <= policy["max_gap_ns"]),
+                "PREFIX_MARK",
+            )
+            frames[-1].update(mark=payload, known=last, event=at)
+        else:
+            data[role] = row
+    funding = data["funding"]
+    due = int(funding["fundingTime"]) * MS
+    settled = int(data["settled"]["fundingTime"]) * MS
+    check(
+        funding["method"] == "current_period"
+        and int(funding["prevFundingTime"]) * MS == settled
+        and due < int(funding["nextFundingTime"]) * MS
+        and regimes.number(funding["minFundingRate"], signed=True)
+        <= regimes.number(funding["fundingRate"], signed=True)
+        <= regimes.number(funding["maxFundingRate"], signed=True)
+        and settled <= events["funding"] <= last <= cutoff < due == day["opening_ns"]
+        and settled <= raw["pages"][3]["received"],
+        "PREFIX_FUNDING",
+    )
+    return data, frames, close, due - settled
+
+
+def _original(inter, scope_id, previous):
+    """Rebuild only the UUID-dependent references after a fresh delegated P5 run.
+
+    All values, statuses, epochs and reasons come from replay. Check the original
+    digest chain as well, without changing the Core or its random seal generator.
+    """
+    result = inter.composition_result
+    if inter.scope_event.scope_event_id == scope_id:
+        return result
+    check(
+        previous
+        and re.fullmatch("state-switch-[a-f0-9]{24}", scope_id)
+        and inter.scope_event.scope_event_id.startswith("state-switch-"),
+        "PREFIX_SCOPE",
+    )
+    event = with_computed_scope_event_digest(replace(inter.scope_event, scope_event_id=scope_id))
+    parts = {}
+    refs = {}
+    for side, lane in (("bull", "long"), ("bear", "short")):
+        a = getattr(inter, side + "_assessment")
+        if a is None:
+            continue
+        ref = replace(
+            a.scope_event_ref, scope_event_id=scope_id, semantic_digest=event.semantic_digest
+        )
+        a = with_computed_directional_assessment_digest(replace(a, scope_event_ref=ref))
+        b = survival.with_computed_survival_result_digest(
+            replace(
+                getattr(inter, side + "_survival"),
+                directional_assessment_ref=survival.directional_assessment_ref_from_assessment(a),
+            )
+        )
+        c = suitability.with_computed_suitability_result_digest(
+            replace(
+                getattr(inter, side + "_suitability"),
+                directional_assessment_ref=suitability.directional_assessment_ref_from_assessment_v1(
+                    a
+                ),
+                survival_result_ref=suitability.survival_result_ref_from_result(b),
+            )
+        )
+        for key, obj in (("assessment", a), ("survival", b), ("suitability", c)):
+            parts[lane + "_" + key] = obj
+            name = side + "_" + key + "_ref"
+            refs[name] = replace(getattr(result, name), semantic_digest=obj.semantic_digest)
+    inp = matrix.DoublePlaySingleLaneCompositionInputV1(
+        instrument_id=result.instrument_id,
+        trading_epoch=result.trading_epoch,
+        context_reference=result.context_reference,
+        candidate=matrix.build_single_lane_composition_candidate_v1(**parts),
+        previous_direction_state=result.previous_direction_state,
+        position_management_context=result.position_management_context,
+        last_evaluated_trading_epoch=previous,
+        input_complete=True,
+        input_digest="",
+        scope_chop_policy_active=inter.runtime_scope_state_before.chop_latched,
+        policy_version=result.policy_version,
+    )
+    return matrix.with_computed_composition_result_digest(
+        replace(result, **refs, input_digest=matrix.compute_composition_input_digest(inp))
+    )
+
+
+def _forecast(case, policy, data, frames, guard, saved):
+    day = case["day"]
+    choice = day["selection"]
+    session = s.dg([regimes.SCHEMA, "flat-entry", s.dg(case)])
+    check(policy["config"] == config.canonical_decision_config_digest_v1(), "PREFIX_CONFIG")
+    bound = BoundInstrumentV1(
+        instrument_id=day["instrument"],
+        venue_native_id=choice["native"],
+        selection_id=day["selection_id"],
+        selection_state="SELECTED_ACTIVE",
+        selection_integrity_digest=choice["selections"]["LANE_3"],
+        ranking_snapshot_id=day["ranking_snapshot_id"],
+        ranking_integrity_digest=choice["ranking"],
+        universe_snapshot_id=choice["universe"],
+    )
+    admission = offline(
+        bound_instrument_id=bound.instrument_id,
+        session_id=session,
+        repository_sha=choice["revision"],
+    )
+    decisions = []
+    with TemporaryDirectory(prefix="s4-prefix-") as directory:
+        root = Path(directory)
+        join = typed_history(
+            evidence_store_root=root / "g17",
+            bound_instrument=bound,
+            mark_candles_payload=data["marks"],
+            receive_or_capture_timestamp=str(data["history_received"] // MS),
+        )
+        check(
+            not join.fail_closed and join.estimate_present and join.producer is not None,
+            "PREFIX_HISTORY",
+        )
+        for frame in frames:
+            guard()
+            result = run_first_entry_mark_cycle_v2(
+                offline_state_root=root,
+                bound=bound,
+                venue_flat=True,
+                reconciliation=admission,
+                g17_producer=join.producer,
+                cycle_id=s.dg([session, frame]),
+                observed_unix=frame["known"] / ctx.NS,
+                mark_acquired_at_utc=ctx._iso(frame["known"]),
+                index_acquired_at_utc=ctx._iso(frame["index_known"]),
+                mark_price_payload=frame["mark"],
+                candles_payload=data["candles"],
+                index_tickers_payload=frame["index"],
+                bid_px=frame["book"]["bid"],
+                ask_px=frame["book"]["ask"],
+                volume=float(regimes.number(data["ticker"]["vol24h"])),
+                open_interest=float(regimes.number(data["oi"]["oi"])),
+                funding_rate=float(regimes.number(data["funding"]["fundingRate"], signed=True)),
+            )
+            cycle = result.cycle
+            check(
+                result.status in ("EVALUATED", "ENTRY_DECIDED")
+                and cycle
+                and cycle.replay.replay_pass,
+                "PREFIX_REPLAY",
+            )
+            ev, inter = cycle.replay.evidence, cycle.replay.intermediate
+            check(
+                ev
+                and not ev.execution_eligible
+                and not ev.adapter_compatible
+                and inter
+                and inter.composition_result
+                and inter.market_context.mark_price == float(frame["mark"]["data"][0]["markPx"]),
+                "PREFIX_CORE",
+            )
+            scope_id = (
+                inter.scope_event.scope_event_id
+                if saved is None
+                else saved["forecast"]["decisions"][len(decisions)]["scope"]
+            )
+            original = _original(
+                inter,
+                scope_id,
+                decisions[-1]["composition"]["trading_epoch"] if decisions else None,
+            )
+            comp = json.loads(serialize_composition_result_canonical(original))
+            check(
+                comp["instrument_id"] == day["instrument"]
+                and comp["trading_epoch"] == inter.market_context.trading_epoch,
+                "PREFIX_EPOCH",
+            )
+            side = core._direction(comp)
+            decisions.append(
+                dict(
+                    input=s.dg(frame),
+                    event=frame["event"],
+                    received=frame["known"],
+                    decision=ev.decision_id,
+                    outcome=cycle.decision_outcome,
+                    scope=scope_id,
+                    composition=comp,
+                )
+            )
+            if side:
+                check(
+                    all(
+                        comp[side + "_" + step + "_ref"] is not None
+                        for step in ("survival", "suitability")
+                    ),
+                    "PREFIX_CHAIN",
+                )
+                return dict(
+                    session=session,
+                    config=policy["config"],
+                    confirmation_epochs=config.canonical_confirmation_epochs_v1(),
+                    target=dict(**day["window"], source=trace.public.ORIGINS["reference"]),
+                    decisions=decisions,
+                    direction=side,
+                )
+            check(
+                not any(
+                    (comp[k + "_assessment_ref"] or {}).get("status") == "confirmed"
+                    for k in ("bull", "bear")
+                )
+                and result.status != "ENTRY_DECIDED",
+                "PREFIX_AMBIGUOUS",
+            )
+    raise ValueError("S4_SCHEDULE_PREFIX_UNCONFIRMED")
+
+
+def derive(case, policy, raw, guard, *, saved=None, cutoff=None):
+    """Repeat the same archived prefix, including the first unique Core confirmation."""
+    guard()
+    data, frames, close, period = _inputs(case, policy, raw, clock() if saved is None else cutoff)
+    forecast = _forecast(case, policy, data, frames, guard, saved)
+    as_of = frames[-1]["known"]
+    decision = clock() if saved is None else saved["decision_ns"]
+    books = [v["book"] for v in frames]
+    labels = regimes.classify(policy, data["marks"], close, books, data["funding"], period)
+    known = clock() if saved is None else saved["known_ns"]
+    if saved is None:
+        cutoff = known
+        _inputs(case, policy, raw, known)
+    check(
+        s.stamp(decision) and s.stamp(known) and as_of <= decision <= known <= cutoff <= clock(),
+        "PREFIX_TIME",
+    )
+    for row in labels.values():
+        row["known"] = ctx._iso(known)
+    evidence = dict(
+        schema=regimes.SCHEMA,
+        case=s.dg(case),
+        policy=policy,
+        raw=s.dg(raw),
+        books=books,
+        labels=labels,
+        forecast=forecast,
+        decision_ns=decision,
+        known_ns=known,
+        authority="NONE",
+    )
+    check(saved is None or s.dg(evidence) == s.dg(saved), "PREFIX_CHANGED")
+    values = dict(
+        labels={k: {i: r[i] for i in ("value", "known", "event")} for k, r in labels.items()},
+        forecast=dict(
+            session=forecast["session"],
+            label_as_of=ctx._iso(as_of),
+            decision_at=ctx._iso(decision),
+            composition=forecast["decisions"][-1]["composition"],
+        ),
+    )
+    guard()
+    return evidence, {
+        k: dict(
+            window=case["day"]["window"],
+            channel=k,
+            origin=ORIGINS[k],
+            known=ctx._iso(known),
+            value=v,
+        )
+        for k, v in values.items()
+    }
+
+
+def _paths(case):
+    base = "preparation/" + s.dg(case)
+    files = {k: f"{k}/{s.dg(case['day']['window'])}.json" for k in ORIGINS}
+    return base + "/raw.json", base + "/result.json", files
+
+
+def verify(feeds, channel, record, cutoff):
+    """The learner replays locally without transport, keys or shared runtime state."""
+    case = feeds.journal.case
+    source = Path(feeds.binding["paths"][0][0])
+    raw_path, result_path, _ = _paths(case)
+    raw, original = read(source, raw_path), read(source, result_path)
+    pin = s.dg([raw, original])
+    if feeds.prefix is None:
+        _, records = derive(
+            case, feeds.binding["preparation"], raw, feeds.check, saved=original, cutoff=cutoff
+        )
+        feeds.prefix = (pin, records)
+    expected, records = feeds.prefix
+    check(pin == expected and s.dg(record) == s.dg(records[channel]), "PREFIX_RECORD")
+    return pin
+
+
+def _deliver(binding, case, role, sign, guard):
+    paths = [Path(a[0]) for a in binding["paths"]]
+    source, counter = paths
+    author = role == "author"
+    dest = source if author else counter
+    policy = binding["preparation"]
+    raw_path, result_path, files = _paths(case)
+
+    def exists(root, name):
+        return os.path.lexists(h._safe(root, name))
+
+    def save(name, value):
+        guard()
+        s.publish_v1(h._safe(dest, name), value)
+        check(s.dg(read(dest, name)) == s.dg(value), "PREFIX_WRITE")
+        guard()
+
+    guard()
+    if not exists(source, raw_path):
+        check(
+            not exists(source, result_path)
+            and not any(exists(p, n) for p in paths for n in files.values()),
+            "PREFIX_LOST",
+        )
+        if not author:
+            return "WAIT_SOURCE"
+        # Claim before acquiring. An interrupted or inconclusive sample cannot be rerolled.
+        claim = "preparation/" + s.dg(case) + "/started.json"
+        check(not exists(source, claim), "PREFIX_INTERRUPTED")
+        save(claim, dict(case=s.dg(case), started=clock()))
+        save(raw_path, _capture(case, policy, guard))
+    raw = read(source, raw_path)
+    if not exists(source, result_path):
+        check(not any(exists(p, n) for p in paths for n in files.values()), "PREFIX_LOST")
+        if not author:
+            return "WAIT_SOURCE"
+        evidence, records = derive(case, policy, raw, guard)
+        save(result_path, evidence)
+    else:
+        evidence = read(source, result_path)
+        _, records = derive(case, policy, raw, guard, saved=evidence, cutoff=clock())
+    if author:
+        for k, path in files.items():
+            if exists(counter, path):
+                check(exists(source, path), "PREFIX_LOST")
+            save(path, records[k])
+    if not all(exists(source, name) for name in files.values()):
+        check(not any(exists(counter, name) for name in files.values()), "PREFIX_LOST")
+        return "WAIT_SOURCE"
+    for k, path in files.items():
+        check(s.dg(read(source, path)) == s.dg(records[k]), "PREFIX_RECORD")
+    if not author:
+        for k, path in files.items():
+            if not exists(counter, path):
+                save(path, dict(record=s.dg(records[k]), known=ctx._iso(clock())))
+    if not all(exists(counter, name) for name in files.values()):
+        return "WAIT_REGISTER"
+    for k, path in files.items():
+        guard()
+        proof = read(counter, path)
+        lower = ctx._at(proof["known"])
+        check(
+            proof == dict(record=s.dg(records[k]), known=proof["known"])
+            and evidence["known_ns"] <= lower <= clock(),
+            "PREFIX_PROOF",
+        )
+        item = dict(record=proof["record"], witness=s.dg(proof), prefix=s.dg([raw, evidence]))
+        topic = ["channel", k, None]
+        name = trace.path_for(case, topic)
+        content = s.dg(item)
+        keys = binding["journal"]["policy"]["keys"][k]
+        if not author:
+            if not exists(source, name):
+                check(not exists(counter, name), "PREFIX_LOST")
+                return "WAIT_AUTHOR"
+            first = read(source, name)
+            lower = trace._verify(
+                keys["author"], case, topic, "author", content, first, lower, clock()
+            )
+            content = s.dg([content, first])
+        if exists(dest, name):
+            row = read(dest, name)
+        else:
+            guard()
+            at = clock()
+            row = dict(at_ns=at, signature=sign(k, trace.message(case, topic, role, content, at)))
+        trace._verify(keys[role], case, topic, role, content, row, lower, clock())
+        save(name, row)
+    return "SIGNED" if author else "CONFIRMED"
+
+
+def requested(root, *, trusted, veto, role, sign):
+    """External polling entry for one key holder. sign(channel, bytes) returns hex."""
+    from scripts.ops import offline_schedule_study_v1 as study
+
+    h.attribution._offline()
+    study.custody.signals._layout(root)
+    manifest = read(root, "source/manifest.json")
+    check(
+        role in ("author", "witness")
+        and callable(sign)
+        and s.pin(trusted)
+        and s.dg(manifest) == trusted
+        and manifest["authority"] == "NONE"
+        and manifest["schema"] == "s4_slot3_supply.v1"
+        and manifest["origin"] == study.custody._identity(root / "source"),
+        "PREFIX_MANDATE",
+    )
+    binding = manifest["study"]
+    answers = {}
+    folder = h._safe(root, "source/context")
+    if not folder.exists():
+        return answers
+    for path in sorted(folder.iterdir()):
+        key = path.name
+        check(s.pin(key) and path.resolve() == path, "PREFIX_PATH")
+        mirror = f"witness/context/{key}/journal/case.json"
+        if not h._safe(root, mirror).exists():
+            continue
+        request = read(path, "design/request.json")
+        parent = request["parent"]
+        case = read(path, "journal/case.json")
+        day = case["day"]
+        check(
+            request == dict(request=key, stage="design", parent=parent, authority="NONE")
+            and case == dict(trace.case_of(binding, key, parent), requested_ns=case["requested_ns"])
+            and read(root, mirror) == dict(pin=s.dg(case))
+            and day["choice"] == s.dg(manifest["first"][day["day"]])
+            and day["selection"] == manifest["first"][day["day"]]["choice"]
+            and day["series"] == manifest["series"]["sha256"]
+            and day["preparation_ns"] <= case["requested_ns"] <= clock()
+            and day["selection"]["revision"] == manifest["series"]["body"]["revision"],
+            "PREFIX_CASE",
+        )
+        if clock() >= day["opening_ns"]:
+            answers[key] = "CLOSED"
+            continue
+
+        def guard():
+            h.attribution._offline()
+            check(
+                veto() is False
+                and os.environ.get("PEAK_TRADE_PAPER_ONLY") != "1"
+                and not any(os.path.lexists(root / p / "PAUSE") for p in ("", "source", "witness"))
+                and study._roots(root, *(p[0] for p in binding["paths"])) == binding["paths"]
+                and case["requested_ns"] <= clock() < day["opening_ns"]
+                and read(path, "journal/case.json") == case
+                and read(root, mirror) == dict(pin=s.dg(case))
+                and s.dg(read(root, "source/manifest.json")) == trusted,
+                "PREFIX_STOP",
+            )
+
+        guard()
+        study.custody.handoff.intake.host.clean_revision(day["selection"]["revision"])
+        answers[key] = _deliver(binding, case, role, sign, guard)
+    return answers

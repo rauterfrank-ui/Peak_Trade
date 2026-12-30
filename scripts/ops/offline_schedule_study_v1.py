@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from scripts.ops import offline_schedule_external_v1 as external
+from scripts.ops import offline_schedule_preparation_v1 as preparation
 from scripts.ops import offline_schedule_provenance_v1 as trace
 from scripts.ops import offline_schedule_research_v1 as research
 from src.experiments import scheduled_core_learning_v1 as core
@@ -84,7 +85,8 @@ def _roots(root, records, register):
 def bind(root, spec, windows, series=None, first_choices=None):
     """Pin feed identities and the future grid before the first development day."""
     _check(
-        set(spec) - {"journal"} == {"records", "register", "channels", "windows"}, "STUDY_POLICY"
+        set(spec) - {"journal", "preparation"} == {"records", "register", "channels", "windows"},
+        "STUDY_POLICY",
     )
     ids = spec["channels"]
     _check(
@@ -117,6 +119,10 @@ def bind(root, spec, windows, series=None, first_choices=None):
     result = dict(paths=paths, channels=ids, days=days)
     if "journal" in spec:
         result["journal"] = trace.calendar(spec, windows, ids, days, series, first_choices)
+    if "preparation" in spec:
+        preparation.bind(result, spec["preparation"], series, first_choices)
+    else:
+        _check(not set(ids.values()).intersection(preparation.ORIGINS.values()), "PREFIX_REQUIRED")
     return result
 
 
@@ -147,6 +153,7 @@ class _Feeds:
         self.ids = binding["channels"]
         self.pins = {}
         self.journal = None
+        self.prefix = None
         _check(self.window["native"] == parent["native"], "STUDY_CONTRACT")
         self.check()
 
@@ -191,6 +198,8 @@ class _Feeds:
                 proof,
                 lambda: s._guard(self.veto),
             )
+        if channel in preparation.ORIGINS and "preparation" in self.binding:
+            item["prefix"] = preparation.verify(self, channel, record, cutoff)
         if self.journal:
             item["journal"] = self.journal.record(channel, item, record, proof, cutoff)
         self.pins[channel] = item

@@ -203,3 +203,38 @@ Für die Journalvariante enthält `failures.value` je UTC-Schluss den Beleg aus 
 * Fehlende Beobachtung, verlorene Quittung oder unklare Zuordnung sperren die Reihe. Transportstörungen, Veto, falsche Prognose und Geldverlust ergeben für sich keinen solchen Minutenfehler.
 
 Die Eingangsbindung umfasst die Operation, den Sperrprüfwert, den Minutenschluss und die vollständige originale Zeile. Der Leser prüft Raster, Eingangsbindung und Ergebnisquittung vor Verdichtung auf die bisherigen booleschen Werte. SL08 teilt betroffene Minuten durch sämtliche erwarteten Minuten. Erst SL08, SL09 und die bestehende Urteilsprüfung entscheiden über die Folgefrage. Die [synthetischen Tests](../../../../tests/learning/test_stunde_null_schedule_provenance_v1.py) belegen diesen Vertrag. Sie ersetzen weder den unabhängigen Beobachter noch die reale Vorwärtsmessung.
+
+### Stufe 2 · öffentlicher Vorlauf für labels und forecast
+
+Nur neue Aufträge mit `study.journal` können zusätzlich `study.preparation` und das zugehörige Paar `ORIGINS` aus [preparation](../../../../scripts/ops/offline_schedule_preparation_v1.py) verwenden. Ohne diese Bindung sind beide Kennungen gesperrt. Ältere Aufträge bleiben lesbar. Keine automatische Umstellung. Diese Fassung untersucht lineare OKX-Swaps mit Kontraktwert in der Basiswährung. Maßgeblich sind der abgeschlossene Slot-3-Beleg einschließlich Auswahl-ID, Rankingsnapshot und Revision sowie die erste Fallanforderung. Eine Änderung der Rangfolge ändert den Auftrag nicht.
+
+Vor der Entwicklung gehören folgende Angaben zur versiegelten Studie.
+
+* `schema` ist `s4.okx.prefix.v1`. `config` ist der kanonische Digest der Entscheidungskonfiguration. `calibration` bezeichnet mit start, end, known in UTC und source als Digest die vorherige Kalibrierung. Ihre fachliche Eignung ist separat zu belegen. Es gibt keine impliziten Grenzwerte.
+* `samples` legt 2 bis 64 Buch-, Index- und Mark-Beobachtungen fest. Die Begrenzung hält den Abruf endlich. Eine kleine Stichprobe kann für eine Richtungsbestätigung unzureichend sein. `spacing_ns` ist der Mindestabstand der Buchanfragen, `max_gap_ns` der größte Abstand aufeinanderfolgender Ereignisse je Reihe und der Mark-Eingänge. `max_age_ns` begrenzt das Alter der aktuellen Ereignisse bei Festlegung. Alle Zeiten sind positive Nanosekunden. Das Alter darf die Vorbereitungszeit nicht übersteigen. Das Raster muss in die Minute passen.
+* `limits` enthält genau die positiven Grenzen der [Messfunktionen](../../../../scripts/ops/offline_schedule_regimes_v1.py). Alle zehn Werte entstehen aus derselben Stichprobe. Gleichheit an der jeweiligen Entscheidungsgrenze und fehlende Messungen sperren die Festlegung.
+
+| Familie | Maß und Parameter | Unterhalb und oberhalb der Grenze |
+|---|---|---|
+| TREND_RANGE | Betrag der logarithmischen Gesamtänderung geteilt durch die Summe der absoluten logarithmischen Änderungen, efficiency | range, trend |
+| VOLATILITY | Kanonische Standardabweichung über 60 logarithmische Minutenänderungen mit ddof 0, vol | low, high |
+| BULL_BEAR | Logarithmische Änderung vom ersten bis zum letzten Mark-Schluss, Grenze null | bear, bull |
+| LIQUIDITY_STATE | Kleinste sichtbare Menge über beide Seiten und alle Bücher innerhalb depth_bps ab jeweiligem Bestpreis, Kontrakte mal ctVal mal ctMult, base_size in Basiseinheiten | thin, deep |
+| SPREAD_REGIME | Mittlerer Abstand von Ask und Bid in Basispunkten relativ zum jeweiligen Mittelkurs, spread_bps | tight, wide |
+| FUNDING_REGIME | Erwarteter Satz der aktuellen Periode je Stunde, Grenze null. Vorige Fälligkeit gegen die Historie und nächste Zahlung gegen die geplante Öffnung prüfen | short-pays, long-pays |
+| CRASH_STATE | Eins minus letzter Mark geteilt durch das höchste Mark der Reihe, drawdown. Minuten seit dem letzten Hoch gesondert ausweisen | normal, crash |
+| RISK_ON_OFF | Lokaler Volatilitätsindikator, unter risk_on oder über risk_off. Der Zwischenraum einschließlich beider Grenzen bleibt offen | risk-on, risk-off |
+| VOLATILITY_CLUSTERING | Pearson-Korrelation benachbarter absoluter logarithmischer Änderungen, persistence | weak, persistent |
+| VENUE_MICROSTRUCTURE_STATE | Größte absolute Änderung von (Bid-Menge minus Ask-Menge) geteilt durch die Gesamttiefe je Buch, imbalance_change | stable, shifting |
+
+Die Kursmaße beziehen sich auf die letzten 61 finalen Minuten-Marks bei Abrufbeginn. Weitere 100 finale Handelskerzen bilden den separaten Eingang des Einstiegskerns. Beide Reihen müssen lückenlos am selben Schluss enden. Festlegung vor dem nächsten Schluss und vor der Öffnung. Die ersten 50 Preisstufen je Seite müssen den Messbereich abdecken. Geordnete Buchstichproben belegen weder eine vollständige Folge von Buchänderungen noch Fills. Das lokale Risikomaß macht keine Aussage zur Marktbreite. Funding bleibt eine Erwartung.
+
+Zwei getrennte externe Aufrufer verwenden `requested(root, trusted=…, veto=…, role=…, sign=…)` mit dem ursprünglichen Manifestprüfwert. Der jeweilige Schlüsselinhaber signiert über `sign(channel, message)` und liefert die hexadezimale Signatur zurück. Die Lernkopie erhält nur die öffentlichen Schlüssel. Jeder Aufruf ist begrenzt und installiert keinen Dienst.
+
+1. Der Autor (`author`) reserviert den Versuch einmalig. Er liest ausschließlich öffentliche HTTPS-GETs vom EEA-Host, speichert die Originalantworten mit Anfrage- und Empfangszeiten und berechnet die beiden Kanäle. Abbruch vor dem Rohdatenabschluss sperrt eine Wiederholung mit anderen Kursen. Nach vollständiger Ablage erfolgt der Wiederaufruf aus dem Archiv. Der Autor wartet mit WAIT_REGISTER auf das Register.
+2. Der Gegenleser (`witness`) wartet gegebenenfalls mit WAIT_SOURCE. Er berechnet beide Ergebnisse aus den Originalen in eigenem temporärem Zustand, schreibt die beiden Prüfwerte samt Kenntniszeit und wartet mit WAIT_AUTHOR. Der Autor prüft die Bindung und signiert beide Kanäle einschließlich des gemeinsamen Prüfwerts über Rohdaten und Herleitung. Nach SIGNED verifiziert der Gegenleser beide Ursprünge erneut und signiert die Ausstellerbelege. CONFIRMED bezeichnet nur diese beiden Eingänge. CLOSED verbietet spätere Erhebung.
+3. Der Studienleser berechnet beide Ableitungen vor Übergabe erneut. Das Journal prüft Signaturen, erste Sicht und Fristen. Bei Wiederaufnahme zählt die ursprüngliche Festlegung für die Frischeprüfung. Der Leser bindet das bereits vorgesehene separate Protokoll und die späteren unabhängigen Referenz-Marks weiterhin ein.
+
+Die Prognose verwendet den vorhandenen Offline-Einstiegskern ab flacher Ausgangslage mit typisierter G17-Historie und eigener Sitzung. Jede Kernberechnung erhält ausschließlich die bis zum jeweiligen Mark-Eingang verfügbaren Werte. Der äußere Entscheidungszeitpunkt erfasst den Abschluss der Rechnung nach Empfang der Stichprobe. Gewertet wird die erste eindeutige Bestätigung mit seiten- und epochengleichen Survival- und Suitability-Verweisen. Eine Bestätigung ist weder ein Fill noch eine Aussage über Gewinn oder eine Erlaubnis. Für die Wiederholung wird die ursprüngliche Scope-Ereignis-ID der zufällig versiegelten Schritte in die neu berechnete Verweiskette eingesetzt. Alle fachlichen Ergebnisse und die vollständige serialisierte Komposition müssen übereinstimmen. Das Ziel ist die Richtung zwischen Start- und End-Mark des gebundenen Fensters. Bei Gleichstand bleibt FLAT_MARK_WINDOW bestehen.
+
+Die [Vertragsprüfungen](../../../../tests/learning/test_stunde_null_schedule_preparation_v1.py) verwenden künstliche Antworten an der HTTPS-Grenze. Betreibertrennung, Kalibrierung, reale Datenverfügbarkeit und Durchlaufzeit bleiben gesonderte Nachweise. Keine Aktivierung, Laufzeitumschaltung oder Live-Freigabe.
