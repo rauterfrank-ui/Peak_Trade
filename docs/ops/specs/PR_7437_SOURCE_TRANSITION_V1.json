@@ -1,17 +1,12 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7872,
-  "candidate_source_commit": "4d36399564cab1bebf8313ea1720c75c418557d5",
+  "pull_request": 7874,
+  "candidate_source_commit": "5cc64005b204935e72648756d16d049d0e5d1f5e",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "5fcb754364586f8619693b513132dbb378e666d92a075ac2f2f19d84d8d7c967",
+  "operating_delta_sha256": "7d2821c455bd8f8a41a6814e29c1c0a23c2c7879872ebb1f49ab20f7f7b34638",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
-    "scripts/ops/offline_candidate_shadow_v1.py",
-    "scripts/ops/run_zkp_lane1_paper_v1.py",
-    "src/learning/stunde_null_research_context_v1.py",
-    "src/learning/stunde_null_schedule_cycle_v1.py",
-    "src/learning/stunde_null_schedule_roles_v1.py"
+    "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
