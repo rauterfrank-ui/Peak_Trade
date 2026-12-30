@@ -128,6 +128,7 @@ class SignalIntake:
     lookup: Callable
     veto: Callable
     get: Callable | None = None
+    opening: int | None = None
 
     def _worker(self, paths):
         def stop():
@@ -270,7 +271,7 @@ class SignalIntake:
         _check(binding == self._binding(worker, paths, plan, trusted, create=False), "COPY_CHANGED")
         with intake.exclusive_v1(h._safe(self.root, "signal.lock")):
             planner = planning.DailyPlanner(worker, self.attest, self.lookup)
-            planned = planner.plan(series, trusted=trusted)
+            planned = planner.plan(series, trusted=trusted, opening=self.opening)
             signals = []
             wakes = [planned["wake_ns"]] if planned["wake_ns"] else []
             for row in planned["days"]:

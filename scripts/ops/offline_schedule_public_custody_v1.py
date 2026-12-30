@@ -29,7 +29,7 @@ def _identity(root):
 def _request(inbox, worker, series, key):
     receiver = worker.receiver
     # Derive the matching day from the separately held series and calendar.
-    for start, terms in signals.planning._windows(series):
+    for start, terms in signals.planning._selected(series, inbox.opening):
         booking = inbox.lookup(terms["open_ns"])
         if booking is None:
             continue

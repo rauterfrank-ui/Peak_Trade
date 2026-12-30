@@ -32,6 +32,16 @@ def _windows(plan):
         yield start, terms
 
 
+def _selected(plan, opening):
+    # A supervisor isolates work, never the trusted series or its calendar.
+    windows = list(_windows(plan))
+    if opening is None:
+        return windows
+    matches = [(a, d) for a, d in windows if d["open_ns"] == opening]
+    _check(s.stamp(opening) and len(matches) == 1, "UNKNOWN_OPENING")
+    return matches
+
+
 @dataclass(frozen=True)
 class DailyPlanner:
     """attest(design) requests confirmation. lookup(open_ns) reads the independent original.
@@ -131,12 +141,12 @@ class DailyPlanner:
         _check(s.read_v1(result) == outcome, "RESULT")
         return outcome
 
-    def plan(self, series, *, trusted):
+    def plan(self, series, *, trusted, opening=None):
         """One locked pass over the bounded series. Never derive new days from a prior result."""
         w = self.worker
         _check(type(w.readers.episode) is cycle.ScheduledPublic, "PUBLIC_READER")
         plan = s.read(series, trusted)
-        windows = list(_windows(plan))
+        windows = _selected(plan, opening)
         readers = replace(w.readers, veto=w._veto)
         with s.offline_copy(w.receiver, w.learning):
             w._guard(plan["revision"])
