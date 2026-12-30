@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from scripts.ops.independent_slot_selection_v1 import available_config
-from src.ops.independent_slot_occupancy_v1 import occupy
+from scripts.ops.offline_schedule_case_v1 import session_lease
 from scripts.ops import prepared_five_slot_run_v1 as runner
 from scripts.ops import run_i17_shadow_learning_companion_v1 as observer
 from scripts.ops.ranked_start_companion_v1 import RankedStartCompanion, invoke
@@ -301,7 +301,7 @@ class Slot1Control:
         with (
             exclusive_v1(self.control / "start.lock"),
             self._record_failure(),
-            occupy(1, self.config["native_instrument_id"]),
+            session_lease(1, self.config["native_instrument_id"], self.base),
         ):
             runner.require(
                 not self.state.exists() and not self.stop_path.exists(),
