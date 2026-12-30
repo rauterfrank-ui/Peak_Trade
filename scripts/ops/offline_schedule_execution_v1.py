@@ -464,13 +464,13 @@ class RoleExecution:
             state = self.poll(series, trusted=trusted, copy_pin=copy_pin)
             days = state["days"]
             wake = state["intake"]["wake_ns"]
-            if (days and all(d["status"] == "RESPONSES_READY" for d in days)) or (
-                not days and wake is None
-            ):
+            if (
+                days and all(d["status"] in ("RESPONSES_READY", "ROLES_RECEIVED") for d in days)
+            ) or (not days and wake is None):
                 return state
             # A missing sibling must not cost a completed Shadow role its O4 archive.
             if days and all(
-                d["status"] == "RESPONSES_READY"
+                d["status"] in ("RESPONSES_READY", "ROLES_RECEIVED")
                 or (
                     d["status"] == "INCOMPLETE_EXECUTION"
                     and set(d["pending"]) <= set(d["unstarted"] + d["unresolved"])

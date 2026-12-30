@@ -477,7 +477,7 @@ def _first_events(review, db, run, received, until, slots=roles._slots):
     return limit
 
 
-def _public_step(path, appointment, signal, readers):
+def _public_step(path, appointment, signal, readers, *, verify_returns=None):
     """The public owner may arrive later. Never infer its receipt from the local files."""
     from src.learning.stunde_null_schedule_receiver_v1 import Receiver
 
@@ -576,12 +576,28 @@ def _public_step(path, appointment, signal, readers):
         authority="NONE",
     )
     roles._save(root, link_path.name, link, readers.veto)
-    result = _step(
-        appointment["design"],
-        appointment["design_pin"],
-        dict(signal, public_link=schedule.sealed(link)),
-        replace(readers, episode=worker.group()),
-    )
+    linked_signal = dict(signal, public_link=schedule.sealed(link))
+    if verify_returns is None:
+        result = _step(
+            appointment["design"],
+            appointment["design_pin"],
+            linked_signal,
+            replace(readers, episode=worker.group()),
+        )
+    else:
+        # The independent response owner stops before any research claim or window.
+        result = roles.collect(
+            worker.group(),
+            run,
+            appointment["design"],
+            linked_signal,
+            db,
+            readers.veto,
+            _receipt,
+            verify_returns=verify_returns,
+        )
+        if result["status"] == "ROLES_RECEIVED":
+            roles.confirm(result, db, run, _receipt)
     schedule._guard(readers.veto)
     issued = schedule.read_v1(dispatch)
     schedule._check(

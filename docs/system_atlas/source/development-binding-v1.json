@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8b0180154e922f57d2d7354804756e1126868a93117f85015d5cf7a71345f727"
+      "sha256": "f67204af163903d09e9b153ed55ff395b21045386d810fa883fad0600ad01962"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "8c8528942ed1a161e43c396a848217e6d35c0faf11697e9978b0b35f206f5a8a"
+      "sha256": "0105c4ac9a1a7d376063fc7c678093354ba8843abb253b3996cffcd7ff176bef"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -3242,6 +3242,11 @@
       "sha256": "7b1efac9b2eca3c131d908a53015e9124de29b34997d5571643965578e520ab1"
     },
     {
+      "path": "scripts/ops/offline_schedule_closure_v1.py",
+      "before_sha256": null,
+      "sha256": "954620ab8e49d8c49af9b5bc9259dff99aa8886e3b54f7d93178be093f08ba83"
+    },
+    {
       "path": "scripts/ops/offline_schedule_cycle_v1.py",
       "before_sha256": null,
       "sha256": "9f517abfe1e1f72f3c799ccb2d9c614bfa94d6bc6d330d8d0aa086da18c9f386"
@@ -3249,7 +3254,7 @@
     {
       "path": "scripts/ops/offline_schedule_execution_v1.py",
       "before_sha256": null,
-      "sha256": "77dd943a7179508ab1165a58aaf93604353e5f44b87258512965de64ad800e49"
+      "sha256": "740a7f471729d53d2eae645ffa50ea06ff70351349e347755f6b7c7088aae313"
     },
     {
       "path": "scripts/ops/offline_schedule_planner_v1.py",
@@ -5994,7 +5999,7 @@
     {
       "path": "src/learning/stunde_null_schedule_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "6fca3746c79ff43b1745ae6274d611311071295b5003b78ff9b65b5ce88b85f0"
+      "sha256": "de0c77770501e965e585445375adbdb0050c807c86a20ca2a31b0ee14ddda62f"
     },
     {
       "path": "src/learning/stunde_null_schedule_receiver_v1.py",
@@ -6004,7 +6009,7 @@
     {
       "path": "src/learning/stunde_null_schedule_roles_v1.py",
       "before_sha256": null,
-      "sha256": "0a3c0a2be041b68b32e80f87814b71a339124b7410720f1ed2e7e586056d218b"
+      "sha256": "7f759a19e0a48879277b0b999cb0dd78f6c94b84e7294dc0e100aac98d501759"
     },
     {
       "path": "src/learning/stunde_null_schedule_v1.py",
@@ -9830,6 +9835,11 @@
       "path": "tests/learning/test_stunde_null_schedule_calendar_v1.py",
       "before_sha256": null,
       "sha256": "099bbde6275c5990a47585e24d996f9294a019540702d3e23fef592ba60c79ff"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_closure_v1.py",
+      "before_sha256": null,
+      "sha256": "7a182c47bf3e8e329f7babbbb5c31315f4c80312b9ae1e5a4f6955e8b2f67b9f"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_cycle_v1.py",
