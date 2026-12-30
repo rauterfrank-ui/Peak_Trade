@@ -639,6 +639,58 @@ def run_cycle(
         return _step(design, design_pin, signal, readers)
 
 
+def _validate_booking(design, booking, now):
+    """Use the original admission instant when checking an already published appointment."""
+    schedule._check(
+        set(booking) == {"calendar", "calendar_pin", "baseline", "term", "design_pin"},
+        "BOOKING",
+    )
+    d = schedule._read(design, booking["design_pin"])
+    cal = schedule.read(booking["calendar"], booking["calendar_pin"])
+    matching = [t for t in cal["terms"] if t["id"] == booking["term"]]
+    schedule._check(
+        len(matching) == 1
+        and matching[0]["revision"] == d["revision"]
+        and matching[0]["mode"] == "schedule"
+        and matching[0]["duty"] == "REQUIRED"
+        and matching[0]["due"] == d["due"]
+        and cal["mandate"] == booking["design_pin"]
+        and sorted(cal["slots"]) == sorted(schedule.journal.SURFACES)
+        and d["frozen_ns"] <= cal["issued"] * NS <= now < d["development_ns"],
+        "BOOKING",
+    )
+    empty = schedule.sealed(
+        dict(calendar=booking["calendar_pin"], as_of=now // NS, sources=[], receipts=[])
+    )
+    schedule.master.start.reconcile(
+        booking["calendar"],
+        empty,
+        trusted_calendar=booking["calendar_pin"],
+        trusted_observations=empty["sha256"],
+        baseline=booking["baseline"],
+    )
+    return d
+
+
+def _publish_booking(receiver, design, booking, readers):
+    """Same prospective admission for a fresh or independently confirmed pending design."""
+    intake = schedule._guard(readers.veto)
+    schedule._check(intake._research_paths()[0] == receiver, "COPY_SCOPE")
+    now = h._now().value
+    d = _validate_booking(design, booking, now)
+    appointment = dict(design=design, **booking)
+    path = h._safe(receiver, f"s4-calendar/{booking['term']}.json")
+    schedule._guard(readers.veto)
+    saved = appointment
+    if isinstance(readers.episode, ScheduledPublic):
+        booked = h._now().value
+        schedule._check(now <= booked < d["development_ns"], "PUBLIC_BOOKING")
+        saved = dict(appointment, public_booked_ns=booked)
+    schedule.publish_v1(path, saved)
+    schedule._check(schedule.read_v1(path) == saved, "CALENDAR_CHANGED")
+    return appointment
+
+
 def run_day(receiver, learning, *, terms, attest, await_signal, readers):
     """Start before development. External owners date the plan and notify availability."""
     with schedule.offline_copy(receiver, learning):
@@ -648,45 +700,8 @@ def run_day(receiver, learning, *, terms, attest, await_signal, readers):
         schedule._guard(readers.veto)
         if booking is None:
             return _result("WAIT_CALENDAR", design=design)
-        schedule._check(
-            set(booking) == {"calendar", "calendar_pin", "baseline", "term", "design_pin"},
-            "BOOKING",
-        )
-        d = schedule._read(design, booking["design_pin"])
-        cal = schedule.read(booking["calendar"], booking["calendar_pin"])
-        now = h._now().value
-        matching = [t for t in cal["terms"] if t["id"] == booking["term"]]
-        schedule._check(
-            len(matching) == 1
-            and matching[0]["revision"] == d["revision"]
-            and matching[0]["mode"] == "schedule"
-            and matching[0]["duty"] == "REQUIRED"
-            and matching[0]["due"] == d["due"]
-            and cal["mandate"] == booking["design_pin"]
-            and sorted(cal["slots"]) == sorted(schedule.journal.SURFACES)
-            and d["frozen_ns"] <= cal["issued"] * NS <= now < d["development_ns"],
-            "BOOKING",
-        )
-        empty = schedule.sealed(
-            dict(calendar=booking["calendar_pin"], as_of=now // NS, sources=[], receipts=[])
-        )
-        schedule.master.start.reconcile(
-            booking["calendar"],
-            empty,
-            trusted_calendar=booking["calendar_pin"],
-            trusted_observations=empty["sha256"],
-            baseline=booking["baseline"],
-        )
-        appointment = dict(design=design, **booking)
-        path = h._safe(receiver, f"s4-calendar/{booking['term']}.json")
-        schedule._guard(readers.veto)
-        saved = appointment
-        if isinstance(readers.episode, ScheduledPublic):
-            booked = h._now().value
-            schedule._check(now <= booked < d["development_ns"], "PUBLIC_BOOKING")
-            saved = dict(appointment, public_booked_ns=booked)
-        schedule.publish_v1(path, saved)
-        schedule._check(schedule.read_v1(path) == saved, "CALENDAR_CHANGED")
+        appointment = _publish_booking(receiver, design, booking, readers)
+        d = design["body"]
         available = await_signal(d["due"], d["revision"])
         schedule._guard(readers.veto)
         if available is not True:
