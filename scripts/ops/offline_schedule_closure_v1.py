@@ -154,7 +154,7 @@ class _Review:
             authority="NONE",
         )
 
-    def collect(self, worker, appointment, signal):
+    def collect(self, worker, appointment, signal, after_close=None):
         root, vault = self.root, self.vault
         run, veto = self.batch.run, worker._veto
         proof = self.originals()
@@ -266,7 +266,7 @@ class _Review:
         roles._save(vault, closed.name, dict(witness=pin, complete=digest), veto)
         self.guard()
         slot = appointment["design"]["body"]["slot"]
-        return cycle._result(
+        receipt = cycle._result(
             "ROLES_RECEIVED",
             complete=digest,
             witness=pin,
@@ -276,9 +276,15 @@ class _Review:
             attempt=run.attempt,
         )
 
+        if after_close is None:
+            return receipt
+        return after_close(self, appointment, signal, result, readers, receipt)
+
 
 class RoleClosure(execution.RoleExecution):
     """The same explicit poll/drive as execution, ending at the four-role readback."""
+
+    _after_close = None
 
     def _day(self, worker, paths, pins, key, copy_pin):
         owner = self.handoff.read_pin
@@ -331,4 +337,6 @@ class RoleClosure(execution.RoleExecution):
             selected = replace(selected, source=replace(selected.source, approval=self.approval))
             batch = execution._Round(worker, selected, self.approval)
             with intake.exclusive_v1(h._safe(owner.root, "witness.lock")):
-                return _Review(batch, owner, key, root, vault).collect(worker, appointment, signal)
+                return _Review(batch, owner, key, root, vault).collect(
+                    worker, appointment, signal, self._after_close
+                )

@@ -65,8 +65,12 @@ def freeze(result, orders, design, *, result_pin, design_pin, run):
     """The outside caller must retain the returned pin before the first future observation."""
     _offline()
     parent = _parent(result, orders, result_pin, run)
+    return _freeze(parent, design, design_pin, start.time_ns())
+
+
+def _freeze(parent, design, design_pin, now):
+    """Same prospective contract for the ordinary and the scheduled parent."""
     d = read(design, design_pin)
-    now = start.time_ns()
     _check(
         set(d)
         == {"native", "start", "end", "labels", "forecast", "reference", "execution", "portfolio"}
@@ -94,7 +98,7 @@ def freeze(result, orders, design, *, result_pin, design_pin, run):
         not in {
             prediction["source"],
             d["execution"],
-            result_pin,
+            parent["result"],
             parent["primary"],
             *(x["source"] for x in d["labels"].values()),
         },

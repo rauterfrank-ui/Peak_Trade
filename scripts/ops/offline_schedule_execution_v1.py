@@ -457,6 +457,8 @@ class RoleExecution:
                 days.append(dict(result, term=term))
         return cycle._result("ROLE_EXECUTION", intake=state, days=days)
 
+    _finished = ("RESPONSES_READY", "ROLES_RECEIVED")
+
     def drive(self, series, *, trusted, copy_pin, event):
         worker = self.handoff.inbox._worker(signals._layout(self.handoff.inbox.root))
         while True:
@@ -464,13 +466,13 @@ class RoleExecution:
             state = self.poll(series, trusted=trusted, copy_pin=copy_pin)
             days = state["days"]
             wake = state["intake"]["wake_ns"]
-            if (
-                days and all(d["status"] in ("RESPONSES_READY", "ROLES_RECEIVED") for d in days)
-            ) or (not days and wake is None):
+            if (days and all(d["status"] in self._finished for d in days)) or (
+                not days and wake is None
+            ):
                 return state
             # A missing sibling must not cost a completed Shadow role its O4 archive.
             if days and all(
-                d["status"] in ("RESPONSES_READY", "ROLES_RECEIVED")
+                d["status"] in self._finished
                 or (
                     d["status"] == "INCOMPLETE_EXECUTION"
                     and set(d["pending"]) <= set(d["unstarted"] + d["unresolved"])

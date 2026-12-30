@@ -239,7 +239,7 @@ def _result(status, **details):
     return dict(status=status, **details, **h.LIMITS)
 
 
-def _step(design, design_pin, signal, readers):
+def _step(design, design_pin, signal, readers, *, closed=None):
     d = schedule._read(design, design_pin)
     intake = schedule._guard(readers.veto)
     run, _, _, _ = schedule._signal(design, design_pin, signal["proof"])
@@ -250,7 +250,11 @@ def _step(design, design_pin, signal, readers):
     if isinstance(group, roles.FiveRoles):
         schedule._check(type(group.source) is JournalEpisode, "PUBLIC_OWNER")
         intake._require_current_receiver(run.sha)
-        cohort = roles.collect(group, run, design, signal, db, readers.veto, _receipt)
+        if closed is None:
+            cohort = roles.collect(group, run, design, signal, db, readers.veto, _receipt)
+        else:
+            cohort = closed
+            roles.confirm(cohort, db, run, _receipt)
         if cohort["status"] != "ROLES_RECEIVED":
             return cohort
         response = cohort["row"], cohort["bundle"], cohort["bundle"]["sha256"]
@@ -336,12 +340,16 @@ def _step(design, design_pin, signal, readers):
     resolved = (
         schedule.read_v1(h._safe(work, "s4-schedule/realization.json"))
         if cursor.exists()
+        or (closed is not None and h._safe(work, "s4-schedule/realization.json").exists())
         else schedule.research(row, **args)
     )
     if "body" not in resolved:
         return _result(resolved["status"], research=resolved)
     facts = resolved["body"]
-    if facts["decision"]["status"] != schedule.master.candidate.decisions.AWAITING:
+    if (
+        closed is None
+        and facts["decision"]["status"] != schedule.master.candidate.decisions.AWAITING
+    ):
         return _result("HOLD_RESEARCH", realization=resolved)
 
     # Freeze the 01b cut only once. Rebuild all facts on retry, including the journal.
@@ -373,6 +381,19 @@ def _step(design, design_pin, signal, readers):
     schedule._guard(readers.veto)
     if approval is None:
         return _result("WAIT_REVIEW", request=record)
+    if closed is not None:
+        # The independent judge validates the ticket without submitting or registering it.
+        roles.confirm(closed, db, run, _receipt)
+        schedule._check(
+            schedule.read_v1(claim) == binding
+            and schedule.read_v1(cursor) == record
+            and approval["status"] in ("HOLD_RESEARCH", "REVIEWED_CANDIDATE", "EXPIRED")
+            and approval["realization"] == record["realization"]
+            and approval["complete"] == schedule.dg(closed["complete"])
+            and approval["authority"] == "NONE",
+            "REVIEW_CHANGED",
+        )
+        return approval
     ticket = _ticket(design, design_pin, back, deepcopy(approval), readers)
 
     def confirm():

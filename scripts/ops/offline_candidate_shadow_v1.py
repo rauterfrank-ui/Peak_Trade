@@ -1,6 +1,6 @@
 """Reopen one completed, separately copied scheduled case for prospective offline Shadow."""
 
-from contextlib import nullcontext
+from contextlib import nullcontext, contextmanager
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -111,6 +111,17 @@ def deliver(archive, store, run, slot, key, *, instruction, trusted, minute=None
         "SHADOW_CASE",
     )
     (item,) = (i for i in row.get("episodes", [row]) if i["review_key"] == key)
+    with _original_chain(run, session, slot, row, item, root) as chain:
+        result = shadow.advance(work, chain, **event)
+        if result["status"] == "VERIFIED":
+            result["observation"] = observation(work, result)
+        return result
+
+
+@contextmanager
+def _original_chain(run, session, slot, row, item, root):
+    """Keep the original admission and its lease scoped to the cold read."""
+    work = _safe(root, "research")
     profile = session / "LANE_1/slot.json" if slot == 1 else session / "slot-gebunden.json"
     scope = intake.ranked_shadow_observation_scope_v1(profile) if slot in (1, 4) else nullcontext()
     with intake.exclusive_v1(_safe(root, ".lock")), scope as bound:
@@ -151,10 +162,7 @@ def deliver(archive, store, run, slot, key, *, instruction, trusted, minute=None
             intake.gate.require_self_learning_provenance_eligibility_v1(outcome)
             chain = read_learning_research_chain_v1(work, evidence["content_hash"])
             require(chain["source"]["admission"] == digest_v1(packet), "SHADOW_ADMISSION")
-            result = shadow.advance(work, chain, **event)
-            if result["status"] == "VERIFIED":
-                result["observation"] = observation(work, result)
-            return result
+            yield chain
         finally:
             _scheduled_research_binding.reset(selected)
             intake.gate._scheduled_case.reset(token)
