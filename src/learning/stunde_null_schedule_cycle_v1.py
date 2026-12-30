@@ -239,7 +239,7 @@ def _result(status, **details):
     return dict(status=status, **details, **h.LIMITS)
 
 
-def _step(design, design_pin, signal, readers):
+def _step(design, design_pin, signal, readers, *, closed=None, windows=False):
     d = schedule._read(design, design_pin)
     intake = schedule._guard(readers.veto)
     run, _, _, _ = schedule._signal(design, design_pin, signal["proof"])
@@ -250,7 +250,11 @@ def _step(design, design_pin, signal, readers):
     if isinstance(group, roles.FiveRoles):
         schedule._check(type(group.source) is JournalEpisode, "PUBLIC_OWNER")
         intake._require_current_receiver(run.sha)
-        cohort = roles.collect(group, run, design, signal, db, readers.veto, _receipt)
+        if closed is None:
+            cohort = roles.collect(group, run, design, signal, db, readers.veto, _receipt)
+        else:
+            cohort = closed
+            roles.confirm(cohort, db, run, _receipt)
         if cohort["status"] != "ROLES_RECEIVED":
             return cohort
         response = cohort["row"], cohort["bundle"], cohort["bundle"]["sha256"]
@@ -336,12 +340,16 @@ def _step(design, design_pin, signal, readers):
     resolved = (
         schedule.read_v1(h._safe(work, "s4-schedule/realization.json"))
         if cursor.exists()
+        or (closed is not None and h._safe(work, "s4-schedule/realization.json").exists())
         else schedule.research(row, **args)
     )
     if "body" not in resolved:
         return _result(resolved["status"], research=resolved)
     facts = resolved["body"]
-    if facts["decision"]["status"] != schedule.master.candidate.decisions.AWAITING:
+    if (
+        closed is None
+        and facts["decision"]["status"] != schedule.master.candidate.decisions.AWAITING
+    ):
         return _result("HOLD_RESEARCH", realization=resolved)
 
     # Freeze the 01b cut only once. Rebuild all facts on retry, including the journal.
@@ -373,6 +381,21 @@ def _step(design, design_pin, signal, readers):
     schedule._guard(readers.veto)
     if approval is None:
         return _result("WAIT_REVIEW", request=record)
+    if closed is not None:
+        # Stop at the verdict unless the caller explicitly requested both prospective windows.
+        roles.confirm(closed, db, run, _receipt)
+        schedule._check(
+            schedule.read_v1(claim) == binding
+            and schedule.read_v1(cursor) == record
+            and approval["status"] in ("HOLD_RESEARCH", "REVIEWED_CANDIDATE", "EXPIRED")
+            and approval["realization"] == record["realization"]
+            and approval["complete"] == schedule.dg(closed["complete"])
+            and approval["authority"] == "NONE",
+            "REVIEW_CHANGED",
+        )
+        if not windows or approval["status"] != "REVIEWED_CANDIDATE":
+            return approval
+        approval = approval["approval"]
     ticket = _ticket(design, design_pin, back, deepcopy(approval), readers)
 
     def confirm():
@@ -477,7 +500,7 @@ def _first_events(review, db, run, received, until, slots=roles._slots):
     return limit
 
 
-def _public_step(path, appointment, signal, readers):
+def _public_step(path, appointment, signal, readers, *, verify_returns=None):
     """The public owner may arrive later. Never infer its receipt from the local files."""
     from src.learning.stunde_null_schedule_receiver_v1 import Receiver
 
@@ -576,12 +599,28 @@ def _public_step(path, appointment, signal, readers):
         authority="NONE",
     )
     roles._save(root, link_path.name, link, readers.veto)
-    result = _step(
-        appointment["design"],
-        appointment["design_pin"],
-        dict(signal, public_link=schedule.sealed(link)),
-        replace(readers, episode=worker.group()),
-    )
+    linked_signal = dict(signal, public_link=schedule.sealed(link))
+    if verify_returns is None:
+        result = _step(
+            appointment["design"],
+            appointment["design_pin"],
+            linked_signal,
+            replace(readers, episode=worker.group()),
+        )
+    else:
+        # The independent response owner stops before any research claim or window.
+        result = roles.collect(
+            worker.group(),
+            run,
+            appointment["design"],
+            linked_signal,
+            db,
+            readers.veto,
+            _receipt,
+            verify_returns=verify_returns,
+        )
+        if result["status"] == "ROLES_RECEIVED":
+            roles.confirm(result, db, run, _receipt)
     schedule._guard(readers.veto)
     issued = schedule.read_v1(dispatch)
     schedule._check(
@@ -639,6 +678,58 @@ def run_cycle(
         return _step(design, design_pin, signal, readers)
 
 
+def _validate_booking(design, booking, now):
+    """Use the original admission instant when checking an already published appointment."""
+    schedule._check(
+        set(booking) == {"calendar", "calendar_pin", "baseline", "term", "design_pin"},
+        "BOOKING",
+    )
+    d = schedule._read(design, booking["design_pin"])
+    cal = schedule.read(booking["calendar"], booking["calendar_pin"])
+    matching = [t for t in cal["terms"] if t["id"] == booking["term"]]
+    schedule._check(
+        len(matching) == 1
+        and matching[0]["revision"] == d["revision"]
+        and matching[0]["mode"] == "schedule"
+        and matching[0]["duty"] == "REQUIRED"
+        and matching[0]["due"] == d["due"]
+        and cal["mandate"] == booking["design_pin"]
+        and sorted(cal["slots"]) == sorted(schedule.journal.SURFACES)
+        and d["frozen_ns"] <= cal["issued"] * NS <= now < d["development_ns"],
+        "BOOKING",
+    )
+    empty = schedule.sealed(
+        dict(calendar=booking["calendar_pin"], as_of=now // NS, sources=[], receipts=[])
+    )
+    schedule.master.start.reconcile(
+        booking["calendar"],
+        empty,
+        trusted_calendar=booking["calendar_pin"],
+        trusted_observations=empty["sha256"],
+        baseline=booking["baseline"],
+    )
+    return d
+
+
+def _publish_booking(receiver, design, booking, readers):
+    """Same prospective admission for a fresh or independently confirmed pending design."""
+    intake = schedule._guard(readers.veto)
+    schedule._check(intake._research_paths()[0] == receiver, "COPY_SCOPE")
+    now = h._now().value
+    d = _validate_booking(design, booking, now)
+    appointment = dict(design=design, **booking)
+    path = h._safe(receiver, f"s4-calendar/{booking['term']}.json")
+    schedule._guard(readers.veto)
+    saved = appointment
+    if isinstance(readers.episode, ScheduledPublic):
+        booked = h._now().value
+        schedule._check(now <= booked < d["development_ns"], "PUBLIC_BOOKING")
+        saved = dict(appointment, public_booked_ns=booked)
+    schedule.publish_v1(path, saved)
+    schedule._check(schedule.read_v1(path) == saved, "CALENDAR_CHANGED")
+    return appointment
+
+
 def run_day(receiver, learning, *, terms, attest, await_signal, readers):
     """Start before development. External owners date the plan and notify availability."""
     with schedule.offline_copy(receiver, learning):
@@ -648,45 +739,8 @@ def run_day(receiver, learning, *, terms, attest, await_signal, readers):
         schedule._guard(readers.veto)
         if booking is None:
             return _result("WAIT_CALENDAR", design=design)
-        schedule._check(
-            set(booking) == {"calendar", "calendar_pin", "baseline", "term", "design_pin"},
-            "BOOKING",
-        )
-        d = schedule._read(design, booking["design_pin"])
-        cal = schedule.read(booking["calendar"], booking["calendar_pin"])
-        now = h._now().value
-        matching = [t for t in cal["terms"] if t["id"] == booking["term"]]
-        schedule._check(
-            len(matching) == 1
-            and matching[0]["revision"] == d["revision"]
-            and matching[0]["mode"] == "schedule"
-            and matching[0]["duty"] == "REQUIRED"
-            and matching[0]["due"] == d["due"]
-            and cal["mandate"] == booking["design_pin"]
-            and sorted(cal["slots"]) == sorted(schedule.journal.SURFACES)
-            and d["frozen_ns"] <= cal["issued"] * NS <= now < d["development_ns"],
-            "BOOKING",
-        )
-        empty = schedule.sealed(
-            dict(calendar=booking["calendar_pin"], as_of=now // NS, sources=[], receipts=[])
-        )
-        schedule.master.start.reconcile(
-            booking["calendar"],
-            empty,
-            trusted_calendar=booking["calendar_pin"],
-            trusted_observations=empty["sha256"],
-            baseline=booking["baseline"],
-        )
-        appointment = dict(design=design, **booking)
-        path = h._safe(receiver, f"s4-calendar/{booking['term']}.json")
-        schedule._guard(readers.veto)
-        saved = appointment
-        if isinstance(readers.episode, ScheduledPublic):
-            booked = h._now().value
-            schedule._check(now <= booked < d["development_ns"], "PUBLIC_BOOKING")
-            saved = dict(appointment, public_booked_ns=booked)
-        schedule.publish_v1(path, saved)
-        schedule._check(schedule.read_v1(path) == saved, "CALENDAR_CHANGED")
+        appointment = _publish_booking(receiver, design, booking, readers)
+        d = design["body"]
         available = await_signal(d["due"], d["revision"])
         schedule._guard(readers.veto)
         if available is not True:

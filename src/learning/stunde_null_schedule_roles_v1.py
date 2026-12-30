@@ -242,7 +242,7 @@ def _consume(intake, run, task, row, receipt, accepted, veto):
     )
 
 
-def collect(group, run, design, signal, db, veto, receipt_for):
+def collect(group, run, design, signal, db, veto, receipt_for, *, verify_returns=None):
     """Dispatch before decisions. Preserve partial progress and rebuild every receipt on resume."""
     intake = s._guard(veto)
     d = design["body"]
@@ -399,6 +399,8 @@ def collect(group, run, design, signal, db, veto, receipt_for):
     )
     _check(receipts == [receipt_for(db, run, i) for i in _slots], "ROLE_JOURNAL")
     complete = dict(dispatch=parent, public=shared["receipt"], returns=returns, authority="NONE")
+    if verify_returns is not None:
+        _check(verify_returns(deepcopy(complete)) == s.dg(complete), "ROLE_CONFIRMATION")
     _save(root, "complete.json", complete, veto)
     return dict(
         status="ROLES_RECEIVED",

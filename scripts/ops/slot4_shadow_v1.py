@@ -7,7 +7,7 @@ from pathlib import Path
 from time import time
 
 from scripts.ops.independent_slot_selection_v1 import available_config
-from src.ops.independent_slot_occupancy_v1 import occupy
+from scripts.ops.offline_schedule_case_v1 import session_lease
 from scripts.ops import prepared_five_slot_run_v1 as runner
 from src.ops.shadow_slot4_market_binding_v1 import valid_session
 from scripts.ops.ranked_start_companion_v1 import RankedStartCompanion
@@ -75,7 +75,7 @@ def start(
         read_ranked_run_slot_v1(cfg).prepared_slot4_session == root.name,
         "SLOT4_PREPARED_POSITION_BINDING_MISMATCH",
     )
-    with occupy(4, cfg["native_instrument_id"]) as lease:
+    with session_lease(4, cfg["native_instrument_id"], root) as lease:
         return _observe(
             root,
             cfg,

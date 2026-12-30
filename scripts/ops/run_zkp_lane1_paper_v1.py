@@ -1715,9 +1715,11 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
 
                 check_request(args.run_root, ranked_config, standalone_lane, requested)
             if standalone_lane:
-                from src.ops.independent_slot_occupancy_v1 import occupy
+                from scripts.ops.offline_schedule_case_v1 import session_lease
 
-                resources.enter_context(occupy(int(standalone_lane[-1]), slot.native_id))
+                resources.enter_context(
+                    session_lease(int(standalone_lane[-1]), slot.native_id, args.run_root)
+                )
             funding_reader = None
             if (
                 ranked_config
