@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b8424d095078a4a51df8bd44a42bf966712c67343792b6548a1fdca4b3ec07b5"
+      "sha256": "410a93f447fd65cd4688b24f4f654d65797a0b72bddf61d58ab306e623c9237e"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "a8cadeda10d377eafae13f85a3c4fd15693dfe8fee80f81fbf875c1235e2ca3e"
+      "sha256": "f0cb456d08f77c217311f6cecb0108f291be838733e4bdf01d8bfa92489c894f"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -3274,7 +3274,12 @@
     {
       "path": "scripts/ops/offline_schedule_preparation_v1.py",
       "before_sha256": null,
-      "sha256": "a35c8d677a665cb6f03f11be5ead08c27c30374def5e18d644b1823d19f48b46"
+      "sha256": "632c00fccab444c967ea0298e4cf0c868c7652d57427b79743fab0719b12b4bb"
+    },
+    {
+      "path": "scripts/ops/offline_schedule_protocol_v1.py",
+      "before_sha256": null,
+      "sha256": "87052f757acac5b93eea3c803d94e0707a03fdf318be8a255f35d0c5a84bba51"
     },
     {
       "path": "scripts/ops/offline_schedule_provenance_v1.py",
@@ -3312,9 +3317,14 @@
       "sha256": "168e4f5e651c344b787455cbf1da84823ea76da4a9d359140d27b4b205514327"
     },
     {
+      "path": "scripts/ops/offline_schedule_singles_v1.py",
+      "before_sha256": null,
+      "sha256": "be2f3368519b5667a750b84228047368f78c04dcd57ae9359f5c20c9e61fe40a"
+    },
+    {
       "path": "scripts/ops/offline_schedule_study_v1.py",
       "before_sha256": null,
-      "sha256": "9c97ce0bdab9f9cce6de2b855d97b6c3e487e713c32b1faf16274d335b8a5c5f"
+      "sha256": "0117fefe9d2c80a88fbb0ad8e996d4d16f7352fea1213eb6359d39849be7f1e0"
     },
     {
       "path": "scripts/ops/offline_schedule_supervision_v1.py",
@@ -9920,6 +9930,11 @@
       "path": "tests/learning/test_stunde_null_schedule_preparation_v1.py",
       "before_sha256": null,
       "sha256": "bc9821eed5c8ba51c3111c51b136b7b4c6939a94423a1d911fd3d4ac0e6e522f"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_protocol_v1.py",
+      "before_sha256": null,
+      "sha256": "bf29b515cdabe7b000a2d0bcf380e10f1072901062a0c56b85fd19636a0433c5"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_provenance_v1.py",

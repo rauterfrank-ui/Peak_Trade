@@ -9,6 +9,7 @@ import pandas as pd
 
 from scripts.ops import offline_schedule_external_v1 as external
 from scripts.ops import offline_schedule_preparation_v1 as preparation
+from scripts.ops import offline_schedule_protocol_v1 as protocol
 from scripts.ops import offline_schedule_provenance_v1 as trace
 from scripts.ops import offline_schedule_research_v1 as research
 from src.experiments import scheduled_core_learning_v1 as core
@@ -85,7 +86,8 @@ def _roots(root, records, register):
 def bind(root, spec, windows, series=None, first_choices=None):
     """Pin feed identities and the future grid before the first development day."""
     _check(
-        set(spec) - {"journal", "preparation"} == {"records", "register", "channels", "windows"},
+        set(spec) - {"journal", "preparation", "qualification"}
+        == {"records", "register", "channels", "windows"},
         "STUDY_POLICY",
     )
     ids = spec["channels"]
@@ -123,6 +125,10 @@ def bind(root, spec, windows, series=None, first_choices=None):
         preparation.bind(result, spec["preparation"], series, first_choices)
     else:
         _check(not set(ids.values()).intersection(preparation.ORIGINS.values()), "PREFIX_REQUIRED")
+    if "qualification" in spec:
+        protocol.bind(result, spec)
+    else:
+        _check(protocol.ORIGIN not in ids.values(), "SINGLE_REQUIRED")
     return result
 
 
@@ -200,6 +206,8 @@ class _Feeds:
             )
         if channel in preparation.ORIGINS and "preparation" in self.binding:
             item["prefix"] = preparation.verify(self, channel, record, cutoff)
+        if channel == "protocol" and "qualification" in self.binding:
+            item["studies"] = protocol.verify(self, record)
         if self.journal:
             item["journal"] = self.journal.record(channel, item, record, proof, cutoff)
         self.pins[channel] = item

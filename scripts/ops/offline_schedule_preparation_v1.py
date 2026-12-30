@@ -526,27 +526,15 @@ def verify(feeds, channel, record, cutoff):
 
 
 def _deliver(binding, case, role, sign, guard):
-    paths = [Path(a[0]) for a in binding["paths"]]
-    source, counter = paths
-    author = role == "author"
-    dest = source if author else counter
-    policy = binding["preparation"]
     raw_path, result_path, files = _paths(case)
-
-    def exists(root, name):
-        return os.path.lexists(h._safe(root, name))
-
-    def save(name, value):
-        guard()
-        s.publish_v1(h._safe(dest, name), value)
-        check(s.dg(read(dest, name)) == s.dg(value), "PREFIX_WRITE")
-        guard()
-
+    author = role == "author"
+    policy = binding["preparation"]
+    source, counter, exists, save = _storage(binding, role, guard)
     guard()
     if not exists(source, raw_path):
         check(
             not exists(source, result_path)
-            and not any(exists(p, n) for p in paths for n in files.values()),
+            and not any(exists(p, n) for p in (source, counter) for n in files.values()),
             "PREFIX_LOST",
         )
         if not author:
@@ -558,7 +546,9 @@ def _deliver(binding, case, role, sign, guard):
         save(raw_path, _capture(case, policy, guard))
     raw = read(source, raw_path)
     if not exists(source, result_path):
-        check(not any(exists(p, n) for p in paths for n in files.values()), "PREFIX_LOST")
+        check(
+            not any(exists(p, n) for p in (source, counter) for n in files.values()), "PREFIX_LOST"
+        )
         if not author:
             return "WAIT_SOURCE"
         evidence, records = derive(case, policy, raw, guard)
@@ -566,6 +556,42 @@ def _deliver(binding, case, role, sign, guard):
     else:
         evidence = read(source, result_path)
         _, records = derive(case, policy, raw, guard, saved=evidence, cutoff=clock())
+    return _publish(
+        binding,
+        case,
+        role,
+        sign,
+        guard,
+        files,
+        records,
+        evidence["known_ns"],
+        "prefix",
+        s.dg([raw, evidence]),
+    )
+
+
+def _storage(binding, role, guard):
+    paths = [Path(a[0]) for a in binding["paths"]]
+    source, counter = paths
+    author = role == "author"
+    dest = source if author else counter
+
+    def exists(root, name):
+        return os.path.lexists(h._safe(root, name))
+
+    def save(name, value):
+        guard()
+        s.publish_v1(h._safe(dest, name), value)
+        check(s.dg(read(dest, name)) == s.dg(value), "PREFIX_WRITE")
+        guard()
+
+    return source, counter, exists, save
+
+
+def _publish(binding, case, role, sign, guard, files, records, known, field, pin):
+    source, counter, exists, save = _storage(binding, role, guard)
+    author = role == "author"
+    dest = source if author else counter
     if author:
         for k, path in files.items():
             if exists(counter, path):
@@ -588,10 +614,10 @@ def _deliver(binding, case, role, sign, guard):
         lower = ctx._at(proof["known"])
         check(
             proof == dict(record=s.dg(records[k]), known=proof["known"])
-            and evidence["known_ns"] <= lower <= clock(),
+            and known <= lower <= clock(),
             "PREFIX_PROOF",
         )
-        item = dict(record=proof["record"], witness=s.dg(proof), prefix=s.dg([raw, evidence]))
+        item = dict(record=proof["record"], witness=s.dg(proof), **{field: pin})
         topic = ["channel", k, None]
         name = trace.path_for(case, topic)
         content = s.dg(item)
@@ -618,6 +644,10 @@ def _deliver(binding, case, role, sign, guard):
 
 def requested(root, *, trusted, veto, role, sign):
     """External polling entry for one key holder. sign(channel, bytes) returns hex."""
+    return _requested(root, trusted, veto, role, sign, _deliver)
+
+
+def _requested(root, trusted, veto, role, sign, deliver, prior=None):
     from scripts.ops import offline_schedule_study_v1 as study
 
     h.attribution._offline()
@@ -634,7 +664,7 @@ def requested(root, *, trusted, veto, role, sign):
         "PREFIX_MANDATE",
     )
     binding = manifest["study"]
-    answers = {}
+    answers = {} if prior is None else prior(root, manifest, trusted, veto, role, sign)
     folder = h._safe(root, "source/context")
     if not folder.exists():
         return answers
@@ -679,5 +709,5 @@ def requested(root, *, trusted, veto, role, sign):
 
         guard()
         study.custody.handoff.intake.host.clean_revision(day["selection"]["revision"])
-        answers[key] = _deliver(binding, case, role, sign, guard)
+        answers[key] = deliver(binding, case, role, sign, guard)
     return answers
