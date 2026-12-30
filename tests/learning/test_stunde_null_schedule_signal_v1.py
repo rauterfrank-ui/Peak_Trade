@@ -95,8 +95,8 @@ def test_from_empty_copy_through_request_and_restart(inbox):
 def test_empty_list_then_external_wake(inbox):
     t = inbox
     t.book()
-    t.read = (
-        lambda p: dict(total_count=0, workflow_runs=[])
+    t.read = lambda p: (
+        dict(total_count=0, workflow_runs=[])
         if p.startswith("actions/workflows/")
         else t.original(p)
     )

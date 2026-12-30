@@ -6821,7 +6821,7 @@
         "tests/learning/test_stunde_null_schedule_receiver_v1.py": "6a7682e33cc23bb383be6401a2cf66db55906d40b8c3b6b31516163621001ae5",
         "tests/learning/test_stunde_null_schedule_research_v1.py": "a3e30efa740fcec5bc53e619ad501f37ec83a93c9ac7251b539b3eb61169defa",
         "tests/learning/test_stunde_null_schedule_roles_v1.py": "54896c6fe6a98950a4b983f2e6ea5ea2f639b22ddc3793c1274806fb593308b6",
-        "tests/learning/test_stunde_null_schedule_signal_v1.py": "cd007f7de467dd7f3d792d2f60895770825a99b8fb86d0d0aa69f0ed46a7d1c3",
+        "tests/learning/test_stunde_null_schedule_signal_v1.py": "183092c8f3b937d6f0ba8e9da625ca9a19096c25b2fe4df449c120f70d6d74e5",
         "tests/learning/test_stunde_null_schedule_supervision_v1.py": "127d02878c4d48b62048c9f32ae22e91d4c62cd44363e8214a16a17bc6c9e984",
         "tests/learning/test_stunde_null_schedule_v1.py": "7b52ffeeeff951d588f8e4d42876f863228b2a852d32aadcdd4add3eda923f18",
         "tests/learning/test_stunde_null_schedule_windows_v1.py": "005b6f975c1ccb7cc7b60c9da27ba2be547f60406b54faeeaa422e08f31dcc00",
