@@ -6,9 +6,8 @@ import json
 import os
 from pathlib import Path
 
-import pandas as pd
-
 from scripts.ops import offline_schedule_market_v1 as market
+from scripts.ops import offline_schedule_study_v1 as study
 from scripts.ops import offline_schedule_supervision_v1 as watch
 
 s, h, signals, custody = watch.s, watch.h, watch.signals, watch.custody
@@ -162,7 +161,7 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
     signals._layout(root)
     plan = s.read(proposal, trusted)
     _check(
-        set(plan) == {"series", "windows", "origins"}
+        set(plan) - {"study"} == {"series", "windows", "origins"}
         and not root.exists()
         and root.parent.is_dir(),
         "SUPPLY_START",
@@ -207,6 +206,7 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
     )
     for key in keys:
         watch.research._terms(plan["windows"][key], dict(open_ns=int(key)))
+    sources = study.bind(root, plan["study"], plan["windows"]) if "study" in plan else None
     # Validate instrument-independent plan fields before any public acquisition.
     _check(
         set(series) == {"days", "lead_ns", "first_open_ns", "advance_ns", "baseline", "revision"}
@@ -263,6 +263,9 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
         policy=policy,
         authority="NONE",
     )
+    if sources is not None:
+        manifest["study"] = study.bind(root, plan["study"], plan["windows"], series)
+        _check(manifest["study"]["paths"] == sources["paths"], "STUDY_ROOT_CHANGED")
     guard()
     with s.offline_copy(*signals._layout(inbox.root)[:2]):
         pin = cycle.roles._save(source, "manifest.json", manifest, stop)
@@ -270,7 +273,7 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
     return pin
 
 
-def _context(root, veto):
+def _context(root, veto, sources=None):
     """The study producer and its separate witness supply evidence, never a verdict."""
 
     def receive(key, stage, parent):
@@ -282,6 +285,9 @@ def _context(root, veto):
         confirm = f"witness/context/{key}/{stage}.json"
         proof = h._safe(root, confirm)
         accepted = h._safe(folder, "accepted.json")
+        if sources is not None:
+            if not study.supply(root, sources, request, address, veto):
+                return None
         if not proof.exists():
             _check(not accepted.exists(), "SUPPLY_CONTEXT_LOST")
             return None
@@ -307,38 +313,7 @@ def _context(root, veto):
             )
             frame = None
             if data is not None:
-                # Native receipts hash CSV bytes. Sorted JSON object keys would change the
-                # feature order, so preserve the publisher's ordered columns and index label.
-                _check(set(data) == {"columns", "rows", "index_name"}, "SUPPLY_CONTEXT_TABLE")
-                columns, rows = data["columns"], data["rows"]
-                _check(
-                    isinstance(columns, list)
-                    and all(type(k) is str for k in columns)
-                    and len(set(columns)) == len(columns)
-                    and {"decision_time", "is_final"} <= set(columns)
-                    and (data["index_name"] is None or type(data["index_name"]) is str)
-                    and isinstance(rows, list)
-                    and rows
-                    and all(
-                        isinstance(row, dict)
-                        and set(row) == set(columns)
-                        and isinstance(row["decision_time"], str)
-                        and row["is_final"] is True
-                        for row in rows
-                    ),
-                    "SUPPLY_CONTEXT_BARS",
-                )
-                frame = pd.DataFrame.from_records(rows, columns=columns)
-                frame.index = pd.DatetimeIndex(
-                    [pd.Timestamp(r["decision_time"]) for r in rows], name=data["index_name"]
-                )
-                _check(
-                    str(frame.index.tz) == "UTC"
-                    and frame.index.is_unique
-                    and frame.index.is_monotonic_increasing,
-                    "SUPPLY_CONTEXT_TIME",
-                )
-                frame["decision_time"] = frame.index
+                frame = study.frame_of(data)
             result += (frame, json.loads(s.CONFIG.read_bytes())["engine"])
         s._guard(veto)
         _check(
@@ -377,7 +352,7 @@ def advance(root, *, trusted, veto, approval, event=None):
     hand = handoff.PublicHandoff(inbox, witness, _provider(inbox, calendar))
     worker = inbox._worker(signals._layout(inbox.root))
     windows = watch.windows.RoleWindows(
-        hand, approval, manifest["policy"], _context(root, worker._veto)
+        hand, approval, manifest["policy"], _context(root, worker._veto, manifest.get("study"))
     )
     supervisor = watch.ScheduleSupervisor(windows)
     run = supervisor.poll if event is None else supervisor.drive
