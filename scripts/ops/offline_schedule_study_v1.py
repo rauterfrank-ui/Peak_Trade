@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from scripts.ops import offline_schedule_external_v1 as external
 from scripts.ops import offline_schedule_research_v1 as research
 from src.experiments import scheduled_core_learning_v1 as core
 
@@ -90,6 +91,8 @@ def bind(root, spec, windows, series=None):
         and set(spec["windows"]) == set(windows),
         "STUDY_CHANNELS",
     )
+    if set(ids.values()) & set(external.ORIGINS.values()):
+        _check(all(ids[k] == v for k, v in external.ORIGINS.items()), "STUDY_PUBLIC_PAIR")
     paths = _roots(root, spec["records"], spec["register"])
     days = {}
     last = 0
@@ -166,7 +169,19 @@ class _Feeds:
             and ctx._at(record["known"]) <= ctx._at(proof["known"]) <= cutoff,
             "STUDY_SOURCE",
         )
-        self.pins[channel] = dict(record=pin, witness=s.dg(proof))
+        item = dict(record=pin, witness=s.dg(proof))
+        if self.ids[channel] in external.ORIGINS.values():
+            if not os.path.lexists(h._safe(counter, external.marker(self.window))):
+                raise _Pending
+            item["captures"] = external.check_public(
+                self.binding["paths"],
+                self.window,
+                channel,
+                record,
+                proof,
+                lambda: s._guard(self.veto),
+            )
+        self.pins[channel] = item
         return record["value"], record["known"]
 
     def design(self, parent, now):

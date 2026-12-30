@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c992faa428c4cec78691011210ea2b9df3c90f63e1c139118b751aa4c7d3096a"
+      "sha256": "222a3fb8a2a72f8144c3f7639fc8f07f12ba5b4fbdee6224824123a72ac198e7"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "ecb8fc9c860bde7b2e0708e90c1161d8fc89467e5550ebcb88e94a0f5b44dc01"
+      "sha256": "24a152f2ecf189adc6ed104f1a98a5d96424d6416fb6643546548c2d11016ad3"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -3257,6 +3257,11 @@
       "sha256": "4e600173ac3054d7314a0cd8351e4b7d2c26d6d4ecf3086c7ea94a270afcf156"
     },
     {
+      "path": "scripts/ops/offline_schedule_external_v1.py",
+      "before_sha256": null,
+      "sha256": "3cc1627331adc6fba8fff79d63f5616056099f2e42c2df3913f7bafb2d683bff"
+    },
+    {
       "path": "scripts/ops/offline_schedule_market_v1.py",
       "before_sha256": null,
       "sha256": "3e18a93901a1033a2321b9d9284ea8c7a0cb6d08fa75b03c4b53445f46c26415"
@@ -3294,7 +3299,7 @@
     {
       "path": "scripts/ops/offline_schedule_study_v1.py",
       "before_sha256": null,
-      "sha256": "8aa03dd8e0ded6a80e825081a438487b98c1a51f420e559a71fc026bc4c037c9"
+      "sha256": "3679cf2f19cf28e20e6d3331909c3ac9dab24f4c87d005ad10906fd1411fc28d"
     },
     {
       "path": "scripts/ops/offline_schedule_supervision_v1.py",
@@ -9885,6 +9890,11 @@
       "path": "tests/learning/test_stunde_null_schedule_execution_v1.py",
       "before_sha256": null,
       "sha256": "e4e5d518e51a96c05b51cf1a46316e335d91d23d1d5c2e67b85ba05ed5706f82"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_external_v1.py",
+      "before_sha256": null,
+      "sha256": "efb90108ddf679426bc5f16334e96c94819250e6c56796e2c88b817f5e845326"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_planner_v1.py",
