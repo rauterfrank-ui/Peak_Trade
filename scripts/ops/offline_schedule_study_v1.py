@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from scripts.ops import offline_schedule_external_v1 as external
+from scripts.ops import offline_schedule_provenance_v1 as trace
 from scripts.ops import offline_schedule_research_v1 as research
 from src.experiments import scheduled_core_learning_v1 as core
 
@@ -80,9 +81,11 @@ def _roots(root, records, register):
     return result
 
 
-def bind(root, spec, windows, series=None):
+def bind(root, spec, windows, series=None, first_choices=None):
     """Pin feed identities and the future grid before the first development day."""
-    _check(set(spec) == {"records", "register", "channels", "windows"}, "STUDY_POLICY")
+    _check(
+        set(spec) - {"journal"} == {"records", "register", "channels", "windows"}, "STUDY_POLICY"
+    )
     ids = spec["channels"]
     _check(
         set(ids) == set(CHANNELS)
@@ -111,11 +114,13 @@ def bind(root, spec, windows, series=None):
         if series is not None:
             [(_, day)] = research.planning._selected(series, int(opening))
             days[ctx._iso(boundary)] = dict(native=day["native"], **period)
-    return dict(paths=paths, channels=ids, days=days)
+    result = dict(paths=paths, channels=ids, days=days)
+    if "journal" in spec:
+        result["journal"] = trace.calendar(spec, windows, ids, days, series, first_choices)
+    return result
 
 
-class _Pending(Exception):
-    pass
+_Pending = trace.Pending
 
 
 def _prediction(value, known, parent):
@@ -141,6 +146,7 @@ class _Feeds:
         self.window = binding["days"][parent["previous_end"]]
         self.ids = binding["channels"]
         self.pins = {}
+        self.journal = None
         _check(self.window["native"] == parent["native"], "STUDY_CONTRACT")
         self.check()
 
@@ -155,6 +161,8 @@ class _Feeds:
         name = f"{channel}/{s.dg(self.window)}.json"
         data, counter = (Path(p[0]) for p in self.binding["paths"])
         if not os.path.lexists(h._safe(counter, name)):
+            if self.journal:
+                self.journal.missing(channel)
             raise _Pending
         proof = _read(counter, name)
         record = _read(data, name)
@@ -172,6 +180,8 @@ class _Feeds:
         item = dict(record=pin, witness=s.dg(proof))
         if self.ids[channel] in external.ORIGINS.values():
             if not os.path.lexists(h._safe(counter, external.marker(self.window))):
+                if self.journal:
+                    self.journal.missing(channel)
                 raise _Pending
             item["captures"] = external.check_public(
                 self.binding["paths"],
@@ -181,6 +191,8 @@ class _Feeds:
                 proof,
                 lambda: s._guard(self.veto),
             )
+        if self.journal:
+            item["journal"] = self.journal.record(channel, item, record, proof, cutoff)
         self.pins[channel] = item
         return record["value"], record["known"]
 
@@ -231,6 +243,8 @@ class _Feeds:
             for p in spec["plans"].values()
         )
         _check(all(a[1] < b[0] for a, b in zip(spans, spans[1:])), "STUDY_OVERLAP")
+        if self.journal:
+            trace.plans(self.journal.case, spec)
         design = s.sealed(
             dict(
                 **self.window,
@@ -348,6 +362,8 @@ def _observe(feeds, lock, spec, now):
     bars = frame_of(data)
     expected = pd.date_range(d["start"], d["end"], freq="min")
     times = [ctx._iso(t.value) for t in expected]
+    if feeds.journal:
+        faults = trace.failure_grid(faults, times, data, lock, bars_at, faults_at)
     _check(
         bars.index.equals(expected)
         and bars.bar_interval.eq("1m").all()
@@ -356,6 +372,8 @@ def _observe(feeds, lock, spec, now):
         "STUDY_GRID",
     )
     portfolio = _portfolio(feeds, spec, now - 1)
+    if feeds.journal:
+        feeds.journal.close(portfolio)
     feeds.check()
     receipt, engine = _measure(lock["body"], bars)
     feeds.check()
@@ -388,7 +406,7 @@ def _observe(feeds, lock, spec, now):
     return packet, data
 
 
-def supply(root, binding, request, address, veto):
+def supply(root, binding, request, address, veto, wake=None):
     """No externally prepared context or verdict. Recheck originals on every read."""
     stage, key = request["stage"], request["request"]
     base = f"source/context/{key}"
@@ -410,6 +428,15 @@ def supply(root, binding, request, address, veto):
     else:
         parent, issued = request["parent"], now
     feeds = _Feeds(root, binding, parent, veto)
+    journal = None
+    if "journal" in binding:
+        journal = feeds.journal = trace.Journal(feeds, key, parent, lock, wake)
+        opening = journal.day["opening_ns"]
+        _check(issued < opening, "JOURNAL_LOCK_LATE")
+        if lock is None and now < journal.day["preparation_ns"]:
+            journal.notice(journal.day["preparation_ns"])
+            return False
+        journal.open(now)
 
     def build(design, frozen, spec):
         if lock is None:
@@ -418,6 +445,9 @@ def supply(root, binding, request, address, veto):
         initial = dict(request=key, stage="design", parent=parent, authority="NONE")
         expected = dict(request=s.dg(initial), packet=design, bars=None)
         paired = dict(request=s.dg(initial), response=s.dg(expected))
+        original = dict(binding=s.dg(binding), request=s.dg(initial), pins=feeds.pins)
+        if journal:
+            original["journal"] = dict(journal.summary(), lock=None)
         _check(
             frozen == lock
             and _read(first, "request.json") == initial
@@ -425,24 +455,33 @@ def supply(root, binding, request, address, veto):
             and _read(first, "accepted.json")
             == paired
             == _read(root, f"witness/context/{key}/design.json")
-            and _read(first, "origins.json")
-            == dict(binding=s.dg(binding), request=s.dg(initial), pins=feeds.pins),
+            and _read(first, "origins.json") == original,
             "STUDY_DESIGN_CHANGED",
         )
+        if journal:
+            journal.phases(spec, now)
         return _observe(feeds, lock, spec, now)
 
     try:
         design, frozen, spec = feeds.design(parent, issued)
     except _Pending:
         _check(lock is None and not provenance.exists(), "STUDY_EVIDENCE_LOST")
+        if journal:
+            current = research.roles._clock()
+            _check(current < opening, "JOURNAL_LOCK_LATE")
+            journal.notice(min(opening, current + ctx.NS))
         _check(now < ctx._at(feeds.window["start"]), "STUDY_MISSED")
         return False
     try:
         packet, data = build(design, frozen, spec)
     except _Pending:
         _check(not provenance.exists(), "STUDY_EVIDENCE_LOST")
+        if journal:
+            _check(research.roles._clock() < journal.day["deadline_ns"], "JOURNAL_EXPIRED")
         return False
     origins = dict(binding=s.dg(binding), request=address, pins=feeds.pins.copy())
+    if journal:
+        origins["journal"] = journal.summary()
     reply = dict(request=address, packet=packet, bars=data)
     feeds.check()
     # Read each independently archived commitment again before publishing the local pair.
@@ -452,6 +491,15 @@ def supply(root, binding, request, address, veto):
         except _Pending as exc:
             raise ValueError("STUDY_EVIDENCE_LOST") from exc
     _check(feeds.pins == origins["pins"], "STUDY_ORIGIN_CHANGED")
+    if journal:
+        if lock:
+            journal.phases(spec, now)
+        _check(origins["journal"] == journal.summary(), "JOURNAL_CHANGED")
+        _check(
+            accepted.exists()
+            or research.roles._clock() < (journal.day["deadline_ns"] if lock else opening),
+            "JOURNAL_LATE",
+        )
     feeds.check()
     _check(s.dg(_read(folder, "request.json")) == address, "STUDY_REQUEST")
     _save(folder, "origins.json", origins, veto)
