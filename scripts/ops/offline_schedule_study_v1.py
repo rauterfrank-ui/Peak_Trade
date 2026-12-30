@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from scripts.ops import offline_schedule_external_v1 as external
+from scripts.ops import offline_schedule_observer_v1 as observer
 from scripts.ops import offline_schedule_preparation_v1 as preparation
 from scripts.ops import offline_schedule_protocol_v1 as protocol
 from scripts.ops import offline_schedule_provenance_v1 as trace
@@ -86,7 +87,7 @@ def _roots(root, records, register):
 def bind(root, spec, windows, series=None, first_choices=None):
     """Pin feed identities and the future grid before the first development day."""
     _check(
-        set(spec) - {"journal", "preparation", "qualification"}
+        set(spec) - {"journal", "preparation", "qualification", "observation"}
         == {"records", "register", "channels", "windows"},
         "STUDY_POLICY",
     )
@@ -129,6 +130,10 @@ def bind(root, spec, windows, series=None, first_choices=None):
         protocol.bind(result, spec)
     else:
         _check(protocol.ORIGIN not in ids.values(), "SINGLE_REQUIRED")
+    if "observation" in spec:
+        observer.ticks.bind(result, spec)
+    else:
+        _check(not set(ids.values()).intersection(observer.ticks.ORIGINS.values()), "OBS_REQUIRED")
     return result
 
 
@@ -208,6 +213,8 @@ class _Feeds:
             item["prefix"] = preparation.verify(self, channel, record, cutoff)
         if channel == "protocol" and "qualification" in self.binding:
             item["studies"] = protocol.verify(self, record)
+        if channel in observer.ticks.ORIGINS and "observation" in self.binding:
+            item["observation"] = observer.verify(self, record)
         if self.journal:
             item["journal"] = self.journal.record(channel, item, record, proof, cutoff)
         self.pins[channel] = item
@@ -393,6 +400,8 @@ def _observe(feeds, lock, spec, now):
         feeds.journal.close(portfolio)
     feeds.check()
     receipt, engine = _measure(lock["body"], bars)
+    if "observation" in feeds.binding:
+        observer.replay(feeds, spec, data, receipt)
     feeds.check()
     regime = dict(
         source=feeds.ids["execution"],
