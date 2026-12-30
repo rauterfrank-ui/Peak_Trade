@@ -239,7 +239,7 @@ def _result(status, **details):
     return dict(status=status, **details, **h.LIMITS)
 
 
-def _step(design, design_pin, signal, readers, *, closed=None):
+def _step(design, design_pin, signal, readers, *, closed=None, windows=False):
     d = schedule._read(design, design_pin)
     intake = schedule._guard(readers.veto)
     run, _, _, _ = schedule._signal(design, design_pin, signal["proof"])
@@ -382,7 +382,7 @@ def _step(design, design_pin, signal, readers, *, closed=None):
     if approval is None:
         return _result("WAIT_REVIEW", request=record)
     if closed is not None:
-        # The independent judge validates the ticket without submitting or registering it.
+        # Stop at the verdict unless the caller explicitly requested both prospective windows.
         roles.confirm(closed, db, run, _receipt)
         schedule._check(
             schedule.read_v1(claim) == binding
@@ -393,7 +393,9 @@ def _step(design, design_pin, signal, readers, *, closed=None):
             and approval["authority"] == "NONE",
             "REVIEW_CHANGED",
         )
-        return approval
+        if not windows or approval["status"] != "REVIEWED_CANDIDATE":
+            return approval
+        approval = approval["approval"]
     ticket = _ticket(design, design_pin, back, deepcopy(approval), readers)
 
     def confirm():

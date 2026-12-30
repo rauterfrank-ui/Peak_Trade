@@ -101,7 +101,12 @@ def _archive(work):
             _check(not file.is_symlink(), "RESEARCH_PATH")
             if (
                 file.is_dir()
-                or name in ("s4-schedule/reviewed.json", "s4-schedule/context-pin.json")
+                or name
+                in (
+                    "s4-schedule/reviewed.json",
+                    "s4-schedule/context-pin.json",
+                    "s4-schedule/cycle.json",
+                )
                 or file.name.endswith(".lock")
             ):
                 continue
@@ -275,6 +280,7 @@ class _Judge:
     policy: str
     terms: dict
     context_source: Callable
+    windows: bool = False
 
     def _guard(self):
         r = self.review
@@ -418,6 +424,7 @@ class _Judge:
                 "RESEARCH_STUDY_LOST",
             )
         self._save("research.json", request)
+        registered = False
         status = "HOLD_RESEARCH"
         approval = None
         reason = decision["next_question"]
@@ -452,11 +459,28 @@ class _Judge:
                         h.schedule_parent(reg, back["proof"]),
                         360,
                     )
+                    base = h._safe(work, "candidate-shadow")
+                    prefix = []
+                    if self.windows and h._safe(base, "plan.json").exists():
+                        _check(
+                            saved.exists()
+                            and local.exists()
+                            and _read(work, "stunde-null-handoff/mandate.json")
+                            == approval["mandate"],
+                            "RESEARCH_UNOWNED_PLAN",
+                        )
+                        plan = _read(base, "plan.json")
+                        reg = dict(reg, prior_plan=s.dg(plan))
+                        prefix, _ = h.shadow.minute_prefix(base, plan, h._now())
+                        registered = True
                     check = s.master.next_window(
-                        work, packet, chain, reg, **back["proof"], prefix=[]
+                        work, packet, chain, reg, **back["proof"], prefix=prefix
                     )
+                    duty = check["body"]["duty"]["status"]
                     _check(
-                        check["body"]["duty"]["status"] in ("MISSING_FIRST_RECEIPT", "EXPIRED"),
+                        duty == "REGISTERED"
+                        if registered
+                        else duty in ("MISSING_FIRST_RECEIPT", "EXPIRED"),
                         "RESEARCH_REGISTERED",
                     )
                     status, reason = "REVIEWED_CANDIDATE", "PENDING_REGISTRATION"
@@ -507,12 +531,14 @@ class _Judge:
         )
         if (
             status == "REVIEWED_CANDIDATE"
+            and not registered
             and roles._clock() >= context._at(self.terms["first_close"]) - s.MIN
         ):
             status, reason = "EXPIRED", "FIRST_OPENING"
         return cycle._result(
             status,
             reason=reason,
+            **({"approval": approval} if self.windows and status == "REVIEWED_CANDIDATE" else {}),
             verdict=key,
             complete=self.receipt["complete"],
             realization=mark["realization"],
@@ -581,10 +607,18 @@ class RoleResearch(closure.RoleClosure):
             _check(
                 _read(review.vault, "research.json")["archive"] == _archive(work), "RESEARCH_DRIFT"
             )
-        readers = replace(readers, review=judge, episode=review.batch.worker.group())
-        state = cycle._step(
-            appointment["design"], appointment["design_pin"], signal, readers, closed=cohort
-        )
+        state = self._progress(judge, work)
         if state["status"] == "WAIT_READBACK":
             return dict(state, wake=h._z(h._utc(context._iso(state["end_ns"])).ceil("s")))
         return state
+
+    def _progress(self, judge, work):
+        appointment = judge.appointment
+        readers = replace(judge.readers, review=judge)
+        return cycle._step(
+            appointment["design"],
+            appointment["design_pin"],
+            judge.signal,
+            readers,
+            closed=judge.cohort,
+        )

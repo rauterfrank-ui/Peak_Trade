@@ -278,7 +278,14 @@ class _Review:
 
         if after_close is None:
             return receipt
-        return after_close(self, appointment, signal, result, readers, receipt)
+        # A later cycle readback needs the same independent response reader.
+        group = replace(self.batch.worker, read_pin=read_pin).group()
+        signal = dict(
+            signal, public_link=s.sealed(_read(path.parent / appointment["term"], "public.json"))
+        )
+        return after_close(
+            self, appointment, signal, result, replace(readers, episode=group), receipt
+        )
 
 
 class RoleClosure(execution.RoleExecution):
