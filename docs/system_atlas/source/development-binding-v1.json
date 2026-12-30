@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4f283569e1138a1a05c797544c8d44e55b47df4404fed243103e95dcfe1bee2e"
+      "sha256": "0cc3dde9e61339549e6cf588ba3cdb6e3dad69aa17e535d493d9ebfbcc58ad0c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "b537b072c56adb2179d530d1238ea0913916f5194c00e81e5e2d9f35817d29dd"
+      "sha256": "6c2421c3b172809c241749f5464f10580c647aaaf6752d70021e6cd9649bad0f"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -3250,6 +3250,11 @@
       "path": "scripts/ops/offline_schedule_receiver_v1.py",
       "before_sha256": null,
       "sha256": "f009523b54c63bac857c4b6c7afd6883e2f8ec6f99ced8f72e6fb66c80aa43cd"
+    },
+    {
+      "path": "scripts/ops/offline_schedule_signal_v1.py",
+      "before_sha256": null,
+      "sha256": "32063072cb874719585360debd436ba0893e98d7d59c2d207090a1b789f9a514"
     },
     {
       "path": "scripts/ops/offline_solo_roles_v1.py",
@@ -9830,6 +9835,11 @@
       "path": "tests/learning/test_stunde_null_schedule_roles_v1.py",
       "before_sha256": null,
       "sha256": "54896c6fe6a98950a4b983f2e6ea5ea2f639b22ddc3793c1274806fb593308b6"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_signal_v1.py",
+      "before_sha256": null,
+      "sha256": "cd007f7de467dd7f3d792d2f60895770825a99b8fb86d0d0aa69f0ed46a7d1c3"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_v1.py",
