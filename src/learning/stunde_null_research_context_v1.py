@@ -6,6 +6,7 @@ import math
 
 import pandas as pd
 
+from src.experiments import scheduled_contract_v1 as products
 from src.experiments import canonical_regime_aware_evaluation_v1 as regimes
 from src.experiments import double_play_synchronized_portfolio_v1 as portfolio
 from src.experiments import scheduled_research_evaluation_v1 as panel
@@ -53,6 +54,7 @@ def _parent(result, orders, anchor, run):
         result=anchor,
         primary=raw["primary"],
         native=views[0]["native"],
+        **({"xperp": raw["xperp"]} if "xperp" in raw else {}),
         roles=roles,
         case=views[0]["case"],
         previous_end=order["horizon"]["end"],
@@ -71,10 +73,14 @@ def freeze(result, orders, design, *, result_pin, design_pin, run):
 def _freeze(parent, design, design_pin, now):
     """Same prospective contract for the ordinary and the scheduled parent."""
     d = read(design, design_pin)
+    product = products.slot(d["native"])
+    products.verify(product, d.get("xperp"), _at(d["start"]) - MINUTE, _at(d["end"]))
     _check(
         set(d)
         == {"native", "start", "end", "labels", "forecast", "reference", "execution", "portfolio"}
+        | ({"xperp"} if product.instrument_type == "FUTURES" else set())
         and d["native"] == parent["native"]
+        and d.get("xperp") == parent.get("xperp")
         and _at(parent["previous_end"]) + MINUTE <= now < _at(d["start"]) < _at(d["end"])
         and _at(d["start"]) % MINUTE == _at(d["end"]) % MINUTE == 0,
         "HORIZON",
@@ -168,9 +174,8 @@ def _regime(lock, data, bars, cfg, cutoff):
     row = data["receipt"]
     instrument = row["instrument_id"]
     symbol = d["native"]
-    base, quote, _ = symbol.split("-")
     _check(
-        instrument == f"okx_eea:linear_perpetual:{base}:{quote}:{quote}:{symbol.lower()}",
+        instrument == products.slot(symbol).instrument_id,
         "INSTRUMENT",
     )
     args = forward_args(lock, bars, cfg, instrument)
@@ -263,11 +268,20 @@ def _portfolio(lock, data, cutoff):
     profile = spec["profile"]
     reg = spec["protocol"]
     keys = set(profile["instruments"])
+    if "xperp" in d:
+        venue = d["xperp"]
+        contract = portfolio._contracts(profile)[symbol]
+        _check(
+            contract.contract_size == Decimal(venue["ctVal"]) * Decimal(venue["ctMult"])
+            and contract.tick_size == Decimal(venue["tickSz"])
+            and contract.min_qty == Decimal(venue["minSz"]) == Decimal(venue["lotSz"]),
+            "CONTRACT_UNITS",
+        )
     _check(
         set(data) == {"spec", "tapes", "statements", "known"}
         and portfolio.digest(spec) == d["portfolio"]
         and set(profile["instruments"].values()) == {symbol}
-        and profile["currency"] == symbol.split("-")[1]
+        and profile["currency"] == products.slot(symbol).settlement_currency
         and not keys.intersection({v["session"] for v in lock["parent"]["roles"]})
         and set(data["statements"]) == set(data["tapes"]) == set(spec["plans"])
         and reg["issued"] * NS <= lock["issued"] < data["known"] * NS < cutoff,

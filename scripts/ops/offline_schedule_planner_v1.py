@@ -4,6 +4,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_receiver_v1 as service
 
 flow, cycle, s, h = service.flow, service.cycle, service.s, service.h
@@ -22,7 +23,14 @@ def _windows(plan):
         "SERIES",
     )
     for index, choice in enumerate(plan["days"]):
-        _check(set(choice) == {"instrument", "native", "slot", "stress", "criteria"}, "CHOICE")
+        _check(
+            set(choice)
+            == {"instrument", "native", "slot", "stress", "criteria"}
+            | (
+                {"xperp"} if products.slot(choice["native"]).instrument_type == "FUTURES" else set()
+            ),
+            "CHOICE",
+        )
         opening = plan["first_open_ns"] + index * s.DAY
         development = opening - plan["lead_ns"]
         start = development - plan["advance_ns"]

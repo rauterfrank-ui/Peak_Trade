@@ -129,6 +129,8 @@ class SignalIntake:
     veto: Callable
     get: Callable | None = None
     opening: int | None = None
+    # Optional additional gate across independently commissioned day copies.
+    occupied_elsewhere: Callable | None = None
 
     def _worker(self, paths):
         def stop():
@@ -245,7 +247,9 @@ class SignalIntake:
                 }
             if claim.exists():
                 occupied.discard(s.read_v1(claim)["run"])
-            if occupied:
+            if occupied or (
+                self.occupied_elsewhere is not None and self.occupied_elsewhere() is not False
+            ):
                 return cycle._result("WAIT_CAPACITY", wake_ns=end, **details)
             state = worker.resume(**pins)
             if state["status"] == "WAIT_SIGNAL":

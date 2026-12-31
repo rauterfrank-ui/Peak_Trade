@@ -85,7 +85,11 @@ def _dataset(root, venue, run, *, archived_only=False):
                 stamps = []
                 for row in obj["data"]:
                     if role == "funding":
-                        require(row["instId"] == native, "WRONG_FUNDING_SERIES")
+                        require(
+                            row["instId"] == native
+                            and ("_UM_XPERP-" not in native or row.get("instType") == "FUTURES"),
+                            "WRONG_FUNDING_SERIES",
+                        )
                         stamp = int(row["fundingTime"])
                     else:
                         require(public.okx._candle_is_final(row), "UNFINALIZED_MARKET")

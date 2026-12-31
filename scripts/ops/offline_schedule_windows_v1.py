@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_research_v1 as research
 from scripts.ops import scheduled_research_market_data_v1 as market
 
@@ -97,7 +98,7 @@ def _plans(work, judge, *, publish):
             and mandate["slot"] == d["slot"]
             and mandate["roles"] == judge.cohort["bundle"]["sha256"]
             and row["native"] == d["native"]
-            and row["underlying"] == d["native"].removesuffix("-SWAP")
+            and row["underlying"] == products.slot(d["native"]).index_id
             and row["count"] == 360
             and h._utc(row["registered"]) <= h._now()
             and row["first_close"] == mandate["first_close" if phase == "A" else "second_close"]
@@ -158,6 +159,16 @@ def _finish(work, judge, state):
         and s.dg(judge.review.originals()) == judge.receipt["witness"],
         "WINDOW_CYCLE",
     )
+    proof = _window_proof(work, vault, final)
+    pin = judge._save("windows.json", proof)
+    _check(_read(vault, "windows.json") == proof, "WINDOW_READBACK")
+    return dict(state, windows=pin)
+
+
+def _window_proof(work, vault, final):
+    """Reconstruct both complete tapes without publishing or repairing a receipt."""
+    root = h._safe(work, "stunde-null-handoff")
+    body = s.read(final, final["sha256"])
     tapes = {}
     for phase, base in (("A", work), ("B", h._safe(root, "successor"))):
         folder = h._safe(base, "candidate-shadow")
@@ -191,12 +202,9 @@ def _finish(work, judge, state):
             parent = s.dg(ack)
         tapes[phase] = dict(tape=tape["tape"], last=parent, plan=key)
     _check(tapes["A"]["tape"] != tapes["B"]["tape"], "WINDOW_DUPLICATE")
-    proof = dict(
+    return dict(
         cycle=final["sha256"], tapes=tapes, verdict=s.dg(_read(vault, "verdict.json")), **h.LIMITS
     )
-    pin = judge._save("windows.json", proof)
-    _check(_read(vault, "windows.json") == proof, "WINDOW_READBACK")
-    return dict(state, windows=pin)
 
 
 @dataclass(frozen=True)

@@ -54,7 +54,7 @@ class _History:
     mirror: Path
     binding: dict
 
-    def load(self, *, full):
+    def load(self, *, full, repair=True):
         file = h._safe(self.mirror, "status.json")
         head = intake.review._read(intake.review._regular(file)) if file.exists() else None
         index = 0 if head is None else head["number"]
@@ -86,6 +86,7 @@ class _History:
                 _check(head == self.receipt(row), "WATCH_RECEIPT")
             prior = row
         if last > index:
+            _check(repair, "WATCH_UNCONFIRMED")
             self.mirror_row(prior)
         return prior
 
@@ -313,7 +314,12 @@ def _one(watch, series, copy_pin, case):
     scoped = replace(inbox, opening=case["open_ns"], veto=stopped)
     bound = replace(handoff, inbox=scoped, read_pin=replace(owner, inbox=scoped))
     result = replace(watch, handoff=bound).poll(series, trusted=series["sha256"], copy_pin=copy_pin)
-    return _project(case, result)
+    row = _project(case, result)
+    if row["status"] == "WAIT_REVIEW":
+        hint = getattr(watch.context_source, "study_deadlines", {}).pop(case["open_ns"], None)
+        if hint is not None:
+            row["wake_ns"] = min(row["wake_ns"], hint)
+    return row
 
 
 def _next(row):

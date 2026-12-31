@@ -55,9 +55,7 @@ def policy(monkeypatch):
     return result
 
 
-@pytest.fixture
-def prepared(ready, monkeypatch, policy):
-    t = ready
+def pages(t, monkeypatch):
     native = t.contract["native"]
     venue = dict(
         instType="SWAP",
@@ -122,6 +120,12 @@ def prepared(ready, monkeypatch, policy):
         )
 
     monkeypatch.setattr(public, "_fetch_quote", ticker)
+
+
+@pytest.fixture
+def prepared(ready, monkeypatch, policy):
+    t = ready
+    pages(t, monkeypatch)
     t.run_roles = subject.RoleResearch(
         t.handler, t.run_roles.approval, policy["pin"], lambda *a: None
     )

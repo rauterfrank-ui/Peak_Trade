@@ -134,6 +134,7 @@ class _Review:
                 selected=item["review_key"],
                 keys=keys,
                 launch=s.dg(note),
+                prepared=s.dg(prepared),
                 observed=s.dg(observed),
                 accepted_ns=accepted["accepted_ns"],
                 bound=bound,

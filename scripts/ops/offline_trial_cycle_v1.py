@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_candidate_shadow_v1 as candidate_return
 from scripts.ops import offline_learning_returns_v1 as returns
 from scripts.ops import offline_meta_return_v1 as store
@@ -384,8 +385,8 @@ def dispatch(root, order, *, trusted):
         **{k: order[k] for k in ("registered", "first_close", "tolerance", "underlying")},
     )
     _require(
-        order["underlying"] == order["native"].removesuffix("-SWAP")
-        and order["native"].endswith("-SWAP"),
+        order["underlying"] == products.slot(order["native"]).index_id
+        and job["instrument"] == products.slot(order["native"]).instrument_id,
         "UNDERLYING",
     )
     store.save(_safe(work, "order.json"), order)

@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_trial_cycle_v1 as trial
 from scripts.ops import offline_trial_meta_b_v1 as meta_b
 from src.experiments import scheduled_candidate_shadow_v1 as shadow
@@ -700,7 +701,7 @@ def isolated(root, h, *, run, bundle, original, wait=None):
             root,
             dict(
                 registered=registered,
-                underlying=native.removesuffix("-SWAP"),
+                underlying=products.slot(native).index_id,
                 first_close=c["first_close"],
                 tolerance=c["tolerance"],
             ),

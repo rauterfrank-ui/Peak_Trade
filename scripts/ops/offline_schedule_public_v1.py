@@ -6,6 +6,7 @@ from hashlib import sha256
 import os
 from tempfile import NamedTemporaryFile
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_signal_v1 as signals
 from scripts.ops import scheduled_learning_research_v1 as research
 from scripts.ops.scheduled_test_slots_v1 import public_observation
@@ -232,6 +233,16 @@ class PublicHandoff:
         d = s.read(plan, plan["sha256"])
         gen = d["generation"]
         scope = d["scope"]
+        if "_UM_XPERP-" in q["native"]:
+            appointment = s.read_v1(h._safe(worker.receiver, f"s4-calendar/{q['term']}.json"))
+            design = s._read(appointment["design"], q["design"])
+            products.verify(
+                products.slot(q["native"]),
+                design["xperp"],
+                design["open_ns"],
+                design["end_ns"],
+                observed=research._venue(base, run, q["native"]),
+            )
         scope_end = min(scope_end, int(scope["ends"] * cycle.NS))
         _check(
             choice["mandate"] == s.dg(mandate)

@@ -9,6 +9,7 @@ from pathlib import Path
 from scripts.ops import offline_schedule_market_v1 as market
 from scripts.ops import offline_schedule_study_v1 as study
 from scripts.ops import offline_schedule_supervision_v1 as watch
+from scripts.ops import offline_schedule_funding_v2 as funding
 
 s, h, signals, custody = watch.s, watch.h, watch.signals, watch.custody
 handoff, cycle = market.handoff, signals.cycle
@@ -33,7 +34,8 @@ class _Calendar:
             start <= d["frozen_ns"]
             and seed["known_ns"] <= d["frozen_ns"]
             and s.dg(d) == s.dg(s._terms(d["frozen_ns"], **terms))
-            and all(seed["choice"][k] == d[k] for k in ("native", "instrument")),
+            and all(seed["choice"][k] == d[k] for k in ("native", "instrument"))
+            and seed["choice"].get("xperp") == d.get("xperp"),
             "SUPPLY_DESIGN",
         )
         term = s.dg([self.series["sha256"], seed, design["sha256"]])
@@ -237,7 +239,13 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
         _check(item == market.read_first(capture, revision, known / NS), "SUPPLY_CHANGED")
         first[key] = dict(choice=item, known_ns=known, source=str(capture))
         day.update(instrument=item["instrument"], native=item["native"])
+        if "xperp" in item:
+            day["xperp"] = item["xperp"]
+            watch.research._terms(plan["windows"][key], dict(day, open_ns=int(key)))
     list(signals.planning._windows(series))
+    if sources is not None:
+        bound = study.bind(root, plan["study"], plan["windows"], series, first)
+        _check(bound["paths"] == sources["paths"], "STUDY_ROOT_CHANGED")
     packet = s.sealed(series)
     calendar = _Calendar(source, packet, first, stop)
     inbox = signals.SignalIntake(root / "copy", calendar.attest, calendar.lookup, stop)
@@ -264,8 +272,11 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
         authority="NONE",
     )
     if sources is not None:
-        manifest["study"] = study.bind(root, plan["study"], plan["windows"], series)
-        _check(manifest["study"]["paths"] == sources["paths"], "STUDY_ROOT_CHANGED")
+        _check(
+            study._roots(root, *(p[0] for p in bound["paths"])) == bound["paths"],
+            "STUDY_ROOT_CHANGED",
+        )
+        manifest["study"] = bound
     guard()
     with s.offline_copy(*signals._layout(inbox.root)[:2]):
         pin = cycle.roles._save(source, "manifest.json", manifest, stop)
@@ -275,6 +286,11 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
 
 def _context(root, veto, sources=None):
     """The study producer and its separate witness supply evidence, never a verdict."""
+
+    deadlines = {}
+
+    def wake(day, at):
+        deadlines[int(day)] = at
 
     def receive(key, stage, parent):
         _check(s.pin(key) and stage in ("design", "observation"), "SUPPLY_CONTEXT")
@@ -286,7 +302,7 @@ def _context(root, veto, sources=None):
         proof = h._safe(root, confirm)
         accepted = h._safe(folder, "accepted.json")
         if sources is not None:
-            if not study.supply(root, sources, request, address, veto):
+            if not study.supply(root, sources, request, address, veto, wake=wake):
                 return None
         if not proof.exists():
             _check(not accepted.exists(), "SUPPLY_CONTEXT_LOST")
@@ -324,10 +340,12 @@ def _context(root, veto, sources=None):
         cycle.roles._save(folder, "accepted.json", witness, veto)
         return result
 
+    if sources and "journal" in sources:
+        receive.study_deadlines = deadlines
     return receive
 
 
-def advance(root, *, trusted, veto, approval, event=None):
+def advance(root, *, trusted, veto, approval, event=None, occupied_elsewhere=None, programme=None):
     """A single autonomous poll or a bounded series driven by an external wake event."""
     h.attribution._offline()
     signals._layout(root)
@@ -346,8 +364,13 @@ def advance(root, *, trusted, veto, approval, event=None):
     )
     series = manifest["series"]
     stop = _stop(root, veto)
+    if funding.conditional(manifest):
+        _check(event is None, "FUNDING_POLL")
+        funding.audit(programme, manifest, stop, final=False)
     calendar = _Calendar(source, series, manifest["first"], stop)
-    inbox = signals.SignalIntake(root / "copy", calendar.attest, calendar.lookup, stop)
+    inbox = signals.SignalIntake(
+        root / "copy", calendar.attest, calendar.lookup, stop, occupied_elsewhere=occupied_elsewhere
+    )
     witness = custody.PublicCustody(inbox, root / "witness", manifest["witness"])
     hand = handoff.PublicHandoff(inbox, witness, _provider(inbox, calendar))
     worker = inbox._worker(signals._layout(inbox.root))

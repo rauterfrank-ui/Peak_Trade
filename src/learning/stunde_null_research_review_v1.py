@@ -7,6 +7,7 @@ import math
 import pandas as pd
 from statistics import mean, stdev
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_trial_evidence_v1 as evidence
 from src.experiments import canonical_native_research_measurements_v1 as native
 from src.experiments import scheduled_research_evaluation_v1 as panel
@@ -40,11 +41,17 @@ def _check(ok, reason):
 
 
 def _terms(orders, design, bars, cfg, run, report):
+    product = products.slot(design["native"])
+    expected = CONTRACT
+    if product.instrument_type == "FUTURES":
+        _check(not bars.empty, "BARS")
+        venue = design["contract"].get("xperp")
+        products.verify(product, venue, bars.index[0].value - 60_000_000_000, bars.index[-1].value)
+        expected = dict(CONTRACT, kind=product.instrument_type, xperp=venue)
     _check(
         set(design) == {"plans", "contract", "native", "policy", "selection"}
-        and design["contract"] == CONTRACT
-        and design["selection"] == "TRAIN_SHARPE_THEN_ID"
-        and design["native"].endswith("-SWAP"),
+        and design["contract"] == expected
+        and design["selection"] == "TRAIN_SHARPE_THEN_ID",
         "CONTRACT",
     )
     _check(
@@ -83,13 +90,9 @@ def _terms(orders, design, bars, cfg, run, report):
         scope = shared["question"]["scope"]
         instrument = scope["instrument"]
         _check(
-            scope["native"] == design["native"] == instrument.split(":")[-1].upper()
-            and instrument.startswith("okx_eea:linear_perpetual:")
-            and shared["question"]["quote_currency"] == instrument.split(":")[3].upper()
-            and design["native"]
-            == "-".join(
-                [instrument.split(":")[2].upper(), shared["question"]["quote_currency"], "SWAP"]
-            ),
+            scope["native"] == design["native"]
+            and instrument == product.instrument_id
+            and shared["question"]["quote_currency"] == product.quote_currency,
             "PRODUCT",
         )
         ref = order["reference"]
@@ -551,6 +554,7 @@ def evaluate(orders, design, lock, packet, *, lock_pin, packet_pin, bars, cfg, r
             baseline_scores=baseline_scores,
             primary=grid[primary]["experiment_id"],
             trials=output,
+            **({"xperp": policy["contract"]["xperp"]} if "xperp" in policy["contract"] else {}),
             questions=[r["plan"] for r in output],
             independent_measurement=False,
         )
@@ -577,6 +581,7 @@ def read_role(result, orders, *, result_pin, slot, run):
             role=views[0]["role"],
             case=views[0]["case"],
             native=views[0]["native"],
+            **({"xperp": body["xperp"]} if "xperp" in body else {}),
             result=result_pin,
             primary=body["primary"],
             findings=[

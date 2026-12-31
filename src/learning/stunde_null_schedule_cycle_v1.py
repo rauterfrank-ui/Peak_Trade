@@ -1,10 +1,12 @@
 """One prospective schedule cycle. No service entry point or authorization issuer."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
+from src.experiments import scheduled_contract_v1 as products
 from src.learning import stunde_null_schedule_v1 as schedule
 from src.learning import stunde_null_schedule_roles_v1 as roles
 
@@ -181,11 +183,27 @@ def _fixed_observer(design, design_pin, proof, observe):
         and shared["receipt"] == facts["role_returns"]["public"],
         "ORIGINAL_CHOICE",
     )
-    index = contract.removesuffix("-SWAP")
+    product = products.slot(contract)
+    index = product.index_id
 
     def read_minute(*, native, underlying, close):
         schedule._check((native, underlying) == (contract, index), "INSTRUMENT_CHANGE")
-        return observe(native=contract, underlying=index, close=close)
+        products.verify(
+            product,
+            d.get("xperp"),
+            h._utc(close).value - schedule.MIN,
+            h._utc(close).value + schedule.MIN,
+        )
+        pages = observe(native=contract, underlying=index, close=close)
+        if "xperp" in d:
+            rows = json.loads(pages["ohlcv"]["body"])["data"]
+            [candle] = [
+                row
+                for row in rows
+                if int(row[0]) == (h._utc(close).value - schedule.MIN) // 1_000_000
+            ]
+            products.check_volume(d["xperp"], [candle])
+        return pages
 
     return read_minute
 

@@ -32,22 +32,7 @@ s, h = subject.s, subject.h
 pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 
-@pytest.fixture
-def registered(possible, monkeypatch):
-    t = possible
-    r = t.run_roles
-    t.run_roles = subject.RoleWindows(t.handler, r.approval, r.policy_pin, r.context_source)
-    assert (res := t.step())["status"] == "WAIT_READBACK", res
-    t.clock.now = pd.Timestamp(res["wake"]).timestamp()
-    assert (res := t.step())["status"] == "WAIT_REVIEW", res
-    prior._supply_context(t, monkeypatch)
-    assert t.step()["status"] == "WAIT_REVIEW"
-    t.clock.now += 58000
-    result = t.step()
-    assert result["status"] == "REGISTERED", result
-    t.work = next(t.store.rglob("chain.json")).parent
-    t.first = h._utc(result["wake"])
-    t.second = t.first + 480 * h.MINUTE
+def minutes(t, monkeypatch):
     t.calls = []
     t.native = t.contract["native"]
     t.index = t.native.removesuffix("-SWAP")
@@ -72,6 +57,25 @@ def registered(possible, monkeypatch):
         return row["responses"][role]["body"].encode(), None
 
     monkeypatch.setattr(subject.market, "read_page", page)
+
+
+@pytest.fixture
+def registered(possible, monkeypatch):
+    t = possible
+    r = t.run_roles
+    t.run_roles = subject.RoleWindows(t.handler, r.approval, r.policy_pin, r.context_source)
+    assert (res := t.step())["status"] == "WAIT_READBACK", res
+    t.clock.now = pd.Timestamp(res["wake"]).timestamp()
+    assert (res := t.step())["status"] == "WAIT_REVIEW", res
+    prior._supply_context(t, monkeypatch)
+    assert t.step()["status"] == "WAIT_REVIEW"
+    t.clock.now += 58000
+    result = t.step()
+    assert result["status"] == "REGISTERED", result
+    t.work = next(t.store.rglob("chain.json")).parent
+    t.first = h._utc(result["wake"])
+    t.second = t.first + 480 * h.MINUTE
+    minutes(t, monkeypatch)
     return t
 
 

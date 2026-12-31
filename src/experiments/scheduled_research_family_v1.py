@@ -1,4 +1,4 @@
-"""An explicitly frozen SWAP family for the original scheduled native worker."""
+"""An explicitly frozen SWAP or dated X-Perp family for the original scheduled native worker."""
 
 from contextvars import ContextVar
 from decimal import Decimal
@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from dataclasses import dataclass, replace
 
+from src.experiments import scheduled_contract_v1 as products
 from src.experiments import canonical_native_research_measurements_v1 as native
 from src.experiments.canonical_advanced_search_v1 import build_canonical_advanced_search_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1 as digest, read_v1
@@ -82,6 +83,8 @@ def binding(work, packet, run, config, market, bars):
     d = read(design, trusted)
     b = packet["binding"]
     venue = market["venue"]
+    product = products.slot(b["native"])
+    products.verify(product, d.get("xperp"), d["open_ns"], d["end_ns"], observed=venue)
     _check(
         veto() is False
         and target == work
@@ -91,9 +94,10 @@ def binding(work, packet, run, config, market, bars):
         and d["config"] == digest(config)
         and market["run"] == run.identity()
         and venue["instId"] == b["native"]
-        and venue["instType"] == "SWAP"
+        and venue["instType"] == product.instrument_type
+        and product.instrument_id == b["instrument"]
         and venue["ctType"] == "linear"
-        and venue["uly"] + "-SWAP" == b["native"]
+        and venue["uly"] == product.index_id
         and len(bars) == 1440
         and bars.index[0].value == d["open_ns"] + 60_000_000_000
         and bars.index[-1].value == d["end_ns"],

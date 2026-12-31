@@ -8,6 +8,7 @@ import tempfile
 
 import pandas as pd
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_research_v1 as research
 from scripts.ops import run_scheduled_offline_research_v1 as owner
 from scripts.ops import scheduled_research_market_data_v1 as public
@@ -36,11 +37,14 @@ class _Limiter(public.okx.RateLimiter):
 
 def _grid(window):
     start, end = ctx._at(window["start"]), ctx._at(window["end"])
+    product = products.slot(window["native"])
+    products.verify(product, window.get("xperp"), start - s.MIN, end)
     _check(
-        set(window) == {"native", "start", "end"}
+        set(window)
+        == {"native", "start", "end"}
+        | ({"xperp"} if product.instrument_type == "FUTURES" else set())
         and start % s.MIN == end % s.MIN == 0
-        and start < end
-        and window["native"].endswith("-SWAP"),
+        and start < end,
         "EXTERNAL_GRID",
     )
     # OKX labels an interval by its open. 08c labels it by its decision close.
@@ -50,13 +54,19 @@ def _grid(window):
 def _market(window, get, second):
     first, stop = _grid(window)
     native = window["native"]
-    [venue] = get("venue", "/api/v5/public/instruments", dict(instType="SWAP", instId=native))
+    product = products.slot(native)
+    [venue] = get(
+        "venue", "/api/v5/public/instruments", dict(instType=product.instrument_type, instId=native)
+    )
+    products.verify(
+        product, window.get("xperp"), first * 1_000_000, stop * 1_000_000, observed=venue
+    )
     _check(
         venue["instId"] == native
-        and venue["instType"] == "SWAP"
+        and venue["instType"] == product.instrument_type
         and venue["ctType"] == "linear"
-        and venue["uly"] == native.removesuffix("-SWAP")
-        and venue["settleCcy"] == native.split("-")[1]
+        and venue["uly"] == product.index_id
+        and venue["settleCcy"] == product.settlement_currency
         and int(venue["listTime"]) <= first,
         "EXTERNAL_VENUE",
     )
@@ -75,7 +85,8 @@ def _market(window, get, second):
             for row in rows:
                 if role == "funding":
                     _check(
-                        row["instId"] == native and row["instType"] == "SWAP", "EXTERNAL_FUNDING"
+                        row["instId"] == native and row["instType"] == product.instrument_type,
+                        "EXTERNAL_FUNDING",
                     )
                     at = int(row["fundingTime"])
                 else:
@@ -89,6 +100,8 @@ def _market(window, get, second):
             _check(first in selected, "EXTERNAL_FUNDING_ANCHOR")
         else:
             _check(set(selected) == set(range(first, stop, MIN_MS)), "EXTERNAL_GAP")
+        if role == "ohlcv":
+            products.check_volume(window.get("xperp"), selected.values())
         series[role] = selected
     # The independent reference is never populated by indexing the execution tape.
     marks = {}

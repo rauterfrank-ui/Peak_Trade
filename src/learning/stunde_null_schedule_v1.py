@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from contextlib import contextmanager
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops.scheduled_test_slots_v1 import journal
 from src.experiments import scheduled_research_family_v1 as family
 from src.experiments.canonical_research_prepared_execution_v1 import (
@@ -35,11 +36,25 @@ def _check(ok, reason):
 
 
 def _terms(
-    frozen, *, development_ns, open_ns, revision, instrument, native, slot, stress, criteria
+    frozen,
+    *,
+    development_ns,
+    open_ns,
+    revision,
+    instrument,
+    native,
+    slot,
+    stress,
+    criteria,
+    xperp=None,
 ):
     # No experiment ID, return, final corpus or later GitHub run ID exists yet.
     cfg = json.loads(CONFIG.read_bytes())
     windows = cfg["next_fast_windows"]
+    try:
+        product = products.slot(native)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("S4_SCHEDULE_DESIGN") from exc
     _check(
         all(stamp(t) for t in (frozen, development_ns, open_ns))
         and frozen < development_ns < open_ns
@@ -47,10 +62,7 @@ def _terms(
         and re.fullmatch("[a-f0-9]{40}", revision)
         and type(slot) is int
         and slot in journal.SURFACES
-        and native.endswith("-SWAP")
-        and native == native.upper()
-        and instrument.split(":")[-1] == native.lower()
-        and ":linear_perpetual:" in instrument
+        and instrument == product.instrument_id
         and len(windows) == 3
         and sorted(set(windows)) == windows
         and cfg["first_fast_windows"] == windows[:1]
@@ -58,6 +70,7 @@ def _terms(
         and all(pin(v) for v in criteria.values()),
         "DESIGN",
     )
+    products.verify(product, xperp, open_ns, open_ns + DAY)
     # The full numeric policy is checked again by the unmodified 08b measurement owner.
     _check(
         set(stress)
@@ -81,6 +94,7 @@ def _terms(
     engine = cfg["engine"]
     end = open_ns + DAY
     return dict(
+        **({"xperp": xperp} if xperp is not None else {}),
         schema=VERSION,
         authority="NONE",
         frozen_ns=frozen,
@@ -124,6 +138,8 @@ def _read(design, trusted):
         "stress",
         "criteria",
     )
+    if "xperp" in d:
+        keys += ("xperp",)
     _check(dg(d) == dg(_terms(d["frozen_ns"], **{k: d[k] for k in keys})), "RULES")
     return d
 

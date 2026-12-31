@@ -5,6 +5,11 @@ import gzip
 import json
 import subprocess
 
+from src.experiments import scheduled_contract_v1 as products
+from src.ops.governed_futures_universe_producer_v1.discovery_v1 import (
+    discover_okx_eea_instruments_v1,
+)
+from src.ops.governed_futures_universe_producer_v1.models_v1 import compute_source_digest_v1
 from scripts.ops import offline_schedule_public_v1 as handoff
 from scripts.ops.shadow_slot1_single_run_v1 import selection as market
 from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
@@ -237,7 +242,40 @@ def read_first(root, revision, at):
         <= owner.utc(pick.valid_until),
         "SUPPLY_LANE_3",
     )
+    product = products.slot(pair[1])
+    _check(product.instrument_id == pair[0], "SUPPLY_PRODUCT")
+    extra = {}
+    if product.instrument_type == "FUTURES":
+        raw = json.loads(
+            owner.check_file(root / f"universe-acquisition-{number}.json").read_bytes()
+        )
+        discovery = discover_okx_eea_instruments_v1(
+            source_payload=raw["instruments_payload"],
+            mark_price_payload=raw["mark_price_payload"],
+            source_event_time=raw["source_event_time"],
+            venue=raw["venue"],
+            source_kind=raw["source_kind"],
+        )
+        _check(
+            discovery.ok
+            and raw["ok"]
+            and set(raw["methods_used"]) == {"GET"}
+            and raw["host"] == "eea.okx.com"
+            and raw["post_count"] == "0"
+            and u.source_digest
+            == compute_source_digest_v1(
+                instruments=discovery.instruments,
+                mark_price_supported_ids=sorted(discovery.mark_price_supported_ids),
+                source_event_time=discovery.source_event_time,
+                venue=discovery.venue,
+            ),
+            "SUPPLY_XPERP_SOURCE",
+        )
+        [venue] = [v for v in discovery.instruments if v["instId"] == pair[1]]
+        [cap] = [v for v in u.instruments if v.canonical_instrument_id == pair[0] and v.eligibility]
+        extra["xperp"] = products.selection(product, venue, cap, int(at * handoff.cycle.NS))
     return dict(
+        **extra,
         instrument=pair[0],
         native=pair[1],
         ranking=rank.integrity_digest,
