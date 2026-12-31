@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_freshness_v1 as fresh
 from scripts.ops import offline_schedule_market_v1 as market
 from scripts.ops import offline_schedule_provenance_v1 as trace
@@ -172,13 +173,17 @@ def _capture(case, policy, guard, *, previous=None, limiter=None):
                         time.sleep(delay / ctx.NS)
                 limiter.wait()
                 guard()
+                until = state.deadline(role) if state else case["day"]["opening_ns"]
+                if state is None and "at" in case:
+                    until = min(until, case["at"] * ctx.NS, (start // s.MIN + 1) * s.MIN)
+                stream = reader is not None and role in streams.CHANNEL
+                if not stream:
+                    dispatch.wait(until, guard, clock, channel=role)
                 sent = clock()
                 if role == "book":
                     previous_book = sent
-                acquire = reader.page if reader is not None and role in streams.CHANNEL else _page
-                page = acquire(
-                    request, sent, state.deadline(role) if state else case["day"]["opening_ns"]
-                )
+                acquire = reader.page if stream else _page
+                page = acquire(request, sent, until)
                 guard()
                 if state is None or state.inspect(page, request):
                     pages.append(page)

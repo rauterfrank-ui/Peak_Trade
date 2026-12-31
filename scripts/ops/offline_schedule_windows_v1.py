@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_freshness_v1 as fresh
 from scripts.ops import offline_schedule_research_v1 as research
 from scripts.ops import scheduled_research_market_data_v1 as market
@@ -18,12 +19,24 @@ class _MinuteLimiter(market.okx.RateLimiter):
         super().__init__()
         self.close = h._utc(close)
         self.veto = veto
+        self.sent = None
 
     def wait(self):
         s._guard(self.veto)
         super().wait()
         s._guard(self.veto)
-        _check(self.close <= h._now() < self.close + h.MINUTE, "WINDOW_RETRY_CLOCK")
+        end = self.close + h.MINUTE
+        _check(self.close <= h._now() < end, "WINDOW_RETRY_CLOCK")
+        budget = dispatch.wait(
+            end.value,
+            lambda: s._guard(self.veto),
+            lambda: h._now().value,
+            channel="window",
+            retry=self.sent is not None,
+        )
+        self.sent = h._now().value
+        _check(self.close.value <= self.sent < end.value, "WINDOW_RETRY_CLOCK")
+        return budget
 
 
 def _pending(role, text, close, native, anchor):
@@ -101,6 +114,7 @@ def _public(veto, limits=None, anchors=(), judge=None):
 
         def read(endpoint, params):
             if limits is None:
+                limiter.sent = None
                 return market.read_page(endpoint, params, limiter)[0]
             role = next(k for k, (uri, _) in market.SERIES.items() if uri == endpoint)
             attempts = trail[role] = []
@@ -113,7 +127,10 @@ def _public(veto, limits=None, anchors=(), judge=None):
                 s._guard(veto)
                 sent = now()
                 _check(begin <= sent < stop, "WINDOW_RETRY_CLOCK")
+                limiter.sent = None
                 body, _ = market.read_page(endpoint, params, limiter)
+                if limiter.sent is not None:
+                    sent = limiter.sent
                 received = now()
                 s._guard(veto)
                 _check(sent <= received < stop, "WINDOW_RETRY_CLOCK")

@@ -8,6 +8,7 @@ import re
 from urllib.parse import urlencode
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_preparation_v1 as prep
 
 s, ctx, trace, check = prep.s, prep.ctx, prep.trace, prep.check
@@ -387,6 +388,7 @@ def request(native, at, history):
 
 def _capture(query, guard, now, deadline):
     guard()
+    dispatch.wait(deadline, guard, now, channel="funding")
     sent = now()
     check(sent < deadline, "FUNDING_LATE")
     with closing(

@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 from typing import Protocol
 
+from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_readiness_v1 as ready
 from scripts.ops import offline_schedule_qualification_v1 as qualification
@@ -246,6 +247,8 @@ def register(packet, *, trusted, revision, approval, veto, keeper):
         for entry, pin in zip(plan["days"], pins, strict=True):
             _retain(keeper, entry, pin, guard)
             _reopen(plan, entry, keeper)
+        guard()
+        dispatch.register(office, trusted, keeper)
         keeper.keep("programme", trusted)
         check(keeper.lookup("programme") == trusted, "DUTY_CUSTODY")
         _write(vault, "programme.json", plan, guard)
@@ -665,7 +668,15 @@ class Programme:
             lock = f"{p['open_ns']}-{role}.lock"
             with watch.intake.exclusive_v1(h._safe(self.office, lock)):
                 try:
-                    state = self._one(plan, entry, role, approval, sign)
+                    with dispatch.programme(
+                        self.office,
+                        self.trusted,
+                        self.keeper,
+                        p["observation_before_ns"],
+                        opening=p["open_ns"],
+                        role=role,
+                    ):
+                        state = self._one(plan, entry, role, approval, sign)
                 except (
                     ValueError,
                     RuntimeError,
