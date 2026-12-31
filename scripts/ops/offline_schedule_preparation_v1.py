@@ -58,6 +58,13 @@ def bind(result, policy, series, first):
         choice = first[day["day"]]["choice"]
         native = day["window"]["native"]
         product = products.slot(native)
+        if "gap_fit" in policy.get("freshness", {}):
+            fresh.gap(policy, "book", native)
+            check(
+                policy["freshness"]["gap_fit"]["frozen_ns"]
+                < ctx._at(policy["calibration"]["known"]),
+                "FIT_FROZEN",
+            )
         check(
             choice.get("xperp") == day["window"].get("xperp")
             and choice["lane"] == "LANE_3"
@@ -131,6 +138,9 @@ def _page(request, sent, until):
 
 def _capture(case, policy, guard, *, previous=None):
     start = clock()
+    fit = policy.get("freshness", {}).get("gap_fit")
+    if fit is not None:
+        check(start > fit["frozen_ns"], "FIT_FROZEN")
     pages = []
     raw = dict(case=s.dg(case), host=regimes.HOST, start=start, pages=pages)
     limiter = trace.public._Limiter(guard)
@@ -179,7 +189,13 @@ def _capture(case, policy, guard, *, previous=None):
     return raw
 
 
-def _inputs(case, policy, raw, cutoff):
+def _inputs(case, policy, raw, cutoff, *, training=False):
+    fit = policy.get("freshness", {}).get("gap_fit")
+    if fit is not None:
+        check(
+            cutoff <= fit["frozen_ns"] if training else raw["start"] > fit["frozen_ns"],
+            "FIT_FROZEN",
+        )
     day = case["day"]
     native = day["window"]["native"]
     product = products.slot(native)
@@ -267,7 +283,9 @@ def _inputs(case, policy, raw, cutoff):
             at = int(row["ts"]) * MS
             check(
                 cutoff - fresh.age(policy, role) <= at <= last
-                and (role not in events or 0 < at - events[role] <= fresh.gap(policy, role)),
+                and (
+                    role not in events or 0 < at - events[role] <= fresh.gap(policy, role, native)
+                ),
                 "PREFIX_STALE",
             )
             events[role] = at
@@ -290,7 +308,10 @@ def _inputs(case, policy, raw, cutoff):
             regimes.number(row["markPx"])
             check(
                 close <= at
-                and (len(frames) == 1 or 0 < last - frames[-2]["known"] <= fresh.gap(policy, role)),
+                and (
+                    len(frames) == 1
+                    or 0 < last - frames[-2]["known"] <= fresh.gap(policy, role, native)
+                ),
                 "PREFIX_MARK",
             )
             frames[-1].update(mark=payload, known=last, event=at)
@@ -311,6 +332,87 @@ def _inputs(case, policy, raw, cutoff):
         "PREFIX_FUNDING",
     )
     return data, frames, close, due - settled
+
+
+def fit_gaps(policy, training, *, frozen_ns, minimum, floor_ns, step_ns):
+    """Propose an offline table from complete earlier prefixes. Never tune a running reader."""
+    check(
+        type(training) is dict
+        and training
+        and s.stamp(minimum)
+        and s.stamp(frozen_ns)
+        and frozen_ns <= clock()
+        and s.stamp(floor_ns)
+        and s.stamp(step_ns)
+        and "freshness" in policy
+        and "gap_fit" not in policy["freshness"],
+        "FIT_ARGUMENTS",
+    )
+    fresh.validate(policy)
+    ceilings = policy["freshness"]["gap_ns"]
+    table = {}
+    for native, samples in training.items():
+        check(type(samples) is list and len(samples) >= minimum, "FIT_COVERAGE")
+        needed = dict.fromkeys(fresh.SERIES, floor_ns)
+        needed["book"] = max(needed["book"], policy["spacing_ns"] + 1)
+        last = 0
+        for sample in samples:
+            case, raw, known = sample["case"], sample["raw"], sample["known_ns"]
+            check(
+                case["day"]["window"]["native"] == native
+                and s.stamp(known)
+                and last < raw["start"] <= known <= frozen_ns,
+                "FIT_ORDER",
+            )
+            _inputs(case, policy, raw, known)
+            last = known
+            events = {}
+            receipt = None
+            # Rejected pages are also tested against the previous accepted event.
+            rejected = {}
+            for entry in raw["rejected"]:
+                rejected.setdefault(entry["position"], []).append(entry["page"])
+            for i, page in enumerate(raw["pages"]):
+                role = page["role"]
+                if role not in fresh.SERIES:
+                    continue
+                for item in [*rejected.get(i, []), page]:
+                    event = int(fresh.rows(item["body"])[0]["ts"]) * MS
+                    if role in events:
+                        needed[role] = max(needed[role], event - events[role])
+                events[role] = event
+                if role == "mark":
+                    if receipt is not None:
+                        needed[role] = max(needed[role], page["received"] - receipt)
+                    receipt = page["received"]
+        check(all(value <= ceilings[k] for k, value in needed.items()), "FIT_CEILING")
+        table[native] = {
+            k: min(ceilings[k], ((value + step_ns - 1) // step_ns) * step_ns)
+            for k, value in needed.items()
+        }
+    fit = dict(
+        floor_ns=floor_ns,
+        step_ns=step_ns,
+        by_native=table,
+        frozen_ns=frozen_ns,
+        training=s.dg(
+            [
+                training,
+                minimum,
+                {
+                    key: policy[key]
+                    for key in ("samples", "spacing_ns", "max_age_ns", "max_gap_ns", "freshness")
+                },
+            ]
+        ),
+    )
+    fitted = dict(policy, freshness=dict(policy["freshness"], gap_fit=fit))
+    fresh.validate(fitted)
+    # Verify the combined event and receipt deadlines against the original traces.
+    for samples in training.values():
+        for sample in samples:
+            _inputs(sample["case"], fitted, sample["raw"], sample["known_ns"], training=True)
+    return fit
 
 
 def _original(inter, scope_id, previous):

@@ -249,6 +249,10 @@ def bind(result, spec, first_choices):
     )
     now = prep.clock()
     history = ctx._at(result["preparation"]["calibration"]["known"])
+    fit = result["preparation"].get("freshness", {}).get("gap_fit")
+    if fit is not None:
+        universe = {native for options in config["days"].values() for native in options}
+        check(set(fit["by_native"]) == universe, "SINGLE_FIT_UNIVERSE")
     for key, options in config["days"].items():
         check(options, "SINGLE_OPTIONS")
         for native, rule in options.items():

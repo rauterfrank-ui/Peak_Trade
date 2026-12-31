@@ -82,7 +82,7 @@ def _transition(root, revision, release):
     )
 
 
-def _sample(sample, native, policy, lower, upper):
+def _sample(sample, native, policy, lower, upper, *, training=False):
     """Reconsume historical public pages, without calling the acquisition adapter."""
     case, raw, known = sample["case"], sample["raw"], sample["known_ns"]
     check(
@@ -92,12 +92,28 @@ def _sample(sample, native, policy, lower, upper):
         and known <= upper,
         "QUAL_SPLIT",
     )
-    data, frames, close, period = prep._inputs(case, policy, raw, known)
+    data, frames, close, period = prep._inputs(case, policy, raw, known, training=training)
     detail = prep.regimes.classify(
         policy, data["marks"], close, [x["book"] for x in frames], data["funding"], period
     )
     check(s.dg(detail) == sample["result"], "QUAL_REPLAY")
     return known
+
+
+def propose_gaps(policy, options, training, *, frozen_ns, minimum, floor_ns, step_ns):
+    """Fit the entire declared universe before control. Do not select or substitute a slot."""
+    check(set(options) == set(training) and options, "QUAL_FIT_UNIVERSE")
+    for native, samples in training.items():
+        check(
+            all(
+                x["case"]["day"]["window"].get("xperp") == options[native].get("xperp")
+                for x in samples
+            ),
+            "QUAL_PRODUCT",
+        )
+    return prep.fit_gaps(
+        policy, training, frozen_ns=frozen_ns, minimum=minimum, floor_ns=floor_ns, step_ns=step_ns
+    )
 
 
 def _calibration(spec, report, options, known):
@@ -116,6 +132,21 @@ def _calibration(spec, report, options, known):
     # Freeze all fitted terms before the first minute of any control input.
     frozen = report["frozen_ns"]
     check(s.stamp(frozen) and start < frozen < end, "QUAL_FREEZE")
+    fit = policy.get("freshness", {}).get("gap_fit")
+    check(report.get("gap_fit") == fit, "QUAL_FIT_ANCHOR")
+    if fit is not None:
+        rule = policy["freshness"].copy()
+        del rule["gap_fit"]
+        derived = propose_gaps(
+            dict(policy, freshness=rule),
+            options,
+            {native: group["train"] for native, group in report["samples"].items()},
+            frozen_ns=frozen,
+            minimum=report["minimum"],
+            floor_ns=fit["floor_ns"],
+            step_ns=fit["step_ns"],
+        )
+        check(derived == fit, "QUAL_FIT")
     for native, study in report["samples"].items():
         check(set(study) == {"train", "control"}, "QUAL_GROUPS")
         for group, lower, upper in (("train", start, frozen), ("control", frozen + 1, end)):
@@ -126,7 +157,7 @@ def _calibration(spec, report, options, known):
                     sample["case"]["day"]["window"].get("xperp") == options[native].get("xperp"),
                     "QUAL_PRODUCT",
                 )
-                lower = _sample(sample, native, policy, lower, upper) + 1
+                lower = _sample(sample, native, policy, lower, upper, training=group == "train") + 1
 
 
 def _option(native, rule, journal, option, originals, risk, known, limits=None):

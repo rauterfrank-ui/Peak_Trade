@@ -548,3 +548,125 @@ def test_book_spacing_may_dominate_and_other_expiry_may_veto(sample):
     state.stop = state.earliest("index")
     with pytest.raises(ValueError, match="FRESH_DEADLINE"):
         fresh.pause(state.earliest("index"), state.deadline("index"), lambda: None, p.clock)
+
+
+def training_packet(sample):
+    case, policy, now = sample
+    raw = p._capture(case, policy, lambda: None)
+    native = case["day"]["window"]["native"]
+    return native, dict(case=case, raw=raw, known_ns=now[0])
+
+
+def test_fit_replays_coupled_channels_and_isolates_instruments(sample):
+    case, policy, now = sample
+    native, packet = training_packet(sample)
+    before = deepcopy(policy)
+    fit = p.fit_gaps(
+        policy, {native: [packet]}, frozen_ns=now[0], minimum=1, floor_ns=N, step_ns=N // 4
+    )
+    assert policy == before
+    assert fit["by_native"] == {native: dict.fromkeys(fresh.SERIES, 2 * N)}
+    policy["freshness"]["gap_fit"] = fit
+    p._inputs(case, policy, packet["raw"], now[0], training=True)
+    with pytest.raises(ValueError, match="FIT_FROZEN"):
+        p._inputs(case, policy, packet["raw"], now[0])
+    with pytest.raises(ValueError, match="FIT_FROZEN"):
+        p._capture(case, policy, lambda: None)
+    now[0] += 1
+    raw = p._capture(case, policy, lambda: None)
+    p._inputs(case, policy, raw, now[0])
+    for role in fresh.SERIES:
+        values = fit["by_native"][native]
+        values[role] -= 1
+        with pytest.raises(ValueError, match="FRESH_(GAP|PAGE)"):
+            p._inputs(case, policy, raw, now[0])
+        values[role] += 1
+    with pytest.raises(ValueError, match="FIT_NATIVE"):
+        fresh.gap(policy, "index")
+    fit["by_native"]["ADA-USD_UM_XPERP-310627"] = fit["by_native"].pop(native)
+    with pytest.raises(ValueError, match="FIT_NATIVE"):
+        p._inputs(case, policy, raw, now[0])
+    with pytest.raises(ValueError, match="FIT_NATIVE"):
+        p._capture(case, policy, lambda: None)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["missing", "future", "wrong", "duplicate", "minimum", "tamper", "term", "zero", "overflow"],
+)
+def test_fit_blocks_incomplete_or_leaking_training(sample, bad):
+    _, policy, now = sample
+    native, packet = training_packet(sample)
+    options = {native: {}}
+    params = dict(frozen_ns=now[0], minimum=1, floor_ns=N, step_ns=N // 10)
+    training = {native: [packet]}
+    if bad == "missing":
+        options["ETH-USDT-SWAP"] = {}
+    if bad == "future":
+        params["frozen_ns"] -= 1
+    if bad == "wrong":
+        packet["case"]["day"]["window"]["native"] = "BTC-USDT-SWAP"
+    if bad == "duplicate":
+        training[native].append(packet)
+    if bad == "minimum":
+        params["minimum"] = 2
+    if bad == "tamper":
+        packet["raw"]["pages"][-1]["received"] += 1
+    if bad == "term":
+        options[native]["xperp"] = {"wrong": True}
+    if bad == "zero":
+        params["step_ns"] = False
+    if bad == "overflow":
+        params["floor_ns"] = 4 * N
+    with pytest.raises(ValueError):
+        fake.q.q.propose_gaps(policy, options, training, **params)
+
+
+def test_fit_training_only_and_independent_control(monkeypatch):
+    end = 1893456060 * N
+    frozen = end - 120 * M
+    monkeypatch.setattr(p, "clock", lambda: end + N)
+    policy = base.policy(end + N)
+    policy["freshness"] = split_limits()
+    options = {"ADA-USDT-SWAP": {}, "ETH-USDT-SWAP": {}}
+    train = {name: [fake.q.historical(name, policy, frozen, monkeypatch, 1)] for name in options}
+    fit = fake.q.q.propose_gaps(
+        policy, options, train, frozen_ns=frozen, minimum=1, floor_ns=N, step_ns=N // 10
+    )
+    policy["freshness"]["gap_fit"] = fit
+    samples = {
+        name: dict(
+            train=train[name], control=[fake.q.historical(name, policy, end, monkeypatch, -1)]
+        )
+        for name in options
+    }
+    report = dict(
+        limits=policy["limits"],
+        minimum=1,
+        method="test",
+        frozen_ns=frozen,
+        samples=samples,
+        gap_fit=deepcopy(fit),
+    )
+    policy["calibration"].update(
+        source=p.s.dg(report), start=p.ctx._iso(frozen - 150 * M), end=p.ctx._iso(end)
+    )
+
+    def verify():
+        fake.q.q._calibration(dict(preparation=policy), report, options, end + N)
+
+    verify()
+    values = fit["by_native"]["ETH-USDT-SWAP"]
+    values["index"] += 1
+    with pytest.raises(ValueError, match="QUAL_FIT_ANCHOR"):
+        verify()
+    report["gap_fit"] = deepcopy(fit)
+    policy["calibration"]["source"] = p.s.dg(report)
+    with pytest.raises(ValueError, match="QUAL_FIT"):
+        verify()
+    values["index"] -= 1
+    report["gap_fit"] = deepcopy(fit)
+    samples["ETH-USDT-SWAP"]["control"][0]["result"] = p.s.dg("wrong control")
+    policy["calibration"]["source"] = p.s.dg(report)
+    with pytest.raises(ValueError, match="QUAL_REPLAY"):
+        verify()
