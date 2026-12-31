@@ -60,7 +60,7 @@ def prepare(t, proposal, mp):
         replication=dict(method="synthetic"),
         comparison=dict(
             reference=s.dg(engine["economic_evaluation_v1"]["strategy_params"]),
-            selection="TRAIN_SHARPE_THEN_ID",
+            selection="TRAIN_SHARPE_THEN_FAST_SLOW_ASC",
         ),
     )
     terms["criteria"] = {k: s.dg(v) for k, v in criteria.items()}

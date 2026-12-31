@@ -59,7 +59,7 @@ def _folder(case, binding):
     return case / "ledger/paper-episodes" / key
 
 
-def archive_pin(case, work):
+def archive_pin(case, work, *, admission_only=False):
     """Fingerprint a selected snapshot. Keep the trusted pin outside the case store."""
     packet = read_v1(_file(case, "admitted.json"))
     b = packet["binding"]
@@ -83,7 +83,9 @@ def archive_pin(case, work):
         _file(folder, "result.json"),
         _file(work.parent, "admitted.json"),
     ]
-    if work.exists():
+    if admission_only:
+        _require(work == case / "research", "SOURCE")
+    elif work.exists():
         eid = read_v1(_file(work, "core/intake.json"))["experiment_id"]
         _require(pin(eid), "EXPERIMENT")
         paths += [
@@ -216,14 +218,23 @@ def _shadow(b, case, folder, records, bundle, data):
 
 
 def audit(case, work, *, trusted):
+    return _audit(case, work, trusted=trusted, admission_only=False)
+
+
+def admitted_sample(case, *, trusted):
+    """Read one verified role outcome. No MA trial, model or synthetic SL02 entry required."""
+    return _audit(case, case / "research", trusted=trusted, admission_only=True)
+
+
+def _audit(case, work, *, trusted, admission_only):
     """Verify existing offline artifacts only. Never invoke admission, collection or execution."""
     _offline()
-    _require(archive_pin(case, work) == trusted, "PIN")
+    _require(archive_pin(case, work, admission_only=admission_only) == trusted, "PIN")
     packet = read_v1(case / "admitted.json")
     b = packet["binding"]
     folder = _folder(case, b)
     result = read_v1(folder / "result.json")
-    data = read_v1(work / "core/observation.json") if work.exists() else None
+    data = read_v1(work / "core/observation.json") if not admission_only and work.exists() else None
     _require(
         packet == read_v1(work.parent / "admitted.json")
         and read_v1(case / "first-observed.json") == b
@@ -275,6 +286,15 @@ def audit(case, work, *, trusted):
                 "HANDOFF",
             )
         else:
+            if admission_only:
+                original, actual = core.paper_observation(
+                    b, read_v1(folder / "measurement.json"), paper
+                )
+                data = dict(
+                    original=original,
+                    outcome=actual,
+                    horizon=packet["learning_evidence"]["evaluation_horizon"],
+                )
             scope, status, target = _paper(b, folder, records, bundle, data)
             _require(
                 result["measurement"] == read_v1(folder / "measurement.json")
@@ -325,6 +345,42 @@ def audit(case, work, *, trusted):
             admitted == packet["optimization_admission"]
             and admitted["status"] == paper.STATUS_ACCEPTED_OFFLINE_RESEARCH_INPUT,
             "OPT",
+        )
+    if admission_only:
+        _require(
+            status == "VERIFIED" and archive_pin(case, work, admission_only=True) == trusted,
+            "ADMITTED",
+        )
+        if b["surface"] == "SHADOW":
+            own = shadow.require_current_double_play_bundle_v1(
+                records_by_id=records, decision_event_ref=b["decision"]
+            )
+            original, actual = core.shadow_observation(
+                b, records, own, json.loads((case / "outcome.json").read_bytes())
+            )
+        _require(evidence["outcome_semantic_class"] == actual["kind"], "TARGET")
+        return dict(
+            scope=dict(
+                slot=b["slot"],
+                native=b["native"],
+                instrument=b["instrument"],
+                surface=b["surface"],
+                producer=state["code_sha"],
+                config=state["config_hash"],
+                horizon=evidence["evaluation_horizon"],
+                currency=actual.get("currency"),
+                target="O4_CONFIRMED_DIRECTION_CORRECT"
+                if b["surface"] == "SHADOW"
+                else "PAPER_CLOSED_EPISODE_NET_POSITIVE",
+            ),
+            case=b["session"] + "/" + b["review_key"],
+            source=b["source_digest"],
+            decision=b["decision"],
+            decision_at=b["measurement"]["decision_at"],
+            known_at=b["known_at"],
+            learning_digest=evidence["content_hash"],
+            context=follow._context(dict(original=original)),
+            value=target,
         )
     if data is None:
         _require(archive_pin(case, work) == trusted, "READBACK")

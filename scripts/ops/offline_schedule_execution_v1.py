@@ -231,6 +231,9 @@ class _Round:
         bindings = {k: self._binding(k)[0] for k in roles._slots}
         issued = h._safe(root, "execution.json")
         first = not issued.exists()
+        history = s.evaluation.core._day_history.get()
+        if history is not None:
+            history.before(self.receiver.learning, run, case, starting=first)
         if first:
             _check(
                 not any(root.glob("launched-*.json")) and not any(root.glob("entered-*")),

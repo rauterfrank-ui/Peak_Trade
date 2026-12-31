@@ -116,6 +116,40 @@ def prepare(t, mp):
     t.private = t.home / "witness" / s.dg(s.read_v1(request))
     t.start = (source.NOW // 3600 + 1) * 3600
     roles.archives(t, mp)
+    # archives() supplies literal "synthetic original" files and simulated paper digests.
+    # Mirror that same fixture boundary here. The full admission reader is exercised by
+    # test_four_roles_three_separate_days with native records, without this substitution.
+    memory = subject.history
+
+    def sample(case, *, trusted):
+        assert (
+            memory.attribution.archive_pin(case, case / "research", admission_only=True) == trusted
+        )
+        packet = s.read_v1(case / "admitted.json")
+        b = packet["binding"]
+        slot = b["slot"]
+        assert b["session"] == t.run.session(slot)
+        if slot in (1, 4):
+            assert (case / "outcome.json").read_text() == "synthetic original"
+            assert b["source_digest"] == t.receipts[slot]["exact_content_digest"]
+            value = None
+        else:
+            assert b["source_digest"] == t.cash[slot]["outcome_digest"]
+            value = int(t.cash[slot]["simulated_net_pnl"] > 0)
+        return dict(
+            scope=dict(t.contract, slot=slot),
+            case=b["session"] + "/" + b["review_key"],
+            source=b["source_digest"],
+            decision=b["decision"],
+            decision_at=b["measurement"]["decision_at"],
+            known_at=b["known_at"],
+            learning_digest=packet["learning_evidence"]["content_hash"],
+            context=None,
+            value=value,
+        )
+
+    mp.setattr(memory.attribution, "admitted_sample", sample)
+
     t.clock.now = t.start + 7200 + 15
     venue = research.research._venue
     research.pages(t, mp)

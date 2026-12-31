@@ -499,7 +499,7 @@ def _comparison(series, comparison):
         and s.dg(comparison["baseline"]) == series["baseline"]
         and {k: s.dg(v) for k, v in rules.items()} == terms["criteria"]
         and rules["comparison"]["reference"] == s.dg(comparison["strategy"])
-        and rules["comparison"]["selection"] == "TRAIN_SHARPE_THEN_ID"
+        and rules["comparison"]["selection"] == s.evaluation.TRAIN_SELECTION
         and all(rules[k]["method"].strip() for k in ("uncertainty", "replication"))
         and edge["metric"].strip()
         and edge["unit"].strip()

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from src.experiments import scheduled_contract_v1 as products
 from scripts.ops.scheduled_test_slots_v1 import journal
 from src.experiments import scheduled_research_family_v1 as family
+from src.experiments import scheduled_research_evaluation_v1 as evaluation
 from src.experiments.canonical_research_prepared_execution_v1 import (
     digest_v1 as dg,
     read_v1,
@@ -21,7 +22,7 @@ from src.experiments.double_play_comparison_lock_v1 import read, sealed, stamp, 
 from src.learning import stunde_null_master_v1 as master
 from src.learning import stunde_null_handoff_v1 as bridge
 
-VERSION = "scheduled_ma_design.v2"
+VERSION = "scheduled_ma_design.v3"
 DAY = master.DAY * master.replies.NS
 MIN = 60 * master.replies.NS
 CONFIG = (
@@ -113,7 +114,7 @@ def _terms(
         costs=dg(engine["backtest"]),
         risk=dg(engine["risk"]),
         family=windows,
-        selection="TRAIN_SHARPE_THEN_ID",
+        selection=evaluation.TRAIN_SELECTION,
         stress=stress,
         criteria=criteria,
     )
@@ -450,6 +451,9 @@ def resolve(work, chain, design, design_pin):
     done = read_v1(work / "completed" / (key + ".json"))
     panel = chain["research_panel"]
     trials = panel["trials"]
+    reference = json.loads(CONFIG.read_bytes())["engine"]["economic_evaluation_v1"][
+        "strategy_params"
+    ]
     _check(
         dg(read_v1(bridge._safe(work, "chain.json"))) == dg(chain)
         and job["family_design"] == done["family_design"] == design_pin
@@ -458,6 +462,9 @@ def resolve(work, chain, design, design_pin):
         and job["source"] == done["source"] == chain["source"]
         and chain["source"]["slot"] == d["slot"]
         and sorted(t["holdout"]["parameters"]["fast_window"] for t in trials) == d["family"]
+        and all(
+            t["holdout"]["parameters"]["slow_window"] == reference["slow_window"] for t in trials
+        )
         and all(t["shadow_question"]["instrument"] == d["instrument"] for t in trials)
         and all(
             t["holdout"]["observations"] == 360
@@ -470,7 +477,7 @@ def resolve(work, chain, design, design_pin):
 
     def rank(t):
         value = t["supplemental"]["observations"]["split_metrics"]["train"]["sharpe"]
-        return -value, t["experiment_id"]
+        return evaluation.training_key(value, t["holdout"]["parameters"])
 
     primary = min(trials, key=rank)
     identity = primary["supplemental"]["experiment_identity"]

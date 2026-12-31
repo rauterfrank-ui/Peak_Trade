@@ -51,7 +51,7 @@ def _terms(orders, design, bars, cfg, run, report):
     _check(
         set(design) == {"plans", "contract", "native", "policy", "selection"}
         and design["contract"] == expected
-        and design["selection"] == "TRAIN_SHARPE_THEN_ID",
+        and design["selection"] == panel.TRAIN_SELECTION,
         "CONTRACT",
     )
     _check(
@@ -440,10 +440,10 @@ def evaluate(orders, design, lock, packet, *, lock_pin, packet_pin, bars, cfg, r
     for row, (p, q, h), expected in zip(grid, orders, family["variants"], strict=True):
         _check(row["experiment_id"] == expected["experiment"], "ORDER")
         scores.append(_receipt(row, q["body"]["variant"], common, bars, cfg))
-    # Training alone determines the primary. Ties use the predeclared ID rule.
+    # Training alone determines the primary. Ties use the frozen window lengths.
     primary = min(
         range(len(grid)),
-        key=lambda i: (-panel._splits(grid[i])[1]["train"]["sharpe"], grid[i]["experiment_id"]),
+        key=lambda i: panel.measured_training_key(grid[i]),
     )
     points = sorted(
         [dict(fast_window=r["parameters"]["fast_window"], sharpe=s) for r, s in zip(grid, scores)],

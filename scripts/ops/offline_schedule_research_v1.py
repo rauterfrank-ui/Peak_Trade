@@ -613,7 +613,12 @@ class RoleResearch(closure.RoleClosure):
             _check(
                 _read(review.vault, "research.json")["archive"] == _archive(work), "RESEARCH_DRIFT"
             )
+        history = s.evaluation.core._day_history.get()
+        if history is not None:
+            history.returned(review.batch.receiver.learning, review.batch.run, review.root, receipt)
         state = self._progress(judge, work)
+        if history is not None and evidence.exists():
+            history.researched(work, _read(review.vault, "research.json"), state)
         if state["status"] == "WAIT_READBACK":
             return dict(state, wake=h._z(h._utc(context._iso(state["end_ns"])).ceil("s")))
         return state

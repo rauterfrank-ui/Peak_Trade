@@ -200,7 +200,7 @@ def family(five, tmp_path, monkeypatch):
             contract=x.CONTRACT,
             native=c.scope["native"],
             policy=offline.POLICY,
-            selection="TRAIN_SHARPE_THEN_ID",
+            selection="TRAIN_SHARPE_THEN_FAST_SLOW_ASC",
         )
     )
     c.kw = dict(bars=bars, cfg=cfg, run=c.run, report=c.report)
@@ -354,3 +354,24 @@ def test_changed_reconstruction(family, monkeypatch):
     with pytest.raises(ValueError, match="FIXED_PATH_MISMATCH"):
         review(c)
     assert len(seen) == 2
+
+
+def test_training_tie_does_not_depend_on_test_data(monkeypatch):
+    from src.experiments import scheduled_research_evaluation_v1 as panel
+    from scripts.ops import offline_trial_cycle_v1 as runner
+
+    assert runner.panel.measured_training_key is x.panel.measured_training_key
+    monkeypatch.setattr(panel, "_splits", lambda r: (None, {"train": {"sharpe": r["train"]}}))
+
+    def choose(ids, scores):
+        grid = [
+            dict(experiment_id=k, train=v, parameters=dict(fast_window=f, slow_window=50))
+            for k, v, f in zip(ids, scores, [30, 5, 20], strict=True)
+        ]
+        return min(grid, key=panel.measured_training_key)["parameters"]["fast_window"]
+
+    assert choose("abc", [1.0, 1.0, 1.0]) == choose("cba", [1.0, 1.0, 1.0]) == 5
+    assert choose("abc", [1.0, 1.0, 2.0]) == 20
+    for invalid in [True, None, float("inf"), float("nan")]:
+        with pytest.raises(ValueError, match="TRAIN_RANK"):
+            choose("abc", [invalid, 1.0, 2.0])

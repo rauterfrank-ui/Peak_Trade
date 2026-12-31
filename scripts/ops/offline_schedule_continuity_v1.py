@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 from typing import Protocol
 
+from scripts.ops import offline_schedule_history_v1 as history
 from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_readiness_v1 as ready
@@ -418,6 +419,31 @@ class Programme:
                 return True
         return False
 
+    def _nomination(self, p):
+        # The earliest confirmed LANE_3 publication owns this whole programme.
+        # An interrupted capture with no confirmed manifest is not a nomination.
+        for entry in self._plan()["days"]:
+            previous = entry["preview"]["body"]
+            if previous["open_ns"] >= p["open_ns"]:
+                break
+            key = str(previous["open_ns"])
+            pin = self._get(key + "/manifest")
+            if pin is None:
+                continue
+            manifest = read(Path(previous["root"]), "source/manifest.json")
+            choice = manifest["first"][key]["choice"]
+            check(
+                s.dg(manifest) == pin
+                and self._get(key + "/claim") == entry["preview"]["sha256"]
+                and choice["revision"] == p["revision"]
+                and choice["lane"] == "LANE_3"
+                and choice["authority"] == "NONE"
+                and choice["native"] in p["options"],
+                "DUTY_NOMINATION",
+            )
+            return choice
+        return None
+
     def _prepare(self, entry, guard, stop):
         p = entry["preview"]["body"]
         key = str(p["open_ns"])
@@ -427,10 +453,13 @@ class Programme:
         if (now() // NS + 1) * NS >= p["development_ns"]:
             return "MISSED"
         _verify(entry, p["revision"])
+        nomination = self._nomination(p)
         # Commit before N5. An uncertain acquisition is never automatically repeated.
         self._put(key + "/claim", entry["preview"]["sha256"], guard)
         guard()
-        pin = supply.prepare(root, entry["proposal"], trusted=p["proposal"], veto=stop)
+        pin = supply.prepare(
+            root, entry["proposal"], trusted=p["proposal"], veto=stop, nomination=nomination
+        )
         guard()
         ready._open(root, entry["preview"], entry["preview"]["sha256"], pin, stop)
         self._put(key + "/manifest", pin, guard)
@@ -438,7 +467,10 @@ class Programme:
 
     def _supervise(self, plan, p, pin, approval, stop, guard):
         root = Path(p["root"])
-        with watch.intake.exclusive_v1(h._safe(self.vault, "capacity.lock")):
+        with (
+            watch.intake.exclusive_v1(h._safe(self.vault, "capacity.lock")),
+            history.bind(self, plan, p, guard),
+        ):
             guard()
             report = supply.advance(
                 root,
@@ -872,6 +904,7 @@ class Programme:
             check(s.dg(manifest) == pin, "DUTY_ORIGINAL")
             calendar = ready.funding.advance(self, entry, manifest, "reader", None, stop, now)
             check(calendar["proof"] == end["funding"], "FUNDING_READBACK")
+        history.Day(self, plan, p, stop).readback()
         return ready.readback(
             Path(p["root"]),
             entry["preview"],

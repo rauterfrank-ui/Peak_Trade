@@ -6,6 +6,7 @@ import json
 import math
 import platform
 import re
+from contextvars import ContextVar
 from decimal import Decimal
 from pathlib import Path
 
@@ -504,10 +505,21 @@ def _comparable(current, prior, memory, identity):
     )
 
 
+# Only the isolated multi-day supervisor installs this read-only resolver.
+_day_history = ContextVar("scheduled_offline_day_history", default=None)
+
+
+def _case_root(store_root, relative):
+    history = _day_history.get()
+    if history is not None:
+        return history.resolve(store_root, relative)
+    return _safe(store_root, relative)
+
+
 def _prior_trial(store_root, relative, current, identity):
     slot = current["binding"]["slot"]
     _require(re.fullmatch(rf"scheduled-[0-9]+-s{slot}/[0-9a-f]{{64}}", relative), "PRIOR_PATH")
-    case_root = _safe(store_root, relative)
+    case_root = _case_root(store_root, relative)
     previous = _safe(case_root, "research/core")
     packet = read_v1(_safe(case_root, "admitted.json"))
     b = packet["binding"]
@@ -559,6 +571,9 @@ def _prior_trial(store_root, relative, current, identity):
 def _session_cases(work, slot):
     """In the dedicated offline copy, late files cannot add unregistered observations."""
     root = work.parents[2]
+    history = _day_history.get()
+    if history is not None:
+        return history.cases(work, slot)
     if root.name != "originals" or root.parent.name != "stunde-null-session-a":
         return None
     session = work.parent.parent.name

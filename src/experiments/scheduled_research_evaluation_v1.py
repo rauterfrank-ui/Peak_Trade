@@ -16,6 +16,26 @@ from src.experiments import canonical_robustness_suite_v1 as sl04
 from src.experiments import scheduled_core_learning_v1 as core
 
 
+TRAIN_SELECTION = "TRAIN_SHARPE_THEN_FAST_SLOW_ASC"
+
+
+def training_key(sharpe, parameters):
+    """Rank the fixed MA family without any identifier derived from later bars."""
+    fast, slow = parameters["fast_window"], parameters["slow_window"]
+    core._require(
+        type(sharpe) in (float, int)
+        and math.isfinite(sharpe)
+        and type(fast) is type(slow) is int
+        and 0 < fast < slow,
+        "TRAIN_RANK",
+    )
+    return -sharpe, fast, slow
+
+
+def measured_training_key(measurement):
+    return training_key(_splits(measurement)[1]["train"]["sharpe"], measurement["parameters"])
+
+
 def _candidate(unit):
     loop = unit.research_loop_record
     robust = loop["robustness_evidence"]
