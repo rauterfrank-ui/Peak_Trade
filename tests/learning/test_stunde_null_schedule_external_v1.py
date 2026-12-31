@@ -264,3 +264,20 @@ def test_no_mixed_pair(case):
             dict(records=str(t.source), register=str(t.counter), channels=ids, windows=window),
             {k: dict(first_close="2023-10-04T00:01:00Z")},
         )
+
+
+def test_original_grid_binds_both_captures(case, monkeypatch):
+    from scripts.ops import offline_schedule_readiness_v1 as ready
+
+    t = case
+    assert t.deliver(False) == "PUBLISHED" and t.deliver(True) == "CORROBORATED"
+    monkeypatch.setattr(x.public, "read_page", lambda *a: pytest.fail("transport"))
+    with s.offline_copy(t.source, t.counter):
+        f = t.read()
+        f.get("execution", x.h._now().value)
+        origins = dict(pins=f.pins, binding=s.dg(t.plan))
+        grids = ready._grid_originals(t.plan, origins, lambda: None)
+        assert len(grids) == 2 and len(grids[0]["ohlcv"]) == 120
+        origins["pins"]["execution"]["captures"] = s.dg("tampered")
+        with pytest.raises(ValueError, match="ORIGINAL_SEALS"):
+            ready._grid_originals(t.plan, origins, lambda: None)

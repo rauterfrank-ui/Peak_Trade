@@ -14,9 +14,8 @@ import numpy as np
 from .fitters import REASON_ZERO_VARIANCE_FEATURE
 from .signal_orthogonality import (
     _condition_number,
-    _pairwise_correlations,
+    _correlation_diagnostics,
     _rank,
-    _redundant_pairs,
     _vif_scores,
 )
 
@@ -457,8 +456,10 @@ def fit_factor_exposure(
 
     rank = _rank(x)
     condition_number = _condition_number(x)
-    corr = _pairwise_correlations(factor_names, x) if len(factor_names) >= 2 else {}
-    redundant = _redundant_pairs(factor_names, corr, cfg.correlation_threshold) if corr else []
+    if len(factor_names) >= 2:
+        corr, redundant = _correlation_diagnostics(factor_names, x, cfg.correlation_threshold)
+    else:
+        corr, redundant = {}, []
     vif = _vif_scores(factor_names, x) if len(factor_names) >= 2 else {}
 
     reason_codes: list[str] = []

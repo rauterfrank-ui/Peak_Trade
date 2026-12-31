@@ -343,6 +343,12 @@ def _one(root, slot, index, price, previous):
     publish_v1(case / "pending.json", question["body"])
     qpin = digest_v1(question["body"])
     assert read_v1(case / "pending.json") == question["body"]
+    plan = _deliver(case, b, records, db, measure, clock, price)
+    return (case, work, qpin, a.archive_pin(case, work)), (work, plan["digest"])
+
+
+def _deliver(case, b, records, db, measure, clock, price):
+    work = case / "research"
     with a.gate.offline_test_intake_v1(b["surface"]):
         original, outcome, state, evidence = measure(case, b, records, db, clock, price)
         admission = dict(
@@ -372,7 +378,7 @@ def _one(root, slot, index, price, previous):
         work, packet, model_case, CODE, original, outcome, now=lambda: clock(18, 3)
     )
     plan = a.follow.forward_test(work, now=lambda: clock(18, 4))
-    return (case, work, qpin, a.archive_pin(case, work)), (work, plan["digest"])
+    return plan
 
 
 def series(root, slot=1, prices=(103, 98, 102)):

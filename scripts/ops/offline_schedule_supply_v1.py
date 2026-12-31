@@ -152,7 +152,7 @@ def _stop(root, veto):
     return stopped
 
 
-def prepare(root, proposal, *, trusted, veto, originals=None):
+def prepare(root, proposal, *, trusted, veto, originals=None, nomination=None):
     """Select from completed N5 before development. No dispatch. Keep the returned pin externally.
 
     The sealed proposal contains a series without instrument fields and the research windows.
@@ -227,7 +227,7 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
         guard()
         if originals is None:
             capture = source / key
-            item = market.produce(capture, revision, None, guard)
+            item = market.produce(capture, revision, nomination, guard)
         else:
             capture = originals[key]
             digest = plan["origins"][key]
@@ -237,6 +237,14 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
         guard()
         known = h._now().value
         _check(item == market.read_first(capture, revision, known / NS), "SUPPLY_CHANGED")
+        if nomination is not None:
+            _check(
+                nomination["revision"] == revision
+                and nomination["lane"] == "LANE_3"
+                and nomination["authority"] == "NONE"
+                and all(item[k] == nomination[k] for k in ("native", "instrument")),
+                "SUPPLY_REPLACED",
+            )
         first[key] = dict(choice=item, known_ns=known, source=str(capture))
         day.update(instrument=item["instrument"], native=item["native"])
         if "xperp" in item:

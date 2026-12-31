@@ -183,3 +183,41 @@ def test_independent_stream_does_not_spend_http_spacing(example, monkeypatch):
         case, policy, lambda: None, limiter=SimpleNamespace(wait=lambda: pytest.fail("HTTP"))
     )
     assert calls == ["book", "index", "closed"]
+
+
+def test_book_first_causal_replay(example):
+    case, policy, raw = materialize(example)
+    old = deepcopy(raw)
+    policy["freshness"]["xperp_source"] = fresh.BOOK_FIRST
+    with pytest.raises(ValueError):
+        p._inputs(case, policy, old, p.clock())
+    pages = raw["pages"]
+    pages.insert(5, pages.pop(7))
+    first = pages[5]["received"]
+    for row in pages[6:8]:
+        row["sent"] = row["received"] = first
+    requests = p.requests_for(x.NATIVE, case["requested_ns"], policy)
+    assert [r[0] for r in requests[5:10]] == ["book", "ticker", "oi", "index", "mark"]
+    assert p.requests_for("ADA-USDT-SWAP", x.START, policy) == list(
+        p._requests("ADA-USDT-SWAP", x.START, 5)
+    )
+    data, frames, _, _ = p._inputs(case, policy, raw, p.clock())
+    assert len(frames) == 5 and all(f["known"] >= pages[7]["received"] for f in frames)
+    assert data["oi"] == fresh.rows(pages[7]["body"])[0]
+    proof, rows = p.derive(case, policy, raw, lambda: None)
+    assert p.derive(case, policy, raw, lambda: None, saved=proof, cutoff=p.clock()) == (proof, rows)
+    for fault in ("late", "missing", "relabel", "wire", "prior"):
+        bad = deepcopy(raw)
+        profile = deepcopy(policy)
+        if fault == "late":
+            bad["pages"][7]["received"] = pages[9]["received"] + 1
+        if fault == "missing":
+            bad["pages"].pop(7)
+        if fault == "relabel":
+            profile["freshness"]["xperp_source"] = fresh.INDEPENDENT_STREAM
+        if fault == "wire":
+            bad["pages"][8]["wire_ns"] += 1
+        if fault == "prior":
+            bad["pages"][5]["received"] -= 1
+        with pytest.raises(ValueError):
+            p._inputs(case, profile, bad, p.clock())

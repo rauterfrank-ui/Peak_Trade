@@ -128,7 +128,7 @@ def _execute(archive, search, provider, policy):
     # primary. No replacement by a better holdout after a failed gate.
     ranked = sorted(
         range(len(grid)),
-        key=lambda i: (-panel._splits(grid[i])[1]["train"]["sharpe"], grid[i]["experiment_id"]),
+        key=lambda i: panel.measured_training_key(grid[i]),
     )
     ids = []
     for req, m in zip(requests, grid, strict=True):

@@ -16,6 +16,8 @@ PRICE_NS = PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS * 1_000_000_000
 MIN = 60_000 * MS
 STREAM = "books-index-v1"
 INDEPENDENT_STREAM = "books-index-v2"
+BOOK_FIRST = "books-index-v3"
+SPLIT_STREAMS = (INDEPENDENT_STREAM, BOOK_FIRST)
 WINDOWS = "s4.schedule.gaps.windows.v1"
 SERIES = {"book", "index", "mark"}
 CURRENT = SERIES | {"ticker", "oi", "funding"}
@@ -53,7 +55,7 @@ def validate(policy):
     require(
         type(rule) is dict
         and set(rule) - {"xperp_source", "gap_fit"} == {"age_ns", "gap_ns", "retry_ns", "attempts"}
-        and rule.get("xperp_source", STREAM) in (STREAM, INDEPENDENT_STREAM)
+        and rule.get("xperp_source", STREAM) in (STREAM, *SPLIT_STREAMS)
         and type(rule["age_ns"]) is dict
         and set(rule["age_ns"]) == CURRENT
         and type(rule["gap_ns"]) is dict
@@ -200,7 +202,7 @@ def page_fields(policy, role, query):
     if (
         role == "index"
         and query.get("channel") == "index-tickers"
-        and policy.get("freshness", {}).get("xperp_source") == INDEPENDENT_STREAM
+        and policy.get("freshness", {}).get("xperp_source") in SPLIT_STREAMS
     ):
         fields.add("wire_ns")
     return fields
@@ -233,7 +235,7 @@ class Capture:
 
     @property
     def independent_stream(self):
-        return self.rule.get("xperp_source") == INDEPENDENT_STREAM
+        return self.rule.get("xperp_source") in SPLIT_STREAMS
 
     def deadline(self, role):
         stop = self.stop

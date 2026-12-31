@@ -185,8 +185,11 @@ def verify_seed(sample, native, policy):
         "SEED_FUNDING",
     )
 
-    for i in range(7, len(raw["pages"]), 3):
-        book, index, mark = raw["pages"][i : i + 3]
+    expected = prep.requests_for(native, case["requested_ns"], policy)
+    check([r["role"] for r in raw["pages"]] == [r[0] for r in expected], "SEED_ORDER")
+    frames = [r for r in raw["pages"] if r["role"] in prep.fresh.SERIES]
+    for i in range(0, len(frames), 3):
+        book, index, mark = frames[i : i + 3]
         check(
             int(prep.fresh.rows(book["body"])[0]["ts"]) * prep.MS >= case["requested_ns"],
             "SEED_BOOK",
@@ -291,6 +294,11 @@ def _calibration(spec, report, options, known):
     fit = policy.get("freshness", {}).get("gap_fit")
     check(report.get("gap_fit") == fit, "QUAL_FIT_ANCHOR")
     windowed = fit is not None and "windows" in fit
+    if policy.get("freshness", {}).get("xperp_source") == prep.fresh.BOOK_FIRST:
+        check(
+            windowed and report["method"] == prep.fresh.WINDOWS and s.pin(report.get("bootstrap")),
+            "QUAL_CHAIN",
+        )
     if windowed:
         check(
             report["minimum"] >= 2 and fit["windows"]["count"] == report["minimum"], "QUAL_WINDOWS"
@@ -475,7 +483,33 @@ def anchors(p, body):
         "universe/" + p["revision"] + "/" + day: s.dg(body["universe"]),
         "fit/" + day + "/" + str(cal["frozen_ns"]): s.dg(frozen),
         "release/" + p["revision"]: s.dg(body["release"]),
+        **({"bootstrap/" + cal["bootstrap"]: s.dg(body["archive"])} if "archive" in body else {}),
     }
+
+
+def _archive(body, policy, keeper):
+    """Only reopen an externally pinned training chain. The report alone is insufficient."""
+    from scripts.ops import offline_schedule_bootstrap_v1 as boot
+
+    report = body["calibration"]
+    ref = body.get("archive")
+    key = "bootstrap/" + report["bootstrap"]
+    check(
+        type(ref) is dict
+        and set(ref) == {"root", "head"}
+        and s.pin(ref["head"])
+        and keeper.lookup(key) == s.dg(ref),
+        "QUAL_ARCHIVE",
+    )
+    state = boot.readback(Path(ref["root"]), trusted=ref["head"])
+    check(
+        state["status"] == "PROPOSAL_ONLY"
+        and state.get("archive") == ref
+        and state["result"]["preparation"] == policy
+        and s.dg(state["result"]["calibration"]) == s.dg(report)
+        and keeper.lookup(key) == s.dg(ref),
+        "QUAL_CHAIN",
+    )
 
 
 def address(plan, entry):
@@ -499,7 +533,7 @@ def _comparison(series, comparison):
         and s.dg(comparison["baseline"]) == series["baseline"]
         and {k: s.dg(v) for k, v in rules.items()} == terms["criteria"]
         and rules["comparison"]["reference"] == s.dg(comparison["strategy"])
-        and rules["comparison"]["selection"] == "TRAIN_SHARPE_THEN_ID"
+        and rules["comparison"]["selection"] == s.evaluation.TRAIN_SELECTION
         and all(rules[k]["method"].strip() for k in ("uncertainty", "replication"))
         and edge["metric"].strip()
         and edge["unit"].strip()
@@ -560,6 +594,8 @@ def verify(plan, entry, keeper, *, full):
             spec["preparation"].get("freshness"),
         )
     _calibration(spec, body["calibration"], options, known)
+    if spec["preparation"].get("freshness", {}).get("xperp_source") == prep.fresh.BOOK_FIRST:
+        _archive(body, spec["preparation"], keeper)
     for location, expected in anchors(p, body).items():
         check(
             keeper.lookup(location) == expected, "QUAL_EXTERNAL_" + location.split("/")[0].upper()

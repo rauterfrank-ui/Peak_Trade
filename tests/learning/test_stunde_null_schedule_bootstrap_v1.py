@@ -65,7 +65,9 @@ def lab(tmp_path, monkeypatch):
 
     monkeypatch.setattr(boot, "_capture", capture)
 
-    def start(names=None, **change):
+    def start(names=None, *, source=None, **change):
+        if source is not None:
+            policy["freshness"]["xperp_source"] = source
         args = dict(
             minimum=1,
             attempts=2,
@@ -350,3 +352,35 @@ def test_study_selects_all_options_and_preserves_input(lab):
     with pytest.raises(ValueError, match="BOOT_DRAFT"):
         run(pins[-1])
     assert len(history) == 8
+
+
+def test_original_chain_requires_independent_head(lab, monkeypatch):
+    from types import SimpleNamespace
+
+    root, start, history, wake = lab
+    with pytest.raises(ValueError, match="BOOT_WINDOWS"):
+        start([ADA], source=p.fresh.BOOK_FIRST)
+    first = start([ADA], minimum=2, source=p.fresh.BOOK_FIRST)
+    pins = []
+    state = boot.provision(
+        root, trusted=first["head"], guard=lambda: None, wait_until=wake, checkpoint=pins.append
+    )
+    assert state["status"] == "PROPOSAL_ONLY" and len(history) == 4
+    ref = state["archive"]
+    assert ref == dict(root=str(root), head=pins[-1])
+    data = state["result"]
+    body = dict(archive=ref, calibration=data["calibration"], universe=[ADA], release={})
+    policy = data["preparation"]
+    monkeypatch.setattr(boot, "_capture", lambda *a: pytest.fail("reacquired"))
+    addresses = q.anchors(dict(open_ns=1, revision="offline"), body)
+    keeper = SimpleNamespace(lookup=addresses.get)
+    q._archive(body, policy, keeper)
+    with pytest.raises(ValueError, match="QUAL_ARCHIVE"):
+        q._archive(dict(body, archive=dict(ref, head=pins[0])), policy, keeper)
+    with pytest.raises(ValueError, match="QUAL_CHAIN"):
+        q._archive(dict(body, calibration=dict(body["calibration"], minimum=1)), policy, keeper)
+    with pytest.raises(ValueError, match="QUAL_CHAIN"):
+        q._archive(body, dict(policy, spacing_ns=1), keeper)
+    (root / "1" / "receipt.json").unlink()
+    with pytest.raises((ValueError, FileNotFoundError)):
+        q._archive(body, policy, keeper)

@@ -21,7 +21,7 @@ def require(ok):
 
 def enabled(native, policy):
     return (
-        policy.get("freshness", {}).get("xperp_source") in (fresh.STREAM, fresh.INDEPENDENT_STREAM)
+        policy.get("freshness", {}).get("xperp_source") in (fresh.STREAM, *fresh.SPLIT_STREAMS)
         and products.slot(native).instrument_type == "FUTURES"
     )
 

@@ -170,7 +170,7 @@ def _sample(work):
 def _prior(work, current, relative):
     slot = current["scope"]["slot"]
     _require(re.fullmatch(rf"scheduled-[0-9]+-s{slot}/[0-9a-f]{{64}}", relative), "TRIAL_PATH")
-    root = _safe(work.parents[2], relative + "/research")
+    root = _safe(core._case_root(work.parents[2], relative), "research")
     _require(root.parent.parent != work.parent.parent, "TRIAL_SAME_SESSION")
     # Do not dereference a different instrument's experiment memory.
     binding = read_v1(_source(root.parent, "admitted.json"))["binding"]
@@ -196,6 +196,9 @@ def _prior(work, current, relative):
 def _candidates(work, sample, file):
     slot = sample["scope"]["slot"]
     root = work.parents[2]
+    registered = core._session_cases(work, slot)
+    if registered is not None:
+        return registered
     return sorted(
         p.parents[2].relative_to(root).as_posix()
         for p in root.glob(f"scheduled-*-s{slot}/*/research/{file}")
@@ -413,6 +416,9 @@ def _previous_research(root, sample, cutoff, config_digest, current, pinned):
     key = sample["learning_digest"]
     _require(re.fullmatch("[0-9a-f]{64}", key), "PRIOR_KEY")
     row = read_v1(_safe(root, f"completed/{key}.json"))
+    history = core._day_history.get()
+    if history is not None and not history.available(root, cutoff):
+        return None
     if _utc(row["completed_utc"]) >= cutoff or not row["artifacts"]:
         return None
     job = read_v1(_safe(root, f"jobs/{key}.json"))

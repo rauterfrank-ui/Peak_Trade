@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 from typing import Protocol
 
+from scripts.ops import offline_schedule_history_v1 as history
 from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_readiness_v1 as ready
@@ -46,6 +47,11 @@ def _separate(paths):
         seen.append(key)
 
 
+def _original_contract(entry):
+    source = entry["proposal"]["body"]["study"].get("preparation", {}).get("freshness", {})
+    return source.get("xperp_source") == qualification.prep.fresh.BOOK_FIRST
+
+
 def _sequence(office, vault, days):
     """Retain the multi-day planner and single-study separation across daily copies."""
     paths = [office, vault]
@@ -56,6 +62,17 @@ def _sequence(office, vault, days):
         check(
             p["status"] == "PLAN_ONLY" and p["channels"] == sorted(study.CHANNELS), "DUTY_CONFLICT"
         )
+        check(_original_contract(entry) == _original_contract(days[0]), "ORIGINAL_PROFILE")
+        if _original_contract(entry):
+            check(p["minutes"] == 960 and _conditional(p), "ORIGINAL_SCOPE")
+            if previous:
+                a, b = (previous["windows"][name] for name in ("A", "B"))
+                check(
+                    a["first_close_ns"] == p["lock_before_ns"] + s.MIN
+                    and a["last_close_ns"] < b["first_close_ns"]
+                    and b["last_close_ns"] < p["ready_after_ns"],
+                    "ORIGINAL_GRID",
+                )
         if previous:
             check(
                 all(
@@ -418,6 +435,31 @@ class Programme:
                 return True
         return False
 
+    def _nomination(self, p):
+        # The earliest confirmed LANE_3 publication owns this whole programme.
+        # An interrupted capture with no confirmed manifest is not a nomination.
+        for entry in self._plan()["days"]:
+            previous = entry["preview"]["body"]
+            if previous["open_ns"] >= p["open_ns"]:
+                break
+            key = str(previous["open_ns"])
+            pin = self._get(key + "/manifest")
+            if pin is None:
+                continue
+            manifest = read(Path(previous["root"]), "source/manifest.json")
+            choice = manifest["first"][key]["choice"]
+            check(
+                s.dg(manifest) == pin
+                and self._get(key + "/claim") == entry["preview"]["sha256"]
+                and choice["revision"] == p["revision"]
+                and choice["lane"] == "LANE_3"
+                and choice["authority"] == "NONE"
+                and choice["native"] in p["options"],
+                "DUTY_NOMINATION",
+            )
+            return choice
+        return None
+
     def _prepare(self, entry, guard, stop):
         p = entry["preview"]["body"]
         key = str(p["open_ns"])
@@ -427,10 +469,13 @@ class Programme:
         if (now() // NS + 1) * NS >= p["development_ns"]:
             return "MISSED"
         _verify(entry, p["revision"])
+        nomination = self._nomination(p)
         # Commit before N5. An uncertain acquisition is never automatically repeated.
         self._put(key + "/claim", entry["preview"]["sha256"], guard)
         guard()
-        pin = supply.prepare(root, entry["proposal"], trusted=p["proposal"], veto=stop)
+        pin = supply.prepare(
+            root, entry["proposal"], trusted=p["proposal"], veto=stop, nomination=nomination
+        )
         guard()
         ready._open(root, entry["preview"], entry["preview"]["sha256"], pin, stop)
         self._put(key + "/manifest", pin, guard)
@@ -438,7 +483,10 @@ class Programme:
 
     def _supervise(self, plan, p, pin, approval, stop, guard):
         root = Path(p["root"])
-        with watch.intake.exclusive_v1(h._safe(self.vault, "capacity.lock")):
+        with (
+            watch.intake.exclusive_v1(h._safe(self.vault, "capacity.lock")),
+            history.bind(self, plan, p, guard),
+        ):
             guard()
             report = supply.advance(
                 root,
@@ -845,8 +893,17 @@ class Programme:
                 )
 
     def readback(self, opening):
-        """Consume the three retained originals only. Never infer a measured day."""
+        """The second and subsequent v3 receipts include the actual shared originals."""
         plan = self._plan()
+        packet = self._single_readback(opening, plan)
+        first = plan["days"][0]
+        if not _original_contract(first) or first["preview"]["body"]["open_ns"] == opening:
+            return packet
+        evidence = self._originals(opening - s.DAY, plan, packet)
+        return s.sealed(dict(s.read(packet, packet["sha256"]), originals=evidence))
+
+    def _single_readback(self, opening, plan):
+        """Consume the three retained originals only. Never infer a measured day."""
         [entry] = [e for e in plan["days"] if e["preview"]["body"]["open_ns"] == opening]
         p = entry["preview"]["body"]
         _guard(plan, self.veto, p)
@@ -872,7 +929,8 @@ class Programme:
             check(s.dg(manifest) == pin, "DUTY_ORIGINAL")
             calendar = ready.funding.advance(self, entry, manifest, "reader", None, stop, now)
             check(calendar["proof"] == end["funding"], "FUNDING_READBACK")
-        return ready.readback(
+        learning = history.Day(self, plan, p, stop).readback(campaign=_original_contract(entry))
+        packet = ready.readback(
             Path(p["root"]),
             entry["preview"],
             preview_pin=entry["preview"]["sha256"],
@@ -880,4 +938,81 @@ class Programme:
             report_pin=end["report"],
             **({"programme": self} if calendar is not None else {}),
             veto=stop,
+        )
+
+        if _original_contract(entry):
+            body = s.read(packet, packet["sha256"])
+            check(
+                learning["run_id"] == body["day"]["run"]
+                and learning["comparison"]["slot"] == body["day"]["slot"]
+                and learning["authority"] == "NONE"
+                and learning["forward"]["campaign"],
+                "DUTY_LEARNING",
+            )
+            return s.sealed(dict(body, learning=learning))
+        return packet
+
+    def originals(self, opening):
+        """Cold cross-check of one measured A/B pair against the next complete 08c grid."""
+        return self._originals(opening, self._plan(), None)
+
+    def _originals(self, opening, plan, successor):
+        entries = {e["preview"]["body"]["open_ns"]: e for e in plan["days"]}
+        days = (opening, opening + s.DAY)
+        check(all(day in entries for day in days), "ORIGINAL_PAIR")
+        first, second = [entries[day]["preview"]["body"] for day in days]
+
+        def guard():
+            for day in (first, second):
+                _guard(plan, self.veto, day)
+                check(supply._stop(Path(day["root"]), self.veto)() is False, "ORIGINAL_STOP")
+
+        guard()
+        packets = [
+            self._single_readback(opening, plan),
+            successor if successor is not None else self._single_readback(days[1], plan),
+        ]
+        left, right = [s.read(packet, packet["sha256"]) for packet in packets]
+        origin = self._get("learning-origin")
+        check(
+            origin
+            and origin["scope"]["revision"] == plan["revision"]
+            and all(
+                row["status"] == "READBACK_ONLY"
+                and row["authority"] == "NONE"
+                and s.pin(row.get("funding"))
+                and row["preview"] == entries[day]["preview"]["sha256"]
+                and row["day"]["status"] == "MEASURED"
+                and all(row["day"][k] == origin["scope"][k] for k in ("native", "instrument"))
+                for day, row in zip(days, (left, right), strict=True)
+            ),
+            "ORIGINAL_BINDING",
+        )
+        case = self._get(str(opening) + "/research")
+        check(case and case["origin"] == s.dg(origin), "ORIGINAL_CASE")
+        work = h._safe(history._store(first), case["case"] + "/research")
+
+        def check_stop():
+            for day in (first, second):
+                check(supply._stop(Path(day["root"]), self.veto)() is False, "ORIGINAL_STOP")
+                check(
+                    all(not os.path.lexists(Path(path) / "PAUSE") for path, *_ in day["paths"])
+                    and all(
+                        not os.path.lexists(root / "PAUSE") for root in (self.office, self.vault)
+                    ),
+                    "DUTY_PAUSE",
+                )
+
+        evidence = ready.originals(first, second, left, right, work, check_stop)
+        guard()
+        check(self._plan() == plan and self._get("learning-origin") == origin, "ORIGINAL_CHANGED")
+        return s.sealed(
+            dict(
+                status="READBACK_ONLY",
+                authority="NONE",
+                programme=self.trusted,
+                origin=s.dg(origin),
+                days=[packet["sha256"] for packet in packets],
+                **evidence,
+            )
         )

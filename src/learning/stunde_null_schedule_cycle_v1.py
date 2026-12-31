@@ -75,6 +75,31 @@ class JournalEpisode:
         schedule._guard(self.veto)
         return bundle
 
+    def learning_event(self, run, sessions, slot, *, deadline, decision=None):
+        """Explicit offline event. Bind public history before deciding, then ask or poll."""
+        from src.learning.stunde_null_session_v1 import Sessions
+
+        intake = schedule._guard(self.veto)
+        schedule._check(
+            type(sessions) is Sessions
+            and type(slot) is int
+            and slot in (1, 2, 3, 4, 5)
+            and (decision is None or (slot != 3 and type(decision) is dict))
+            and intake._research_copy.get() is not None
+            and intake._research_paths()[1] == sessions.sources,
+            "SESSION_COPY",
+        )
+        bundle = self.public_bundle(run)
+        schedule._guard(self.veto)
+        first = sessions.begin(
+            run, bundle, bundle_pin=bundle["sha256"], deadline=deadline, veto=self.veto()
+        )
+        if slot == 3:
+            return first
+        if decision is not None:
+            return sessions.ask(run, bundle, slot, veto=self.veto(), **decision)
+        return sessions.poll(run, bundle, slot, veto=self.veto())
+
     def __call__(self, run, slot):
         intake = schedule._guard(self.veto)
         base, _ = intake._research_paths()

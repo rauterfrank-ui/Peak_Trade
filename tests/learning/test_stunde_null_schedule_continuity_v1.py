@@ -104,7 +104,11 @@ def pair(draft, monkeypatch):
     )
 
     def produce(root, revision, q, guard):
-        assert q is None and revision == t.revision
+        assert revision == t.revision
+        if t.host._get(t.key + "/manifest") is not None:
+            assert q == t.chosen
+        else:
+            assert q is None
         guard()
         root.mkdir()
         t.count.append(root)
@@ -620,3 +624,428 @@ def test_preflight_timings_conflict(pair):
     with pytest.raises(ValueError, match="DUTY_CONFLICT"):
         t.propose()
     assert not t.count and not t.folder.exists()
+
+
+def test_four_roles_three_separate_days(tmp_path, monkeypatch):
+    _role_days(tmp_path, monkeypatch, [103, 98, 102])
+
+
+def test_two_successive_effects_cold_replay(tmp_path, monkeypatch):
+    _role_days(tmp_path, monkeypatch, [103, 98, 102, 98])
+
+
+def _role_days(tmp_path, monkeypatch, prices):
+    from tests.learning import test_stunde_null_session_v1 as fixture
+    from tests.learning import test_stunde_null_attribution_v1 as original
+    from scripts.ops import offline_schedule_history_v1 as memory
+    from scripts.ops import offline_schedule_research_v1 as research
+
+    root = tmp_path.resolve()
+    retained = {}
+    keeper = SimpleNamespace(lookup=retained.get, keep=lambda k, p: retained.setdefault(k, p))
+    owner = subject.Programme(root / "office", root / "vault", "f" * 64, lambda: False, keeper)
+    owner.office.mkdir()
+    owner.vault.mkdir()
+    monkeypatch.setattr(subject, "now", lambda: time)
+    monkeypatch.setattr(memory, "_clock", lambda: time)
+    plan = dict(days=[])
+    prior = None
+    for i, price in enumerate(prices):
+        d = fixture.day(i, monkeypatch)
+        run = d.run
+        time = fixture.s.ns(d.clock(15))
+        day = dict(open_ns=time, root=str(root / str(i)), revision=run.sha)
+        plan["days"].append(dict(preview=dict(body=day)))
+        store = memory._store(day)
+        store.mkdir(parents=True)
+        setup = {
+            k: (original._shadow_setup if k in (1, 4) else original._paper_setup)(
+                run.session(k), k, d.clock(16)
+            )
+            for k in memory.SLOTS
+        }
+        b = setup[1][0]
+        case = dict(
+            run=run.identity(),
+            attempt=run.attempt,
+            native=b["native"],
+            instrument=b["instrument"],
+            selection=s.dg(i),
+            authority="NONE",
+        )
+        folder = (
+            memory.signals._layout(root / str(i) / "copy")[0]
+            / "receiver"
+            / "s4-roles"
+            / str(run.id)
+        )
+        folder.mkdir(parents=True)
+        s.publish_v1(folder / "execution.json", case)
+
+        def guard():
+            return None
+
+        with memory.bind(owner, plan, day, guard):
+            today = memory.core._day_history.get()
+            cut = today.before(store, run, case, starting=True)
+            assert all(v["full"]["n"] == i for v in cut["readers"].values())
+            if prior:
+                assert all(
+                    cut["readers"][k]["full"] == v["model_after"] for k, v in prior["roles"].items()
+                )
+            with pytest.raises(ValueError, match="INSTRUMENT"):
+                today.before(store, run, dict(case, native="other"), starting=True)
+            with pytest.raises(ValueError, match="REBIND"):
+                today.before(store, run, dict(case, selection=s.dg("other")), starting=True)
+        assert memory.core._day_history.get() is None
+        time = fixture.s.ns(d.clock(19))
+        with memory.bind(replace(owner), plan, day, guard):
+            today = memory.core._day_history.get()
+            assert today.before(store, run, case, starting=False) == cut
+            returns = {}
+            for slot, (b, records, db, _, _) in setup.items():
+                b["run"] = run.identity()
+                place = store / b["session"] / b["review_key"]
+                place.mkdir(parents=True)
+                measure = original._shadow_measure if slot in (1, 4) else original._paper_measure
+                original._deliver(place, b, records, db, measure, d.clock, price)
+                packet = memory._file(place, "admitted.json")
+                returns[str(slot)] = dict(
+                    selected=b["review_key"],
+                    decision=b["decision"],
+                    evidence=packet["learning_evidence"]["content_hash"],
+                )
+                if slot == 1:
+                    work = place / "research"
+                    forward = memory._file(work, "core/forward.json")
+                    assert len(forward["previous"]) == i
+                    if i:
+                        path = today.resolve(store, forward["previous"][-1]["case"]) / "research"
+                        stamp = today.roots[forward["previous"][-1]["case"]][1]
+                        assert not today.available(path, memory.core._utc(fixture.s._utc(stamp)))
+                        assert today.available(path, memory.core._utc(fixture.s._utc(stamp + 1)))
+            complete = dict(returns=returns)
+            s.publish_v1(folder / "complete.json", complete)
+            receipt = dict(complete=s.dg(complete))
+            prior = today.returned(store, run, folder, receipt)
+            assert today.returned(store, run, folder, receipt) == prior
+            for role in prior["roles"].values():
+                assert role["evaluation"]["full"]["probability"] == [None, 1.0, 0.5, 2 / 3][i]
+                assert (
+                    role["evaluation"]["improvement"]
+                    == [None, None, -0.25, pytest.approx(0.25 - 4 / 9)][i]
+                )
+                assert role["model_after"]["n"] == i + 1
+            for name in ("chain.json", "completion-clock.json"):
+                s.publish_v1(work / name, dict(test=True))
+            today.researched(
+                work, dict(receipt, archive=research._archive(work)), dict(status="WAIT_REVIEW")
+            )
+            unit = "ENGINE_PRE_FUNDING_RETURN_ON_BEGINNING_EQUITY_V1"
+            measured = dict(
+                reference=dict(
+                    parameters=dict(fast_window=5, slow_window=50), observed=0.0, costs=s.dg("same")
+                ),
+                proposed=dict(
+                    parameters=dict(fast_window=7, slow_window=50),
+                    observed=float(i),
+                    costs=s.dg("same"),
+                ),
+                known=d.clock(19),
+                authority="NONE",
+                unit=unit,
+                difference=float(i),
+                economic_acceptance=False,
+                productive_apply_authorized=False,
+            )
+            s.publish_v1(work / "stunde-null-handoff/measurement.json", measured)
+            today.researched(
+                work,
+                dict(receipt, archive=research._archive(work)),
+                dict(status="MEASURED", cycle=s.sealed(dict(measurement=s.dg(measured)))),
+            )
+            repeated = owner._get(str(day["open_ns"]) + "/comparison")["repeated"]
+            if i:
+                assert repeated["change"] == 1.0 and repeated["authority"] == "NONE"
+            else:
+                assert repeated is None
+            proof = memory.Day(replace(owner), plan, day, guard).readback()
+            assert proof["authority"] == "NONE" and proof["repeated"] == repeated
+            assert len(proof["forward"]["previous"]) == i
+            assert proof["forward"]["evaluation"] == prior["roles"]["1"]["evaluation"]
+            assert proof["forward"]["plan"] == s.dg(forward)
+            assert proof["forward"]["measurement"] == forward["measurement"]
+            assert set(proof["roles"]) == {"1", "2", "4", "5"}
+            dates = [str(x["preview"]["body"]["open_ns"]) for x in plan["days"]]
+            for k, role in proof["roles"].items():
+                assert role["scope"]["slot"] == int(k)
+                log = role["history"]
+                assert [v["day"] for v in log] == dates
+                assert [v["status"] for v in log] == ["NO_PAIRED_FORECAST"] * min(i + 1, 2) + [
+                    "CHANGED"
+                ] * max(i - 1, 0)
+                assert role["successive_changes"] == ([dates[-2:]] if i == 3 else [])
+                for parent, child in zip(log, log[1:]):
+                    assert child["parent"]["case"] == parent["case"]
+                    assert (
+                        child["parent"]["receipt"]["at_ns"]
+                        == parent["confirmed_ns"]
+                        < child["forecast_ns"]
+                    )
+                    assert child["evaluation"]["full"]["model"] == parent["model_after"]
+                if i >= 2:
+                    assert log[-1]["evaluation"]["improvement"] < 0
+    assert memory.Day(owner, plan, day, guard).readback() == proof
+
+    for attack in ("role", "time", "model", "score", "parent", "comparison", "label"):
+        with monkeypatch.context() as mp:
+            clone = SimpleNamespace(_get=owner._get, vault=owner.vault, keeper=keeper)
+            reader = memory.Day(clone, plan, day, guard)
+            normal = clone._get
+
+            def altered(key):
+                v = deepcopy(normal(key))
+                if key == dates[-1] + "/outcomes":
+                    if attack == "role":
+                        del v["roles"]["5"]
+                    if attack == "model":
+                        v["roles"]["1"]["model_after"]["n"] += 1
+                    if attack == "score":
+                        v["roles"]["4"]["evaluation"]["improvement"] = 1.0
+                    if attack == "label":
+                        v["roles"]["2"]["sample"]["value"] ^= 1
+                if key == dates[-1] + "/comparison" and attack == "comparison":
+                    v["result"]["difference"] += 1
+                return v
+
+            mp.setattr(clone, "_get", altered)
+
+            def retimed(key, kind):
+                stamp = today._load(key, kind)
+                if attack == "time" and key == dates[-1] and kind == "forecast":
+                    stamp["at_ns"] = fixture.s.ns(d.clock(16))
+                if attack == "parent" and key == dates[-2] and kind == "outcomes":
+                    stamp["at_ns"] = int(dates[-1])
+                return stamp
+
+            mp.setattr(reader, "_load", retimed)
+            with pytest.raises(ValueError, match="S4_HISTORY"):
+                reader.readback()
+    with pytest.raises(ValueError, match="PARENT"):
+        today.resolve(store, "scheduled-8888-s1/" + s.dg("not admitted"))
+    first = memory.signals._layout(root / "0" / "copy")[0]
+    receipt = next(first.glob("receiver/s4-roles/*/complete.json"))
+    raw = receipt.read_bytes()
+    receipt.write_bytes((folder / "complete.json").read_bytes())
+    with pytest.raises(ValueError, match="EXECUTION"):
+        memory.Day(owner, plan, day, guard).readback()
+    receipt.write_bytes(raw)
+    prior_root = memory._store(plan["days"][0]["preview"]["body"])
+    chain = next(prior_root.glob("*-s1/*/research/chain.json"))
+    chain.write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        memory.Day(owner, plan, day, guard).readback()
+    retained.pop(str(time - 4 * 3600 * NS) + "/forecast")
+    with pytest.raises(ValueError):
+        today._cut()
+
+
+def test_originals_refuse_missing_days(pair):
+    t = pair
+    begin(t)
+    with pytest.raises(ValueError, match="DUTY_UNMEASURED"):
+        t.host.originals(int(t.key))
+    with pytest.raises(ValueError, match="ORIGINAL_PAIR"):
+        t.host.originals(int(t.key) + s.DAY)
+
+
+def test_same_instrument_originals_across_all_closes():
+    minute = s.MIN
+    start = 1893456000 * NS + minute
+    second = dict(minutes=960, lock_before_ns=start - minute, ready_after_ns=start + 960 * minute)
+    first = dict(windows={})
+    grid = {k: {} for k in ("ohlcv", "mark", "index", "funding")}
+    proof = dict(tapes={})
+    data = {}
+    for phase, offset in (("A", 0), ("B", 480)):
+        begin = start + offset * minute
+        first["windows"][phase] = dict(
+            first_close_ns=begin, last_close_ns=begin + 359 * minute, count=360
+        )
+        anchor = (begin - minute) // 10**6
+        settlement = dict(fundingTime=str(anchor), fundingRate="0.001", realizedRate="-0.002")
+        grid["funding"][anchor] = settlement
+        pins = []
+        for i in range(360):
+            close = begin + i * minute
+            at = (close - minute) // 10**6
+            selected = dict(funding=settlement)
+            for role in ("ohlcv", "mark", "index"):
+                row = (
+                    [str(at), "1", "2", "1", "1"]
+                    + (["3", "3", "4"] if role == "ohlcv" else [])
+                    + ["1"]
+                )
+                selected[role] = grid[role][at] = row
+            item = dict(
+                recorded=ctx._iso(close + NS), responses={k: dict(attempts=[1]) for k in grid}
+            )
+            if i == 3:
+                item["responses"]["index"]["attempts"].append(2)
+            pins.append(s.dg(item))
+            data[phase, close] = item, selected
+        proof["tapes"][phase] = dict(tape=s.dg(pins))
+    other = deepcopy(grid)
+    guards = []
+
+    def run():
+        return subject.ready._overlap(
+            first,
+            second,
+            proof,
+            [grid, other],
+            lambda a, b: data[a, b],
+            lambda: guards.append(True),
+        )
+
+    result = run()
+    assert result["minutes"] == len(guards) == 720
+    assert all(
+        v["retries"] == 1 and v["minimum_reserve_ns"] == 59 * NS for v in result["phases"].values()
+    )
+    for role in ("ohlcv", "mark", "index"):
+        at = min(other[role])
+        other[role][at][4] = "1.00000000000000001"
+        with pytest.raises(ValueError, match="ORIGINAL_CANDLE"):
+            run()
+        other[role][at][4] = "1.0"
+    initial = other["funding"][min(other["funding"])]
+    initial["realizedRate"] = "0.001"
+    with pytest.raises(ValueError, match="ORIGINAL_SETTLEMENT"):
+        run()
+    initial["realizedRate"] = "-0.002"
+    other["funding"][min(other["funding"]) + 60000] = initial
+    with pytest.raises(ValueError, match="ORIGINAL_SETTLEMENT"):
+        run()
+    other["funding"].pop(min(other["funding"]) + 60000)
+    proof["tapes"]["B"]["tape"] = s.dg("changed")
+    with pytest.raises(ValueError, match="ORIGINAL_TAPE"):
+        run()
+    first["windows"]["B"] = first["windows"]["A"]
+    with pytest.raises(ValueError, match="ORIGINAL_DUPLICATE"):
+        run()
+
+
+def test_automatic_joint_readback_only_after_first_day(pair, monkeypatch):
+    t = pair
+    begin(t)
+    plan = deepcopy(t.host._plan())
+    day = int(t.key)
+    cls = type(t.host)
+    monkeypatch.setattr(cls, "_plan", lambda self: plan)
+    calls = []
+
+    def single(self, opening, current):
+        calls.append(opening)
+        return s.sealed(dict(status="READBACK_ONLY", authority="NONE", opening=opening))
+
+    def joint(self, opening, current, successor):
+        assert opening == day and current == plan and successor["body"]["opening"] == day + s.DAY
+        return s.sealed(dict(minutes=720))
+
+    monkeypatch.setattr(cls, "_single_readback", single)
+    monkeypatch.setattr(cls, "_originals", joint)
+    assert "originals" not in t.host.readback(day + s.DAY)["body"]
+    for entry in plan["days"]:
+        entry["proposal"]["body"]["study"]["preparation"]["freshness"] = dict(
+            xperp_source=subject.qualification.prep.fresh.BOOK_FIRST
+        )
+    assert "originals" not in t.host.readback(day)["body"]
+    packet = t.host.readback(day + s.DAY)
+    assert s.read(packet, packet["sha256"])["originals"]["body"]["minutes"] == 720
+    assert calls == [day + s.DAY, day, day + s.DAY]
+
+
+def test_effect_needs_an_observed_target_and_a_changed_probability():
+    m = subject.history
+    context = dict(stage="open")
+    positive = dict(context=context, value=1)
+    sample = dict(positive, case="case", decision="decision", decision_at="then", known_at="later")
+
+    def classify(sample, history):
+        outcome = dict(
+            sample=sample,
+            evaluation=m._compare(m._readers(history), sample),
+            model_after=m.follow._fit([*history, sample]),
+        )
+        return m._effect("day", outcome, dict(day="parent", contributes=True), 10, 20)
+
+    assert classify(sample, [positive, positive])["status"] == "UNCHANGED"
+    assert classify(dict(sample, value=None), [positive, positive])["status"] == "NO_TARGET"
+    assert (
+        classify(dict(sample, context=dict(stage="other")), [positive, positive])["status"]
+        == "NO_PAIRED_FORECAST"
+    )
+    assert classify(sample, [positive, dict(positive, context=None)])["status"] == "UNCHANGED"
+    effect = classify(sample, [dict(positive, value=0), positive])
+    assert effect["status"] == "CHANGED" and effect["evaluation"]["improvement"] == 0.75
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_meta_priority_is_not_experiment_selection(changed):
+    m = subject.history
+    candidate = dict(
+        status="PROPOSED",
+        experiment_id="p",
+        parameter_region=dict(fast=5),
+        search_priority_score=7,
+        matched_meta_learning_proposal_ids=["idea"],
+    )
+    search = dict(candidates=[candidate], input_lineage=dict(meta_learning_identity="meta"))
+    choice = m.follow._proposal(search)
+    control = dict(choice, priority=4, experiment_id="q" if changed else "p", matching_proposals=[])
+    bindings = [
+        dict(
+            meta_learning_identity="meta",
+            experiment_ids=["earlier"],
+            research_proposal_ids=["idea"],
+        )
+    ]
+    meta = dict(meta_learning_identity="meta", research_proposals=[dict(proposal_id="idea")])
+    feedback = dict(
+        meta_input_binding=dict(
+            meta_learning_record=meta, source_bindings=[dict(experiment_id="earlier")]
+        ),
+        next_search_record=deepcopy(search),
+        productive_apply_authorized=False,
+        experiment_execution_performed=False,
+    )
+    result = dict(
+        first_search=search, first_artifact_id="measurement", campaign_meta_feedback=feedback
+    )
+    row = dict(
+        stage="FIRST",
+        actual=choice,
+        without_meta=control,
+        measured_artifact="measurement",
+        selection_changed_by_meta=changed,
+        meta_id="meta",
+        proposals=["idea"],
+    )
+    review = dict(searches=[row])
+    proof = m._searches(review, result, bindings)["FIRST"]
+    assert proof["selection_changed"] is changed
+    assert proof["priority_changed"] is (None if changed else True)
+    with pytest.raises(ValueError, match="BINDINGS"):
+        m._searches(review, result, [])
+    with pytest.raises(ValueError, match="STAGES"):
+        m._searches(dict(searches=[row, row]), result, bindings)
+    with pytest.raises(ValueError, match="CHOICE"):
+        m._searches(review, dict(result, first_artifact_id="another"), bindings)
+    with pytest.raises(ValueError, match="CONSUMPTION"):
+        m._searches(
+            dict(searches=[dict(row, selection_changed_by_meta=not changed)]), result, bindings
+        )
+    feedback["next_search_record"]["input_lineage"]["meta_learning_identity"] = "other"
+    with pytest.raises(ValueError, match="CONSUMPTION"):
+        m._searches(review, result, bindings)

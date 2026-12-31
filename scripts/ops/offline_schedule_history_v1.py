@@ -1,0 +1,817 @@
+"""One fixed instrument across the private daily copies of an offline programme."""
+
+from contextlib import contextmanager
+import json
+from pathlib import Path
+
+from scripts.ops import offline_schedule_signal_v1 as signals
+from src.learning import stunde_null_attribution_v1 as attribution
+
+core, follow = attribution.core, attribution.follow
+dg, read = core.digest_v1, core.read_v1
+SLOTS = (1, 2, 4, 5)
+
+
+def check(ok, reason):
+    if not ok:
+        raise ValueError("S4_HISTORY_" + reason)
+
+
+def _store(day):
+    return signals._layout(Path(day["root"]) / "copy")[1]
+
+
+def _clock():
+    return signals.h._now().value
+
+
+def _file(root, name):
+    return read(attribution._file(root, name))
+
+
+def _readers(samples):
+    # Both estimates are fixed before launch. The new label cannot change either.
+    return dict(full=follow._fit(samples), without_last=follow._fit(samples[:-1]))
+
+
+def _compare(reader, sample):
+    key = dg(sample["context"]) if sample["context"] else None
+    outcome = sample["value"]
+    result = {}
+    for arm, model in reader.items():
+        cell = model["by_context"].get(key)
+        p = cell["probability"] if cell else None
+        loss = None if p is None or outcome is None else (outcome - p) ** 2
+        result[arm] = dict(probability=p, brier=loss, model=dg(model))
+    a, b = (result[k]["brier"] for k in ("full", "without_last"))
+    return dict(result, improvement=None if a is None or b is None else b - a)
+
+
+def _repeat(previous, result):
+    """Report a later paired difference only for the same research question."""
+    fields = ("unit", "slot", "reference", "proposed", "costs")
+    for item in reversed(previous):
+        if all(item[k] == result[k] for k in fields):
+            check(
+                item["measurement"] != result["measurement"]
+                and core._utc(item["known"]) < core._utc(result["known"]),
+                "DUPLICATE",
+            )
+            return dict(
+                previous=item["source"],
+                earlier_difference=item["difference"],
+                later_difference=result["difference"],
+                change=result["difference"] - item["difference"],
+                authority="NONE",
+            )
+    return None
+
+
+def _summary(measured, slot):
+    check(
+        measured["authority"] == "NONE" and measured["productive_apply_authorized"] is False,
+        "AUTHORITY",
+    )
+    check(
+        measured["reference"]["costs"] == measured["proposed"]["costs"]
+        and measured["difference"]
+        == measured["proposed"]["observed"] - measured["reference"]["observed"]
+        and measured["economic_acceptance"] is False,
+        "PAIR",
+    )
+    return dict(
+        slot=slot,
+        costs=measured["reference"]["costs"],
+        unit=measured["unit"],
+        reference=measured["reference"]["parameters"],
+        proposed=measured["proposed"]["parameters"],
+        difference=measured["difference"],
+        known=measured["known"],
+        measurement=dg(measured),
+    )
+
+
+def _effect(day, row, parent, issued, confirmed):
+    """Report a numerical change separately from the sign of its later score."""
+    sample = row["sample"]
+    result = row["evaluation"]
+    full, omitted = (result[k]["probability"] for k in ("full", "without_last"))
+    if sample["value"] is None:
+        status = "NO_TARGET"
+    elif not parent or result["improvement"] is None:
+        status = "NO_PAIRED_FORECAST"
+    elif full == omitted:
+        status = "UNCHANGED"
+    else:
+        check(parent["contributes"], "ATTRIBUTION")
+        status = "CHANGED"
+    return dict(
+        day=day,
+        parent=parent,
+        forecast_ns=issued,
+        case=sample["case"],
+        decision=sample["decision"],
+        decision_at=sample["decision_at"],
+        known_at=sample["known_at"],
+        confirmed_ns=confirmed,
+        label=sample["value"],
+        context=dg(sample["context"]) if sample["context"] else None,
+        evaluation=result,
+        model_after=dg(row["model_after"]),
+        status=status,
+    )
+
+
+def _searches(review, result, bindings):
+    """Distinguish a routed suggestion from priority, selection and measurement."""
+    followup = result.get("follow_up") or {}
+    steps = [
+        (
+            "FIRST",
+            result["first_search"],
+            result.get("campaign_meta_feedback"),
+            result["first_artifact_id"],
+        ),
+        (
+            "NEXT",
+            result.get("next_search"),
+            result.get("meta_feedback"),
+            result.get("next_artifact_id"),
+        ),
+        (
+            "FOLLOW_UP",
+            followup.get("search"),
+            followup.get("meta_feedback"),
+            followup.get("artifact_id"),
+        ),
+    ]
+    rows = {r["stage"]: r for r in review["searches"]}
+    check(
+        len(rows) == len(review["searches"])
+        and set(rows) == {k for k, s, _, _ in steps if s is not None},
+        "STAGES",
+    )
+    consumed = []
+    output = {}
+    for stage, search, feedback, artifact in steps:
+        if search is None:
+            check(not feedback and artifact is None, "UNBOUND_SEARCH")
+            continue
+        row = rows[stage]
+        actual, control = row["actual"], row["without_meta"]
+        check(
+            actual == follow._proposal(search)
+            and row["measured_artifact"] == artifact
+            and bool(actual) == bool(artifact),
+            "CHOICE",
+        )
+        if not feedback:
+            check(
+                row["meta_id"] is None
+                and not row["proposals"]
+                and actual == control
+                and row["selection_changed_by_meta"] is None,
+                "NO_META",
+            )
+            output[stage] = dict(status="NO_META", actual=actual, artifact=artifact)
+            continue
+        binding = feedback["meta_input_binding"]
+        meta = binding["meta_learning_record"]
+        identity = meta["meta_learning_identity"]
+        proposals = [p["proposal_id"] for p in meta["research_proposals"]]
+        sources = [r["experiment_id"] for r in binding["source_bindings"]]
+        consumed.append(
+            dict(
+                meta_learning_identity=identity,
+                experiment_ids=sources,
+                research_proposal_ids=proposals,
+            )
+        )
+        changed = (actual or {}).get("experiment_id") != (control or {}).get("experiment_id")
+        check(
+            feedback["next_search_record"] == search
+            and feedback["productive_apply_authorized"] is False
+            and feedback["experiment_execution_performed"] is False
+            and row["meta_id"] == identity
+            and row["proposals"] == proposals
+            and search["input_lineage"]["meta_learning_identity"]
+            == (identity if proposals else None)
+            and row["selection_changed_by_meta"] is changed
+            and (proposals or actual == control),
+            "CONSUMPTION",
+        )
+        # A priority comparison is meaningful only for the same proposed experiment.
+        output[stage] = dict(
+            status="WITH_PROPOSALS" if proposals else "NO_PROPOSAL",
+            sources=sources,
+            meta=identity,
+            proposals=proposals,
+            actual=actual,
+            without_meta=control,
+            selection_changed=changed,
+            artifact=artifact,
+            priority_changed=actual["priority"] != control["priority"]
+            if actual and not changed
+            else None,
+        )
+    check(consumed == bindings, "BINDINGS")
+    return output
+
+
+def _campaign(work, key, proof):
+    """Use only the original research archive and the producer's pinned campaign."""
+    from scripts.ops.offline_schedule_research_v1 import _mechanism
+
+    chain = _file(work, "chain.json")
+    job = _file(work, f"jobs/{key}.json")
+    completed = _file(work, f"completed/{key}.json")
+    folder = core._safe(work, "offline-ddo-research/" + key)
+    bound, result = (_file(folder, k + ".json") for k in ("request", "result"))
+    review = chain["optimization_review"]
+    check(
+        key
+        == chain["learning_digest"]
+        == result["learning_evidence_digest"]
+        == completed["learning_digest"]
+        == review["learning_digest"]
+        and result["request_digest"] == dg(bound)
+        and completed["result_digest"] == dg(result)
+        and chain["evaluation"] == result["evaluation"]
+        and chain["prior_campaign"] == job["history"]
+        and chain["source"] == job["source"] == completed["source"]
+        and chain["source"]["admission"] == dg(_file(work.parent, "admitted.json"))
+        and dg(proof)
+        == dg(job["forward_test"])
+        == dg(chain["forward_test"])
+        == dg(completed["forward_test"])
+        and review["authority"]
+        == chain["authority"]
+        == job["authority"]
+        == bound["authority"]
+        == result["authority"]
+        == "NONE"
+        and review["scope"] == "OFFLINE_SELECTION_ONLY"
+        and review["improvement_proven"]
+        is review["productive_apply_authorized"]
+        is chain["productive_apply_authorized"]
+        is chain["economic_acceptance_inferred"]
+        is False,
+        "CAMPAIGN",
+    )
+    units = follow.check_campaign(work, job, bound, result)
+    evidence = _mechanism(folder, chain)
+    return dict(
+        chain=dg(chain),
+        market_start=job["market_start"],
+        weighted=[link["case"] for link in job["history"]],
+        overlap_questions=[
+            q["case"] for link in job["history"] for q in link.get("overlap_questions", ())
+        ],
+        units=len(units),
+        gap_ids=job["gap_returns"],
+        late_failure_ids=sorted({f["failure_record_id"] for u in units for f in u.late_failures}),
+        searches=_searches(review, result, chain["meta_bindings"]),
+        gvef=dict(proof=dg(evidence), evaluation=chain["evaluation"]),
+        economic_acceptance_inferred=False,
+        productive_apply_authorized=False,
+        authority="NONE",
+    )
+
+
+def _case(store, relative):
+    return core._safe(store, relative)
+
+
+class Day:
+    """Only indexed, confirmed parents. No cross-copy writes or clock extension."""
+
+    def __init__(self, owner, plan, day, guard):
+        self.owner, self.day, self.guard = owner, day, guard
+        self.store = _store(day)
+        self.key = str(day["open_ns"])
+        self.earlier = {
+            str(p["open_ns"]): p
+            for e in plan["days"]
+            if (p := e["preview"]["body"])["open_ns"] < day["open_ns"]
+        }
+        self.roots = {}
+
+    def _save(self, suffix, value):
+        key = self.key + "/" + suffix
+        old = self.owner._get(key)
+        if old is None:
+            self.guard()
+            self.owner._put(key, value, self.guard)
+        else:
+            check(old == value, "RETRY")
+        return value
+
+    def _load(self, day, kind):
+        key = day + "/" + kind
+        row = self.owner._get(key)
+        if row is None:
+            return None
+        stamp = _file(self.owner.vault, key + ".json")
+        check(stamp["value"] == row and self.owner.keeper.lookup(key) == dg(stamp), "PIN")
+        return dict(at_ns=stamp["at_ns"], digest=dg(row))
+
+    def _cut(self):
+        cut = self.owner._get(self.key + "/forecast")
+        check(cut and cut["authority"] == "NONE", "UNBOUND")
+        return cut
+
+    def _prior(self, cut, kind):
+        for day in sorted(cut["previous"], key=int):
+            refs = cut["previous"][day]
+            if kind not in refs:
+                continue
+            ref = refs[kind]
+            check(
+                day in self.earlier
+                and self._load(day, kind) == ref
+                and ref["at_ns"] < cut["at_ns"],
+                "PREVIOUS",
+            )
+            item = self.owner._get(day + "/" + kind)
+            check(item["origin"] == cut["origin"] and item["authority"] == "NONE", "ORIGIN")
+            yield day, item, ref["at_ns"]
+
+    def _samples(self, cut):
+        samples = {str(k): [] for k in SLOTS}
+        for day, old, at in self._prior(cut, "outcomes"):
+            store = _store(self.earlier[day])
+            for role, rows in samples.items():
+                entry = old["roles"][role]
+                sample = entry["sample"]
+                path = _case(store, sample["case"])
+                check(
+                    attribution.archive_pin(path, path / "research", admission_only=True)
+                    == entry["archive"]
+                    and core._utc(sample["known_at"]).value <= at
+                    and sample["scope"]["slot"] == int(role),
+                    "ANCESTOR",
+                )
+                rows.append(sample)
+        return samples
+
+    def before(self, store, run, case, *, starting):
+        check(
+            store == self.store
+            and run.sha == self.day["revision"]
+            and case["run"] == run.identity()
+            and case["attempt"] == run.attempt
+            and case["authority"] == "NONE",
+            "RUN",
+        )
+        origin = self.owner._get("learning-origin")
+        scope = dict(native=case["native"], instrument=case["instrument"], revision=run.sha)
+        if origin is None:
+            check(
+                starting
+                and all(self.owner._get(day + "/forecast") is None for day in self.earlier),
+                "LOST",
+            )
+            origin = dict(
+                scope=scope, run=run.identity(), selection=case["selection"], authority="NONE"
+            )
+            self.owner._put("learning-origin", origin, self.guard)
+        check(scope == origin["scope"], "INSTRUMENT")
+        saved = self.owner._get(self.key + "/forecast")
+        if saved is not None:
+            check(saved["case"] == dg(case) and saved["origin"] == dg(origin), "REBIND")
+            return saved
+        check(starting and all(not (store / run.session(k)).exists() for k in SLOTS), "LATE")
+        previous = {}
+        for day in self.earlier:
+            previous[day] = {
+                k: v
+                for k in ("outcomes", "research", "comparison")
+                if (v := self._load(day, k)) is not None
+            }
+        cut = dict(
+            origin=dg(origin),
+            case=dg(case),
+            run=run.identity(),
+            previous=previous,
+            at_ns=_clock(),
+            authority="NONE",
+        )
+        rows = self._samples(cut)
+        readers = {slot: _readers(history) for slot, history in rows.items()}
+        for _, previous_result, _ in self._prior(cut, "outcomes"):
+            for slot, item in previous_result["roles"].items():
+                if item["sample"] == rows[slot][-1]:
+                    check(readers[slot]["full"] == item["model_after"], "MODEL")
+                    readers[slot]["full"] = item["model_after"]
+        # B is a separate, prospective research comparison. Never feed B into its own MA day.
+        comparisons = []
+        for day, old, at in self._prior(cut, "comparison"):
+            parent = _case(_store(self.earlier[day]), old["case"])
+            result = old["result"]
+            check(
+                dg(_file(parent, "research/stunde-null-handoff/measurement.json"))
+                == result["measurement"]
+                and core._utc(result["known"]).value <= at,
+                "COMPARISON",
+            )
+            comparisons.append(old)
+        return self._save(
+            "forecast",
+            dict(
+                cut,
+                readers=readers,
+                comparisons=[dict(source=dg(r), **r["result"]) for r in comparisons],
+            ),
+        )
+
+    def returned(self, store, run, root, receipt):
+        cut = self._cut()
+        check(
+            store == self.store
+            and cut["run"] == run.identity()
+            and dg(_file(root, "execution.json")) == cut["case"],
+            "RETURN",
+        )
+        complete = _file(root, "complete.json")
+        check(dg(complete) == receipt["complete"], "COMPLETE")
+        old = self.owner._get(self.key + "/outcomes")
+        if old is not None:
+            check(old["complete"] == receipt["complete"] and old["forecast"] == dg(cut), "CLOSED")
+            return old
+        available = self._load(self.key, "forecast")["at_ns"]
+        history = self._samples(cut)
+        roles = {}
+        for slot in SLOTS:
+            role = str(slot)
+            entry = complete["returns"][role]
+            check(attribution.pin(entry["selected"]), "CASE")
+            case = _case(store, run.session(slot) + "/" + entry["selected"])
+            pin = attribution.archive_pin(case, case / "research", admission_only=True)
+            sample = attribution.admitted_sample(case, trusted=pin)
+            binding = _file(case, "admitted.json")["binding"]
+            rows = history[role]
+            scope = sample["scope"]
+            original = self.owner._get("learning-origin")
+            check(
+                dg(original) == cut["origin"]
+                and all(scope[k] == original["scope"][k] for k in ("native", "instrument"))
+                and scope["slot"] == slot
+                and binding["run"] == run.identity()
+                and sample["learning_digest"] == entry["evidence"]
+                and sample["decision"] == entry["decision"]
+                and cut["at_ns"]
+                <= available
+                < core._utc(sample["decision_at"]).value
+                < core._utc(sample["known_at"]).value
+                <= _clock()
+                and all(
+                    r["scope"] == scope
+                    and all(
+                        r[k] != sample[k] for k in ("case", "decision", "source", "learning_digest")
+                    )
+                    for r in rows
+                ),
+                "SAMPLE",
+            )
+            reader = cut["readers"][role]
+            check(reader == _readers(rows), "READER")
+            evaluation = _compare(reader, sample)
+            roles[role] = dict(
+                sample=sample,
+                archive=pin,
+                evaluation=evaluation,
+                model_after=follow._fit([*rows, sample]),
+            )
+        return self._save(
+            "outcomes",
+            dict(
+                origin=cut["origin"],
+                forecast=dg(cut),
+                complete=receipt["complete"],
+                roles=roles,
+                authority="NONE",
+            ),
+        )
+
+    def researched(self, work, evidence, state):
+        cut = self._cut()
+        result = self.owner._get(self.key + "/outcomes")
+        check(
+            result["forecast"] == dg(cut)
+            and result["complete"] == evidence["complete"]
+            and work.parents[2] == self.store,
+            "RESEARCH",
+        )
+        case = work.parent.relative_to(self.store).as_posix()
+        check(case in {r["sample"]["case"] for r in result["roles"].values()}, "CASE")
+        self._save(
+            "research",
+            dict(
+                origin=cut["origin"],
+                case=case,
+                archive=evidence["archive"],
+                forecast=dg(cut),
+                authority="NONE",
+            ),
+        )
+        if state["status"] == "MEASURED":
+            measured = _file(work, "stunde-null-handoff/measurement.json")
+            check(
+                dg(measured) == state["cycle"]["body"]["measurement"]
+                and measured["authority"] == "NONE"
+                and not measured["productive_apply_authorized"]
+                and core._utc(measured["known"]).value <= _clock(),
+                "MEASUREMENT",
+            )
+            (slot,) = (int(k) for k, v in result["roles"].items() if v["sample"]["case"] == case)
+            summary = _summary(measured, slot)
+            self._save(
+                "comparison",
+                dict(
+                    origin=cut["origin"],
+                    case=case,
+                    result=summary,
+                    repeated=_repeat(cut["comparisons"], summary),
+                    authority="NONE",
+                ),
+            )
+
+    def _execution(self, day, plan, outcome, origin):
+        """Match every original four-role handoff to the pre-launch run and its first choice."""
+        info = self.day if day == self.key else self.earlier[day]
+        root = signals._layout(Path(info["root"]) / "copy")[0]
+        identity = json.loads(plan["run"])
+        run_id = identity[5]
+        check(type(run_id) is int and run_id > 0, "RUN")
+        folder = core._safe(root, f"receiver/s4-roles/{run_id}")
+        execution = _file(folder, "execution.json")
+        complete = _file(folder, "complete.json")
+        run = signals.s.journal.Run(run_id, identity[6], identity[7], execution["attempt"])
+        check(
+            run.identity() == plan["run"] == execution["run"]
+            and dg(execution) == plan["case"]
+            and run.sha == info["revision"] == origin["scope"]["revision"]
+            and execution["authority"] == origin["authority"] == "NONE"
+            and all(execution[k] == origin["scope"][k] for k in ("native", "instrument"))
+            and (run.identity() != origin["run"] or execution["selection"] == origin["selection"])
+            and dg(complete) == outcome["complete"]
+            and set(complete["returns"]) == set(outcome["roles"]),
+            "EXECUTION",
+        )
+        for role, receipt in complete["returns"].items():
+            sample = outcome["roles"][role]["sample"]
+            check(
+                sample["case"] == run.session(int(role)) + "/" + receipt["selected"]
+                and sample["decision"] == receipt["decision"]
+                and sample["learning_digest"] == receipt["evidence"],
+                "HANDOFF",
+            )
+        return run_id
+
+    def _effects(self, cut, returns):
+        """Rebuild each frozen history, using only receipts known at its own cutoff."""
+        roles = {str(k): [] for k in SLOTS}
+        verified = {}
+        chain = [
+            *self._prior(cut, "outcomes"),
+            (self.key, returns, self._load(self.key, "outcomes")["at_ns"]),
+        ]
+        origin = self.owner._get("learning-origin")
+        for day, outcome, confirmed in chain:
+            self.guard()
+            plan = self.owner._get(day + "/forecast")
+            issued = self._load(day, "forecast")["at_ns"]
+            store = self.store if day == self.key else _store(self.earlier[day])
+            check(
+                plan["origin"] == dg(origin) == outcome["origin"]
+                and outcome["forecast"] == dg(plan)
+                and plan["authority"] == outcome["authority"] == "NONE"
+                and set(plan["readers"]) == set(outcome["roles"]) == set(roles)
+                and plan["at_ns"] <= issued < confirmed,
+                "LINEAGE",
+            )
+            self._execution(day, plan, outcome, origin)
+            parents = []
+            for key in sorted(plan["previous"], key=int):
+                if "outcomes" in plan["previous"][key]:
+                    check(
+                        key in verified
+                        and verified[key][0] == plan["previous"][key]["outcomes"]
+                        and verified[key][0]["at_ns"] < plan["at_ns"],
+                        "PREVIOUS",
+                    )
+                    parents.append(key)
+            for role, log in roles.items():
+                entry = outcome["roles"][role]
+                sample = entry["sample"]
+                path = _case(store, sample["case"])
+                rows = [verified[k][1][role]["sample"] for k in parents]
+                reader = plan["readers"][role]
+                scope = sample["scope"]
+                check(
+                    dg(attribution.admitted_sample(path, trusted=entry["archive"])) == dg(sample)
+                    and _file(path, "admitted.json")["binding"]["run"] == plan["run"]
+                    and scope["slot"] == int(role)
+                    and all(scope[k] == origin["scope"][k] for k in ("native", "instrument"))
+                    and issued
+                    < core._utc(sample["decision_at"]).value
+                    < core._utc(sample["known_at"]).value
+                    <= confirmed
+                    and all(
+                        r["scope"] == scope
+                        and all(
+                            r[k] != sample[k]
+                            for k in ("case", "decision", "source", "learning_digest")
+                        )
+                        for r in rows
+                    )
+                    and dg(reader) == dg(_readers(rows))
+                    and dg(entry["evaluation"]) == dg(_compare(reader, sample))
+                    and dg(entry["model_after"]) == dg(follow._fit([*rows, sample])),
+                    "READBACK",
+                )
+                parent = None
+                if parents:
+                    key = parents[-1]
+                    ref, prior = verified[key]
+                    check(dg(reader["full"]) == dg(prior[role]["model_after"]), "MODEL")
+                    parent = dict(
+                        day=key,
+                        case=rows[-1]["case"],
+                        receipt=ref,
+                        contributes=bool(sample["context"])
+                        and rows[-1]["value"] is not None
+                        and rows[-1]["context"] == sample["context"],
+                    )
+                log.append(_effect(day, entry, parent, issued, confirmed))
+            verified[day] = (dict(at_ns=confirmed, digest=dg(outcome)), outcome["roles"])
+        report = {}
+        for role, log in roles.items():
+            pairs = [
+                [a["day"], b["day"]]
+                for a, b in zip(log, log[1:])
+                if a["status"] == b["status"] == "CHANGED" and b["parent"]["day"] == a["day"]
+            ]
+            report[role] = dict(
+                scope=returns["roles"][role]["sample"]["scope"],
+                history=log,
+                successive_changes=pairs,
+            )
+        return report
+
+    def _comparison(self, day, record, at):
+        store = self.store if day == self.key else _store(self.earlier[day])
+        research = self.owner._get(day + "/research")
+        outcome = self.owner._get(day + "/outcomes")
+        case = record["case"]
+        path = _case(store, case)
+        measured = _file(path, "research/stunde-null-handoff/measurement.json")
+        slots = [int(k) for k, r in outcome["roles"].items() if r["sample"]["case"] == case]
+        check(
+            len(slots) == 1
+            and research["case"] == case
+            and research["forecast"] == outcome["forecast"]
+            and research["origin"] == record["origin"] == outcome["origin"]
+            and record["authority"] == research["authority"] == "NONE"
+            and self._load(day, "outcomes")["at_ns"] <= self._load(day, "research")["at_ns"] <= at
+            and core._utc(measured["known"]).value <= at
+            and dg(_summary(measured, slots[0])) == dg(record["result"]),
+            "MEASUREMENT",
+        )
+        return dict(source=dg(record), **record["result"])
+
+    def _forward(self, case, sample, campaign):
+        """Reopen the research consumer, which may have fewer predecessors than its role."""
+        work = _case(self.store, case) / "research"
+        plan = _file(work, "core/forward.json")
+        current = core._day_history.get()
+        check(
+            current is None
+            or (
+                current.store == self.store
+                and current.owner == self.owner
+                and current.key == self.key
+            ),
+            "NESTED",
+        )
+        token = core._day_history.set(self)
+        try:
+            proof = follow.forward_test(work)
+            research = _campaign(work, sample["learning_digest"], proof) if campaign else None
+        finally:
+            core._day_history.reset(token)
+        check(
+            dg(plan) == proof["digest"]
+            and plan["action"] == "HOLD"
+            and plan["authority"] == "NONE"
+            and plan["productive_apply_authorized"] is False
+            and all(plan["sample"][k] == v for k, v in sample.items() if k != "scope")
+            and all(plan["sample"]["scope"][k] == v for k, v in sample["scope"].items()),
+            "FORWARD",
+        )
+        history = []
+        for ref in plan["previous"]:
+            path, stamp = self.roots[ref["case"]]
+            prior = _file(path, "research/core/forward.json")
+            check(
+                dg(prior) == ref["digest"]
+                and core._utc(prior["frozen_at"]).value
+                <= stamp
+                < core._utc(sample["decision_at"]).value,
+                "FORWARD_PARENT",
+            )
+            history.append(prior["sample"])
+        expected = _compare(_readers(history), sample)
+        measured = proof["measurement"]
+        check(
+            (measured is None and expected["full"]["brier"] is None)
+            or (
+                measured is not None
+                and history
+                and measured["source_plan"] == plan["previous"][-1]["digest"]
+                and all(measured[k] == expected["full"][k] for k in ("probability", "brier"))
+            ),
+            "FORWARD_MEASUREMENT",
+        )
+        return dict(
+            case=case,
+            previous=plan["previous"],
+            plan=proof["digest"],
+            evaluation=expected,
+            measurement=measured,
+            model=dg(proof["model"]),
+            next_hypothesis=proof["next_hypothesis"],
+            campaign=research,
+            authority="NONE",
+        )
+
+    def readback(self, *, campaign=False):
+        """Cold verification only. Never repair missing receipts on the reader path."""
+        from scripts.ops.offline_schedule_research_v1 import _archive
+
+        cut = self._cut()
+        returns, research, comparison = (
+            self.owner._get(self.key + "/" + k) for k in ("outcomes", "research", "comparison")
+        )
+        check(returns and research and comparison and dg(cut) == returns["forecast"], "CUSTODY")
+        roles = self._effects(cut, returns)
+        previous = [
+            self._comparison(day, row, at) for day, row, at in self._prior(cut, "comparison")
+        ]
+        actual = self._comparison(self.key, comparison, self._load(self.key, "comparison")["at_ns"])
+        check(
+            dg(previous) == dg(cut["comparisons"])
+            and dg(comparison["repeated"]) == dg(_repeat(previous, comparison["result"]))
+            and _archive(_case(self.store, research["case"]) / "research") == research["archive"],
+            "MEASUREMENT",
+        )
+        self._index()
+        return dict(
+            origin=cut["origin"],
+            run_id=json.loads(cut["run"])[5],
+            forecast=dg(cut),
+            outcomes=dg(returns),
+            roles=roles,
+            comparison=actual,
+            repeated=comparison["repeated"],
+            forward=self._forward(
+                research["case"], returns["roles"][str(actual["slot"])]["sample"], campaign
+            ),
+            authority="NONE",
+        )
+
+    def _index(self):
+        from scripts.ops.offline_schedule_research_v1 import _archive
+
+        cut = self._cut()
+        for day, item, at in self._prior(cut, "research"):
+            case = item["case"]
+            path = _case(_store(self.earlier[day]), case)
+            if case not in self.roots:
+                check(_archive(path / "research") == item["archive"], "ARCHIVE")
+                self.roots[case] = (path, at)
+            check(self.roots[case] == (path, at), "DUPLICATE")
+        return self.roots
+
+    def cases(self, work, slot):
+        check(work.parents[2] == self.store and slot in SLOTS, "ROOT")
+        return [k for k in self._index() if k.split("/")[0].endswith(f"-s{slot}")]
+
+    def resolve(self, store, relative):
+        check(store == self.store and relative in self._index(), "PARENT")
+        return self.roots[relative][0]
+
+    def available(self, root, cutoff):
+        return any(
+            root == path / "research" and at < cutoff.value for path, at in self._index().values()
+        )
+
+
+@contextmanager
+def bind(owner, plan, day, guard):
+    check(core._day_history.get() is None, "NESTED")
+    token = core._day_history.set(Day(owner, plan, day, guard))
+    try:
+        yield
+    finally:
+        core._day_history.reset(token)
