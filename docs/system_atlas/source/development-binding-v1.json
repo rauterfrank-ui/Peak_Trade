@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "117b2b822c7f38bf7be54c6a5b48e12c59bfbf079d56536ea6c3fa1d89a3759a"
+      "sha256": "67311478a82a38e4cabf3049bfe9c3de5c901b842a58814ebf06f58785fb2155"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "0025947a52034bd20bb4522c6cb82d891c074f7f9b8d5b32c9cbed19cce5b4d0"
+      "sha256": "3fb58c671860b00afba84f1bd3d09cbab35460674b3bea0764cc10932bc83de0"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -13017,7 +13017,7 @@
       "sha256": "0d0df1b609b5c479b01819461657f38ec7cf901d8cea88cd91b7380369339c73"
     },
     {
-      "path": "tests/research/test_signal_correlation_replay.py",
+      "path": "tests/research/test_offline_signal_orthogonality_diagnostics_correlation_replay.py",
       "before_sha256": null,
       "sha256": "c441e2ecd1761802b20d5cb4a07a46899dd827eed8ef9037c236f913ca6ff2e0"
     },
