@@ -126,7 +126,7 @@ def requests_for(native, close, policy):
     requests = list(_requests(native, close, policy["samples"]))
     if not streams.enabled(native, policy):
         return requests
-    if policy["freshness"]["xperp_source"] == fresh.BOOK_FIRST:
+    if policy.get("freshness", {}).get("xperp_source") == fresh.BOOK_FIRST:
         # Keep the first five pages (including both funding receipts) in their original order.
         check([r[0] for r in requests[5:8]] == ["ticker", "oi", "book"], "PREFIX_ORDER")
         requests.insert(5, requests.pop(7))

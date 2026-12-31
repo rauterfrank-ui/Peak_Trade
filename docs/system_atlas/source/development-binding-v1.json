@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "cc8f436cc95124390e625646bf9c21b78fc335c95042572950a2aa5db97c77d5"
+      "sha256": "acbcd147af1d40fde5a8334a2998af92d89a127b0f7e6d8b666ff621380951fc"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3344,7 +3344,7 @@
     {
       "path": "scripts/ops/offline_schedule_preparation_v1.py",
       "before_sha256": null,
-      "sha256": "3a342cb53b65bdd55f73469ef4455b807d108aecba6a27cd658c1a12da45d71f"
+      "sha256": "c238bde6aec7634edce204c1a180f81fad73cf936aaea9a0d1b092d5daf8d5ca"
     },
     {
       "path": "scripts/ops/offline_schedule_protocol_v1.py",
