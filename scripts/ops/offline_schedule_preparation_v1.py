@@ -16,6 +16,7 @@ from scripts.ops import offline_schedule_freshness_v1 as fresh
 from scripts.ops import offline_schedule_market_v1 as market
 from scripts.ops import offline_schedule_provenance_v1 as trace
 from scripts.ops import offline_schedule_regimes_v1 as regimes
+from scripts.ops import offline_schedule_stream_v1 as streams
 from src.experiments import scheduled_core_learning_v1 as core
 from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.integration_contracts_v1 import (
     strict_json_v1,
@@ -137,32 +138,44 @@ def _capture(case, policy, guard, *, previous=None):
     if "freshness" in policy:
         state = fresh.Capture(case, policy, start, previous)
         raw.update(rejected=[], previous=previous)
-    previous_book = None
-    for request in _requests(
-        case["day"]["window"]["native"], start // s.MIN * s.MIN, policy["samples"]
-    ):
-        role = request[0]
-        while True:
-            guard()
-            if state is not None:
-                fresh.pause(state.earliest(role), state.deadline(role), guard, clock)
-            elif role == "book" and previous_book is not None:
-                delay = previous_book + policy["spacing_ns"] - clock()
-                if delay > 0:
-                    time.sleep(delay / ctx.NS)
-            limiter.wait()
-            guard()
-            sent = clock()
-            if role == "book":
-                previous_book = sent
-            page = _page(
-                request, sent, state.deadline(role) if state else case["day"]["opening_ns"]
-            )
-            guard()
-            if state is None or state.inspect(page, request):
-                pages.append(page)
-                break
-            raw["rejected"].append(dict(position=len(pages), page=page))
+    native = case["day"]["window"]["native"]
+    reader = None
+    if streams.enabled(native, policy):
+        raw["stream"] = []
+        reader = streams.Reader(native, raw["stream"], clock, guard)
+    try:
+        previous_book = None
+        for request in _requests(
+            case["day"]["window"]["native"], start // s.MIN * s.MIN, policy["samples"]
+        ):
+            if reader is not None:
+                request = streams.route(request)
+            role = request[0]
+            while True:
+                guard()
+                if state is not None:
+                    fresh.pause(state.earliest(role), state.deadline(role), guard, clock)
+                elif role == "book" and previous_book is not None:
+                    delay = previous_book + policy["spacing_ns"] - clock()
+                    if delay > 0:
+                        time.sleep(delay / ctx.NS)
+                limiter.wait()
+                guard()
+                sent = clock()
+                if role == "book":
+                    previous_book = sent
+                acquire = reader.page if reader is not None and role in streams.CHANNEL else _page
+                page = acquire(
+                    request, sent, state.deadline(role) if state else case["day"]["opening_ns"]
+                )
+                guard()
+                if state is None or state.inspect(page, request):
+                    pages.append(page)
+                    break
+                raw["rejected"].append(dict(position=len(pages), page=page))
+    finally:
+        if reader is not None:
+            reader.close()
     return raw
 
 
@@ -170,12 +183,19 @@ def _inputs(case, policy, raw, cutoff):
     day = case["day"]
     native = day["window"]["native"]
     product = products.slot(native)
+    streaming = streams.enabled(native, policy)
+
+    def requests():
+        for request in _requests(native, close, policy["samples"]):
+            yield streams.route(request) if streaming else request
+
     start = raw["start"]
     close = start // s.MIN * s.MIN
     check(
         set(raw)
         == {"case", "host", "start", "pages"}
         | ({"rejected", "previous"} if "freshness" in policy else set())
+        | ({"stream"} if streaming else set())
         and raw["host"] == regimes.HOST
         and s.stamp(start)
         and raw["case"] == s.dg(case)
@@ -190,11 +210,14 @@ def _inputs(case, policy, raw, cutoff):
         if "point" not in case and "at" not in case and "request" not in case:
             check(raw["previous"] is None, "PREFIX_PREVIOUS")
         fresh.replay(
-            case, policy, raw, _requests(native, close, policy["samples"]), raw["previous"]
+            case,
+            policy,
+            raw,
+            requests(),
+            raw["previous"],
+            stream=streams.Replay(native, raw["stream"]) if streaming else None,
         )
-    for page, (role, path, query) in zip(
-        raw["pages"], _requests(native, close, policy["samples"]), strict=True
-    ):
+    for page, (role, path, query) in zip(raw["pages"], requests(), strict=True):
         check(
             set(page) == {"role", "path", "query", "sent", "received", "body"}
             and (role, path, query) == (page["role"], page["path"], page["query"])

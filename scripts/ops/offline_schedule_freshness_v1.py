@@ -14,6 +14,7 @@ from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
 MS = 1_000_000
 PRICE_NS = PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS * 1_000_000_000
 MIN = 60_000 * MS
+STREAM = "books-index-v1"
 SERIES = {"book", "index", "mark"}
 CURRENT = SERIES | {"ticker", "oi", "funding"}
 # Source names describe the requested observation, never a field of an answer.
@@ -49,7 +50,8 @@ def validate(policy):
     rule = policy["freshness"]
     require(
         type(rule) is dict
-        and set(rule) == {"age_ns", "gap_ns", "retry_ns", "attempts"}
+        and set(rule) - {"xperp_source"} == {"age_ns", "gap_ns", "retry_ns", "attempts"}
+        and rule.get("xperp_source", STREAM) == STREAM
         and type(rule["age_ns"]) is dict
         and set(rule["age_ns"]) == CURRENT
         and type(rule["gap_ns"]) is dict
@@ -269,7 +271,7 @@ class Capture:
         return not pending
 
 
-def replay(case, policy, raw, requests, previous=None):
+def replay(case, policy, raw, requests, previous=None, *, stream=None):
     state = Capture(case, policy, raw["start"], previous)
     rejected = raw["rejected"]
     require(type(rejected) is list, "TRACE")
@@ -277,6 +279,8 @@ def replay(case, policy, raw, requests, previous=None):
     for pos, (page, request) in enumerate(zip(raw["pages"], requests, strict=True)):
         while i < len(rejected) and rejected[i]["position"] == pos:
             entry = rejected[i]
+            if stream is not None:
+                stream.verify(entry["page"], request, state.deadline(request[0]))
             require(
                 set(entry) == {"position", "page"}
                 and type(entry["position"]) is int
@@ -284,5 +288,7 @@ def replay(case, policy, raw, requests, previous=None):
                 "FIRST",
             )
             i += 1
+        if stream is not None:
+            stream.verify(page, request, state.deadline(request[0]))
         require(state.inspect(page, request), "PENDING")
-    require(i == len(rejected), "TRACE")
+    require(i == len(rejected) and (stream is None or not stream.tape), "TRACE")
