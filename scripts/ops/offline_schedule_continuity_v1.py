@@ -122,8 +122,42 @@ def _approval(value, plan):
     )
 
 
-def _guard(plan, veto, p):
-    h.attribution._offline()
+def _guard(plan, veto, p, *, nested=False):
+    # Only the stop callback can run inside the original admission lease.
+    # Entry, publication and exit still require an unoccupied offline context.
+    a = h.attribution
+    case = a.gate._scheduled_case.get()
+    if nested and case is not None:
+        work, design, pin, _ = s.family._active.get() or (None,) * 4
+        receiver, store = signals._layout(Path(p["root"]) / "copy")[:2]
+        check(
+            a.capture.current_capture_binding_v0() is None
+            and a.layers.SLOT3_TESTNET_L10_V1.get() is None
+            and a.gate._archive_surface.get() is None
+            and watch.intake._research_copy.get() == (receiver, store)
+            and work is not None
+            and work.parents[2] == store
+            and type(case) is a.gate._ScheduledCase,
+            "DUTY_CONTEXT",
+        )
+        d = s.read(design, pin)
+        packet = read(work.parent, "admitted.json")
+        bound, evidence = packet["binding"], packet["learning_evidence"]
+        check(
+            d["open_ns"] == p["open_ns"]
+            and d["revision"] == p["revision"]
+            and case.code_sha == evidence["code_sha"]
+            and case.config_hash == evidence["config_hash"]
+            and work == store / bound["session"] / bound["review_key"] / "research"
+            and d["slot"] == bound["slot"]
+            and d["native"] == bound["native"]
+            and bound["surface"] == case.surface
+            and bound["provenance"] == case.provenance_digest
+            and bound["decision"] == case.decision_ref,
+            "DUTY_ADMISSION",
+        )
+    else:
+        a._offline()
     for name in ("office", "vault"):
         path = Path(plan[name][0])
         check(path.resolve() == path and _identity(path) == plan[name], "DUTY_STORE")
@@ -434,13 +468,13 @@ class Programme:
         root = Path(p["root"])
         key = str(p["open_ns"])
 
-        def guard():
-            _guard(plan, self.veto, p)
+        def guard(*, nested=False):
+            _guard(plan, self.veto, p, nested=nested)
             check(not os.path.lexists(self.vault / (key + "/end.json")), "DUTY_ENDED")
 
         def stop():
             try:
-                guard()
+                guard(nested=True)
                 return False
             except Exception:
                 return True
@@ -735,7 +769,7 @@ class Programme:
         )
 
         def stop():
-            _guard(plan, self.veto, p)
+            _guard(plan, self.veto, p, nested=True)
             return False
 
         return ready.readback(

@@ -112,12 +112,7 @@ def _archive(t, k, mp):
     return {name: x for name, x in row.items() if name not in inputs.sample(k)}
 
 
-@pytest.fixture
-def ready(measured, monkeypatch):
-    t = measured
-    t.start = (source.NOW // 3600 + 1) * 3600
-    t.run_roles = closure.RoleClosure(t.handler, t.run_roles.approval)
-    assert t.step()["status"] == "WAIT_ROLES"
+def archives(t, monkeypatch):
     case = s.read_v1(t.jobs / "execution.json")
     t.contract = {k: case[k] for k in ("native", "instrument")}
     t.files, t.cash, t.receipts, t.records, t.scopes = {}, {}, {}, {}, {}
@@ -171,6 +166,15 @@ def ready(measured, monkeypatch):
     for m in (a.paper, a.review):
         monkeypatch.setattr(m, "read_paper_episode_outcome_v1", paper)
     t.done.update(t.files)
+
+
+@pytest.fixture
+def ready(measured, monkeypatch):
+    t = measured
+    t.start = (source.NOW // 3600 + 1) * 3600
+    t.run_roles = closure.RoleClosure(t.handler, t.run_roles.approval)
+    assert t.step()["status"] == "WAIT_ROLES"
+    archives(t, monkeypatch)
     t.clock.now = t.start + 7200 + 15
     t.private = t.vault / s.dg(s.read_v1(t.folder / "request.json"))
     return t

@@ -237,23 +237,10 @@ def test_capacity_across_copies(pair, monkeypatch):
         t.host.readback(int(t.key))
 
 
-def test_external_roles_to_consumer(pair, monkeypatch):
-    # This boundary test supplies the synthetic parent of the study, not a real 08b.
+def prefix(t, monkeypatch):
     import json
-    from pathlib import Path
 
-    t = pair
-    begin(t)
     prior = observer.prior
-    t.opening = t.p["lock_before_ns"] // NS
-
-    def poll(role):
-        [row] = replace(t.host).poll(role, sign=t.sign(role), opening=int(t.key))["body"]["days"]
-        assert row["status"] != "FAULT", row
-        return row
-
-    t.poll = lambda role: {t.key: poll(role)}
-    prior.collect(t, monkeypatch)
     t.bound = s.read_v1(t.folder / "source/manifest.json")["study"]
     [(previous, t.window)] = t.bound["days"].items()
     monkeypatch.setattr(prior.previous.prev.lab.evidence, "NOW", t.opening - 60)
@@ -275,6 +262,26 @@ def test_external_roles_to_consumer(pair, monkeypatch):
             self.raw = json.dumps(data).encode()
 
     monkeypatch.setattr(connection, "request", announced)
+    return previous
+
+
+def test_external_roles_to_consumer(pair, monkeypatch):
+    # This boundary test supplies the synthetic parent of the study, not a real 08b.
+    from pathlib import Path
+
+    t = pair
+    begin(t)
+    prior = observer.prior
+    t.opening = t.p["lock_before_ns"] // NS
+
+    def poll(role):
+        [row] = replace(t.host).poll(role, sign=t.sign(role), opening=int(t.key))["body"]["days"]
+        assert row["status"] != "FAULT", row
+        return row
+
+    t.poll = lambda role: {t.key: poll(role)}
+    prior.collect(t, monkeypatch)
+    previous = prefix(t, monkeypatch)
     observer.variant(t, monkeypatch)
     key = s.dg("question")
     parent = dict(

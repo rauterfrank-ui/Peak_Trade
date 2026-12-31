@@ -29,9 +29,7 @@ s, host = execution.s, execution.host
 pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 
-@pytest.fixture
-def measured(auto, monkeypatch):
-    t = auto
+def sessions(t, monkeypatch):
     t.starts = []
     t.profiles = []
     t.done = set()
@@ -92,6 +90,12 @@ def measured(auto, monkeypatch):
         return "SHADOW_BUNDLE_VERIFIED" if slot in (1, 4) else "WINDOW_ENDED_OCCUPIED"
 
     monkeypatch.setattr(host, "read_completion", archived)
+
+
+@pytest.fixture
+def measured(auto, monkeypatch):
+    t = auto
+    sessions(t, monkeypatch)
 
     def completed(base, run, slot, binding, reason, updated, now, approval):
         assert (
