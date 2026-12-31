@@ -115,6 +115,9 @@ def project(entries, timing, profile):
                 for e, r in zip(entries, timing["days"], strict=True)
             )
             size += 80 * count
+            if "checkpoints" in marker["custody"]:
+                # Claim and receipt each require one intention and one confirmation.
+                add(marker["custody"]["checkpoints"][0], 4 * b["ledger"] + scratch)
             # Initial diagnostics are stored byte-for-byte, base64 encoded once.
             initial = (
                 0

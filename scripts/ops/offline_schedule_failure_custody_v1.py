@@ -40,18 +40,24 @@ def _separate(a, b):
     check(not first.is_relative_to(second) and not second.is_relative_to(first), "CUSTODY_OVERLAP")
 
 
-def _policy(root, sequence, lineage):
+def _policy(root, sequence, lineage, checkpoints=None):
     check(s.pin(lineage), "CUSTODY_LINE")
     _separate(root, sequence)
     for path in (root, sequence):
         storage.signals._layout(path)
-    return dict(
+    policy = dict(
         schema=VERSION,
         authority="NONE",
         lineage=lineage,
         root=storage._identity(str(root)),
         sequence=storage._identity(str(sequence)),
     )
+    if checkpoints is not None:
+        for path in (root, sequence):
+            _separate(path, checkpoints)
+        storage.signals._layout(checkpoints)
+        policy["checkpoints"] = storage._identity(str(checkpoints))
+    return policy
 
 
 def _name(i):
@@ -70,6 +76,7 @@ class FailureCustody:
     anchor: str
     guard: object
     minimum: tuple | None = None
+    checkpoints: object | None = None
 
     @classmethod
     def initialize(cls, root, sequence, lineage, *, guard):
@@ -88,10 +95,19 @@ class FailureCustody:
         storage.signals._layout(self.root)
         storage._identity(str(self.root))
         value = _file(self.root / "policy.json")
+        external = None
+        if self.checkpoints is not None:
+            from scripts.ops.offline_schedule_failure_checkpoint_v1 import CheckpointStore
+
+            check(
+                type(self.checkpoints) is CheckpointStore and self.checkpoints._origin() == value,
+                "CHECKPOINT_BINDING",
+            )
+            external = self.checkpoints.root
         check(
             s.pin(self.anchor)
             and s.dg(value) == self.anchor
-            and value == _policy(self.root, Path(value["sequence"][0]), value["lineage"]),
+            and value == _policy(self.root, Path(value["sequence"][0]), value["lineage"], external),
             "CUSTODY_POLICY",
         )
         self.guard()
@@ -104,7 +120,7 @@ class FailureCustody:
         return History(Path(policy["sequence"][0]), policy["lineage"], self)
 
     @contextmanager
-    def _locked(self, *, write=False):
+    def _locked(self, *, write=False, repair=False):
         policy = self._policy()
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -125,6 +141,9 @@ class FailureCustody:
                     and self._tip(size) == pin,
                     "CUSTODY_ROLLBACK",
                 )
+            check(not repair or write, "CHECKPOINT_LOCK")
+            if self.checkpoints is not None:
+                self.checkpoints.verify(self, policy, count, repair=repair)
             yield policy, count
             check(policy == self._policy(), "CUSTODY_CHANGED")
         finally:
@@ -159,6 +178,8 @@ class FailureCustody:
                 ),
                 "CUSTODY_DIAGNOSTIC",
             )
+        if self.checkpoints is not None:
+            self.checkpoints.check_packet(i, packet)
         return packet
 
     def _inventory(self, count):
@@ -177,13 +198,21 @@ class FailureCustody:
         with self._locked() as (_, count):
             return count, self._inventory(count)[1]
 
+    def _binding(self, policy):
+        bound = dict(root=policy["root"], anchor=self.anchor)
+        if self.checkpoints is not None:
+            bound.update(checkpoints=policy["checkpoints"], origin=self.checkpoints.trusted)
+        return bound
+
     def binding(self, identity, lineage, roots, initial):
         with self._locked() as (policy, count):
             check(identity == policy["sequence"] and lineage == policy["lineage"], "CUSTODY_OWNER")
             for name in [*roots, *(r["root"] for r in initial or [])]:
                 _separate(self.root, name)
+                if self.checkpoints is not None:
+                    _separate(self.checkpoints.root, name)
             pins, _ = self._inventory(count)
-            return dict(root=policy["root"], anchor=self.anchor), pins
+            return self._binding(policy), pins
 
     @staticmethod
     def _index(address, policy):
@@ -228,7 +257,7 @@ class FailureCustody:
                 location=policy["sequence"],
                 index=i // 2,
                 parent=parent,
-                custody=dict(root=policy["root"], anchor=self.anchor),
+                custody=self._binding(policy),
             )
             check(
                 set(item) == {"marker", "operation", "archives", "initial"}
@@ -243,6 +272,8 @@ class FailureCustody:
                 storage.signals._layout(Path(name))
                 _separate(self.root, name)
                 _separate(policy["sequence"][0], name)
+                if self.checkpoints is not None:
+                    _separate(self.checkpoints.root, name)
             b._resolve(item["initial"], [], b.p.clock())
             return [
                 base64.b64encode(b.memory._file(r["receipt"]).read_bytes()).decode("ascii")
@@ -288,27 +319,41 @@ class FailureCustody:
         check(item == expected, "CUSTODY_TERMINAL")
         return [r["failures"] for r in states]
 
+    def _packet(self, policy, i, digest):
+        path = Path(policy["sequence"][0]) / _name(i)
+        data = _file(path)
+        check(s.dg(data) == digest, "CUSTODY_PIN")
+        evidence = self._verify(policy, i, data)
+        packet = dict(
+            anchor=self.anchor,
+            authority="NONE",
+            name=_name(i),
+            previous=self._tip(i),
+            original=data,
+            evidence=evidence,
+        )
+        check(self._policy() == policy and _file(path) == data, "CUSTODY_CHANGED")
+        return packet
+
+    def _publish(self, i, packet):
+        self.guard()
+        s.publish_v1(self.root / _name(i), packet)
+        check(self._record(i) == packet, "CUSTODY_READBACK")
+
     def keep(self, address, digest):
         """A pin alone is insufficient. Verify the proposal and take independent custody."""
         with self._locked(write=True) as (policy, count):
             i = self._index(address, policy)
             check(i <= count and s.pin(digest), "CUSTODY_INDEX")
-            path = Path(policy["sequence"][0]) / _name(i)
-            data = _file(path)
-            check(s.dg(data) == digest, "CUSTODY_PIN")
             if i < count:
-                check(self._record(i)["original"] == data, "CUSTODY_CONFLICT")
+                data = _file(Path(policy["sequence"][0]) / _name(i))
+                check(
+                    s.dg(data) == digest and self._record(i)["original"] == data, "CUSTODY_CONFLICT"
+                )
                 return
-            evidence = self._verify(policy, i, data)
-            packet = dict(
-                anchor=self.anchor,
-                authority="NONE",
-                name=_name(i),
-                previous=self._tip(i),
-                original=data,
-                evidence=evidence,
-            )
-            check(self._policy() == policy and _file(path) == data, "CUSTODY_CHANGED")
-            self.guard()
-            s.publish_v1(self.root / _name(i), packet)
-            check(self._record(i) == packet, "CUSTODY_READBACK")
+            packet = self._packet(policy, i, digest)
+            if self.checkpoints is not None:
+                prepared = self.checkpoints.prepare(self, i, packet)
+            self._publish(i, packet)
+            if self.checkpoints is not None:
+                self.checkpoints.confirm(self, prepared)

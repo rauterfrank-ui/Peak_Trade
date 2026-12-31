@@ -882,8 +882,10 @@ def plan_studies(
     # Work backwards so an earlier draft cannot consume a successor's time.
     rows = []
     deadline = days[-1][1]["before_ns"]
-    opening_cost = overhead_ns if custody else 0
-    closing_cost = overhead_ns + verify_packets * replay_ns if custody else 0
+    # Each independently saved checkpoint adds two durable transitions.
+    checkpointed = custody and "checkpoints" in marker["custody"]
+    opening_cost = (3 if checkpointed else 1) * overhead_ns if custody else 0
+    closing_cost = opening_cost + verify_packets * replay_ns if custody else 0
     until = deadline - closing_cost
     for key, plan in reversed(days):
         plan["before_ns"] = min(plan["before_ns"], until)
