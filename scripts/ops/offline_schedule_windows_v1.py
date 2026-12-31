@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_freshness_v1 as fresh
 from scripts.ops import offline_schedule_research_v1 as research
 from scripts.ops import scheduled_research_market_data_v1 as market
 
@@ -25,17 +26,111 @@ class _MinuteLimiter(market.okx.RateLimiter):
         _check(self.close <= h._now() < self.close + h.MINUTE, "WINDOW_RETRY_CLOCK")
 
 
-def _public(veto):
-    """Use only the original public GET adapter and the clock of the minute owner."""
+def _pending(role, text, close, native, anchor):
+    data = fresh.rows(text)
+    target = close // fresh.MS - 60_000
+    if role == "funding":
+        times = [int(row["fundingTime"]) for row in data]
+        _check(
+            all(row["instId"] == native for row in data)
+            and len(times) == len(set(times))
+            and all(x <= target for x in times),
+            "WINDOW_FUNDING",
+        )
+        return anchor and target not in times
+    matches = [row for row in data if row[0] == str(target)]
+    if not matches:
+        _check(all(int(row[0]) < target for row in data), "WINDOW_GRID")
+        return True
+    [row] = matches
+    _check(len(row) == (9 if role == "ohlcv" else 6) and row[-1] in ("0", "1"), "WINDOW_CANDLE")
+    return row[-1] == "0"
+
+
+def _verify_pages(row, limits, anchor):
+    if limits is None:
+        return
+    intervals = fresh.retry_intervals(limits)
+    close = h._utc(row["close"]).value
+    last = h._utc(row["requested"]).value
+    responses = row["responses"]
+    for role in market.SERIES:
+        reply = responses[role]
+        attempts = reply["attempts"]
+        _check(
+            type(attempts) is list and 1 <= len(attempts) <= limits["attempts"], "WINDOW_ATTEMPTS"
+        )
+        for i, item in enumerate(attempts):
+            _check(
+                set(item) == {"sent", "received", "body"}
+                and s.stamp(item["sent"])
+                and s.stamp(item["received"])
+                and last + (intervals["window_" + role] if i else 0)
+                <= item["sent"]
+                <= item["received"]
+                < close + fresh.MIN,
+                "WINDOW_RECEIPT",
+            )
+            final = i == len(attempts) - 1
+            _check((item["body"] is None) == final, "WINDOW_BODY")
+            text = reply["body"] if final else item["body"]
+            _check(_pending(role, text, close, reply["instId"], anchor) != final, "WINDOW_FIRST")
+            last = item["received"]
+    _check(last <= h._utc(row["received"]).value, "WINDOW_LATE")
+
+
+def _claim(judge, native, begin, limits):
+    name = f"capture-{begin}.json"
+    _check(not h._safe(judge.review.vault, name).exists(), "WINDOW_INTERRUPTED")
+    judge._save(name, dict(native=native, close=begin, limits=s.dg(limits), started=h._now().value))
+
+
+def _public(veto, limits=None, anchors=(), judge=None):
+    """Repeat only a missing or unfinished close within its original UTC minute."""
 
     def observe(*, native, underlying, close):
         limiter = _MinuteLimiter(close, veto)
+        begin = h._utc(close).value
+        anchor = begin in anchors
+        if limits is not None:
+            intervals = fresh.retry_intervals(limits)
+            s._guard(veto)
+            _check(begin <= h._now().value < begin + fresh.MIN, "WINDOW_RETRY_CLOCK")
+            _claim(judge, native, begin, limits)
+        trail = {}
 
         def read(endpoint, params):
-            body, _ = market.read_page(endpoint, params, limiter)
-            return body
+            if limits is None:
+                return market.read_page(endpoint, params, limiter)[0]
+            role = next(k for k, (uri, _) in market.SERIES.items() if uri == endpoint)
+            attempts = trail[role] = []
 
-        return cycle.minute_reader(read, veto)(native=native, underlying=underlying, close=close)
+            def now():
+                return h._now().value
+
+            stop = begin + fresh.MIN
+            while True:
+                s._guard(veto)
+                sent = now()
+                _check(begin <= sent < stop, "WINDOW_RETRY_CLOCK")
+                body, _ = market.read_page(endpoint, params, limiter)
+                received = now()
+                s._guard(veto)
+                _check(sent <= received < stop, "WINDOW_RETRY_CLOCK")
+                text = body.decode("utf8")
+                pending = _pending(role, text, begin, native, anchor)
+                attempts.append(dict(sent=sent, received=received, body=text if pending else None))
+                if not pending:
+                    return body
+                _check(len(attempts) < limits["attempts"], "WINDOW_EXHAUSTED")
+                fresh.pause(
+                    received + intervals["window_" + role], stop, lambda: s._guard(veto), now
+                )
+
+        pages = cycle.minute_reader(read, veto)(native=native, underlying=underlying, close=close)
+        for k, attempts in trail.items():
+            pages[k]["attempts"] = attempts
+        return pages
 
     return observe
 
@@ -159,13 +254,13 @@ def _finish(work, judge, state):
         and s.dg(judge.review.originals()) == judge.receipt["witness"],
         "WINDOW_CYCLE",
     )
-    proof = _window_proof(work, vault, final)
+    proof = _window_proof(work, vault, final, getattr(judge.context_source, "freshness", None))
     pin = judge._save("windows.json", proof)
     _check(_read(vault, "windows.json") == proof, "WINDOW_READBACK")
     return dict(state, windows=pin)
 
 
-def _window_proof(work, vault, final):
+def _window_proof(work, vault, final, limits=None):
     """Reconstruct both complete tapes without publishing or repairing a receipt."""
     root = h._safe(work, "stunde-null-handoff")
     body = s.read(final, final["sha256"])
@@ -186,6 +281,19 @@ def _window_proof(work, vault, final):
         first = h._utc(plan["first_close"])
         for i, pin in enumerate(pins):
             row = _read(folder, f"observations/{(first + i * h.MINUTE).value}.json")
+            _verify_pages(row, limits, i == 0)
+            if limits is not None:
+                begin = (first + i * h.MINUTE).value
+                claim = _read(vault, f"capture-{begin}.json")
+                _check(
+                    claim["native"] == plan["native"]
+                    and claim["close"] == begin
+                    and claim["limits"] == s.dg(limits)
+                    and h._utc(row["requested"]).value
+                    <= claim["started"]
+                    <= row["responses"]["ohlcv"]["attempts"][0]["sent"],
+                    "WINDOW_CLAIM",
+                )
             intent = _read(root, f"{phase}-intent/{i}.json")
             ack = _read(root, f"{phase}/{i}.json")
             _check(
@@ -229,7 +337,11 @@ class RoleWindows(research.RoleResearch):
                 "WINDOW_CYCLE_CHANGED",
             )
         _plans(work, judge, publish=False)
-        readers = replace(judge.readers, observe=_public(judge.readers.veto))
+        limits = getattr(judge.context_source, "freshness", None)
+        anchors = tuple(h._utc(judge.terms[k]).value for k in ("first_close", "second_close"))
+        readers = replace(
+            judge.readers, observe=_public(judge.readers.veto, limits, anchors, judge)
+        )
         owner = replace(judge, readers=readers, windows=True)
         a = judge.appointment
         state = cycle._step(

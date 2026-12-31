@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_freshness_v1 as fresh
 from scripts.ops import offline_schedule_market_v1 as market
 from scripts.ops import offline_schedule_provenance_v1 as trace
 from scripts.ops import offline_schedule_regimes_v1 as regimes
@@ -111,47 +112,58 @@ def _requests(native, close, count):
         yield "mark", "/api/v5/public/mark-price", typed
 
 
-def _capture(case, policy, guard):
-    pages = []
+def _page(request, sent, until):
+    role, path, query = request
+    check(sent < until, "PREFIX_CLOCK")
+    with closing(
+        HTTPSConnection(regimes.HOST, timeout=min(15, (until - sent) / ctx.NS))
+    ) as connection:
+        connection.request("GET", path + "?" + urlencode(query))
+        response = connection.getresponse()
+        check(response.status == 200, "PREFIX_HTTP")
+        raw = response.read(2_000_001)
+        check(0 < len(raw) <= 2_000_000, "PREFIX_SIZE")
+    return dict(
+        role=role, path=path, query=query, sent=sent, received=clock(), body=raw.decode("utf8")
+    )
+
+
+def _capture(case, policy, guard, *, previous=None):
     start = clock()
+    pages = []
+    raw = dict(case=s.dg(case), host=regimes.HOST, start=start, pages=pages)
     limiter = trace.public._Limiter(guard)
+    state = None
+    if "freshness" in policy:
+        state = fresh.Capture(case, policy, start, previous)
+        raw.update(rejected=[], previous=previous)
     previous_book = None
-    for role, path, query in _requests(
+    for request in _requests(
         case["day"]["window"]["native"], start // s.MIN * s.MIN, policy["samples"]
     ):
-        guard()
-        if role == "book" and previous_book is not None:
-            delay = previous_book + policy["spacing_ns"] - clock()
-            if delay > 0:
-                time.sleep(delay / ctx.NS)
-        limiter.wait()
-        sent = clock()
-        if role == "book":
-            previous_book = sent
-        # Fixed EEA authority and generated public paths only. No redirects,
-        # credentials, proxy, cookies or externally provided transport.
-        with closing(
-            HTTPSConnection(
-                regimes.HOST, timeout=min(15, (case["day"]["opening_ns"] - sent) / ctx.NS)
+        role = request[0]
+        while True:
+            guard()
+            if state is not None:
+                fresh.pause(state.earliest(role), state.deadline(role), guard, clock)
+            elif role == "book" and previous_book is not None:
+                delay = previous_book + policy["spacing_ns"] - clock()
+                if delay > 0:
+                    time.sleep(delay / ctx.NS)
+            limiter.wait()
+            guard()
+            sent = clock()
+            if role == "book":
+                previous_book = sent
+            page = _page(
+                request, sent, state.deadline(role) if state else case["day"]["opening_ns"]
             )
-        ) as connection:
-            connection.request("GET", path + "?" + urlencode(query))
-            response = connection.getresponse()
-            check(response.status == 200, "PREFIX_HTTP")
-            raw = response.read(2_000_001)
-            check(0 < len(raw) <= 2_000_000, "PREFIX_SIZE")
-        pages.append(
-            dict(
-                role=role,
-                path=path,
-                query=query,
-                sent=sent,
-                received=clock(),
-                body=raw.decode("utf8"),
-            )
-        )
-    guard()
-    return dict(case=s.dg(case), host=regimes.HOST, start=start, pages=pages)
+            guard()
+            if state is None or state.inspect(page, request):
+                pages.append(page)
+                break
+            raw["rejected"].append(dict(position=len(pages), page=page))
+    return raw
 
 
 def _inputs(case, policy, raw, cutoff):
@@ -161,7 +173,9 @@ def _inputs(case, policy, raw, cutoff):
     start = raw["start"]
     close = start // s.MIN * s.MIN
     check(
-        set(raw) == {"case", "host", "start", "pages"}
+        set(raw)
+        == {"case", "host", "start", "pages"}
+        | ({"rejected", "previous"} if "freshness" in policy else set())
         and raw["host"] == regimes.HOST
         and s.stamp(start)
         and raw["case"] == s.dg(case)
@@ -172,7 +186,12 @@ def _inputs(case, policy, raw, cutoff):
     data = {}
     frames = []
     events = {}
-    minimum = cutoff - policy["max_age_ns"]
+    if "freshness" in policy:
+        if "point" not in case and "at" not in case and "request" not in case:
+            check(raw["previous"] is None, "PREFIX_PREVIOUS")
+        fresh.replay(
+            case, policy, raw, _requests(native, close, policy["samples"]), raw["previous"]
+        )
     for page, (role, path, query) in zip(
         raw["pages"], _requests(native, close, policy["samples"]), strict=True
     ):
@@ -224,8 +243,8 @@ def _inputs(case, policy, raw, cutoff):
         elif role != "settled":
             at = int(row["ts"]) * MS
             check(
-                minimum <= at <= last
-                and (role not in events or 0 < at - events[role] <= policy["max_gap_ns"]),
+                cutoff - fresh.age(policy, role) <= at <= last
+                and (role not in events or 0 < at - events[role] <= fresh.gap(policy, role)),
                 "PREFIX_STALE",
             )
             events[role] = at
@@ -248,7 +267,7 @@ def _inputs(case, policy, raw, cutoff):
             regimes.number(row["markPx"])
             check(
                 close <= at
-                and (len(frames) == 1 or 0 < last - frames[-2]["known"] <= policy["max_gap_ns"]),
+                and (len(frames) == 1 or 0 < last - frames[-2]["known"] <= fresh.gap(policy, role)),
                 "PREFIX_MARK",
             )
             frames[-1].update(mark=payload, known=last, event=at)
@@ -522,12 +541,22 @@ def _paths(case):
     return base + "/raw.json", base + "/result.json", files
 
 
+def _prior(binding, case, source):
+    if "freshness" in binding["preparation"] and "qualification" in binding:
+        from scripts.ops import offline_schedule_protocol_v1 as protocol
+
+        return protocol.last_funding(binding, case["day"], source)
+    return None
+
+
 def verify(feeds, channel, record, cutoff):
     """The learner replays locally without transport, keys or shared runtime state."""
     case = feeds.journal.case
     source = Path(feeds.binding["paths"][0][0])
     raw_path, result_path, _ = _paths(case)
     raw, original = read(source, raw_path), read(source, result_path)
+    if "freshness" in feeds.binding["preparation"]:
+        check(raw["previous"] == _prior(feeds.binding, case, source), "PREFIX_PREVIOUS")
     pin = s.dg([raw, original])
     if feeds.prefix is None:
         _, records = derive(
@@ -557,8 +586,13 @@ def _deliver(binding, case, role, sign, guard):
         claim = "preparation/" + s.dg(case) + "/started.json"
         check(not exists(source, claim), "PREFIX_INTERRUPTED")
         save(claim, dict(case=s.dg(case), started=clock()))
-        save(raw_path, _capture(case, policy, guard))
+        if "freshness" in policy:
+            save(raw_path, _capture(case, policy, guard, previous=_prior(binding, case, source)))
+        else:
+            save(raw_path, _capture(case, policy, guard))
     raw = read(source, raw_path)
+    if "freshness" in policy:
+        check(raw["previous"] == _prior(binding, case, source), "PREFIX_PREVIOUS")
     if not exists(source, result_path):
         check(
             not any(exists(p, n) for p in (source, counter) for n in files.values()), "PREFIX_LOST"

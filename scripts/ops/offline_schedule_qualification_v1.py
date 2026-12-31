@@ -129,7 +129,7 @@ def _calibration(spec, report, options, known):
                 lower = _sample(sample, native, policy, lower, upper) + 1
 
 
-def _option(native, rule, journal, option, originals, risk, known):
+def _option(native, rule, journal, option, originals, risk, known, limits=None):
     funding, calendar = originals["funding"], originals["calendar"]
     check(originals.get("xperp") == rule.get("xperp"), "QUAL_PRODUCT")
     cal = rule["calendar"]
@@ -139,7 +139,7 @@ def _option(native, rule, journal, option, originals, risk, known):
     last = option["phases"][-1]["ticks"][-1]["at_ns"]
     conditional = "policy" in cal
     if conditional:
-        docs = ready.funding.declaration(native, times, cal["policy"], opening, cal["pair"])
+        docs = ready.funding.declaration(native, times, cal["policy"], opening, cal["pair"], limits)
         check(calendar == docs["calendar"] and funding == docs["funding"], "QUAL_CONDITION")
     check(
         not option["funding"]["missing"]
@@ -352,6 +352,7 @@ def verify(plan, entry, keeper, *, full):
             body["options"][native],
             spec["observation"]["risk"],
             known,
+            spec["preparation"].get("freshness"),
         )
     _calibration(spec, body["calibration"], options, known)
     for location, expected in anchors(p, body).items():

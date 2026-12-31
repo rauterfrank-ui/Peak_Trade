@@ -350,7 +350,7 @@ def _roles(worker, owner, run, row, complete, body):
         )
 
 
-def _measured(supervisor, series, copy_pin, report_pin):
+def _measured(supervisor, series, copy_pin, report_pin, limits=None):
     _, worker, history, [case] = supervisor._bind(series, series["sha256"], copy_pin)
     owner = supervisor.windows.handoff.read_pin
     check(not supervisor._veto(worker), "COLD_VETO")
@@ -405,7 +405,7 @@ def _measured(supervisor, series, copy_pin, report_pin):
         and mandate["roles"] == body["bundle"],
         "COLD_MANDATE",
     )
-    proof = watch.windows._window_proof(work, vault, s.sealed(body))
+    proof = watch.windows._window_proof(work, vault, s.sealed(body), limits)
     check(proof == read(vault, "windows.json") and s.dg(proof) == row["windows"], "COLD_TAPES")
     first = proof["tapes"]["A"]["plan"]
     check(
@@ -512,6 +512,7 @@ def _open(root, preview_packet, preview_pin, trusted, veto):
     seed = m["first"][key]
     choice = seed["choice"]
     binding = m["study"]
+    check(binding["preparation"] == proposal["study"]["preparation"], "COLD_PREPARATION")
     [calendar] = binding["journal"]["calendar"].values()
     native = day["native"]
     check(
@@ -570,7 +571,11 @@ def readback(root: Path, preview_packet, *, preview_pin, trusted, report_pin, ve
     stop = supply._stop(root, veto)
     manifest, supervisor = _open(root, preview_packet, preview_pin, trusted, stop)
     row, work, vault, history, worker = _measured(
-        supervisor, manifest["series"], manifest["copy"], report_pin
+        supervisor,
+        manifest["series"],
+        manifest["copy"],
+        report_pin,
+        manifest.get("study", {}).get("preparation", {}).get("freshness"),
     )
     calendar = None
     if funding.conditional(manifest):

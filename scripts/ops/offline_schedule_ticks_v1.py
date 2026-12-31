@@ -62,6 +62,7 @@ def bind(binding, spec):
         and policy["spacing_ns"] * (policy["samples"] - 1) < lead <= policy["max_age_ns"],
         "TICK_RISK",
     )
+    check(lead <= min(prep.fresh.age(policy, k) for k in ("book", "mark")), "TICK_AGE")
     span = capture_span(policy)
     for options in spec["qualification"]["days"].values():
         for rule in options.values():
@@ -140,7 +141,9 @@ def market(scope, raw, policy, rule, previous):
     frame = frames[-1]
     book_time = frame["book"]["event"]
     mark_time = frame["event"]
-    expires = min(book_time, mark_time) + policy["max_age_ns"]
+    expires = min(
+        book_time + prep.fresh.age(policy, "book"), mark_time + prep.fresh.age(policy, "mark")
+    )
     check(previous * NS < min(mark_time, book_time) and at * NS <= expires, "TICK_FRESH")
     page = [p for p in raw["pages"] if p["role"] == "book"][-1]
     [depth] = prep.strict_json_v1(page["body"].encode())["data"]
@@ -268,7 +271,10 @@ def decide(scope, raw, policy, rule, config, plan, prior, guard, saved=None):
                 and last <= known < (at + 1) * NS
                 and known <= prep.clock()
                 and known
-                <= min(frames[-1]["event"], frames[-1]["book"]["event"]) + policy["max_age_ns"],
+                <= min(
+                    frames[-1]["event"] + prep.fresh.age(policy, "mark"),
+                    frames[-1]["book"]["event"] + prep.fresh.age(policy, "book"),
+                ),
                 "TICK_DECISION",
             )
             last = known
