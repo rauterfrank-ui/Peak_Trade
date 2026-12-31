@@ -276,25 +276,49 @@ def _standardize(matrix: np.ndarray) -> np.ndarray:
     return (matrix - means) / safe_stds
 
 
+def _correlation_diagnostics(
+    feature_names: Sequence[str], matrix: np.ndarray, threshold: float | None = None
+) -> tuple[Dict[str, Dict[str, float]], List[Dict[str, object]]]:
+    """Build both outputs from the same unrounded correlations."""
+    if matrix.shape[0] < 2:
+        return {name: {other: 0.0 for other in feature_names} for name in feature_names}, []
+
+    # corrcoef returns a scalar when filtering leaves just one feature.
+    values = np.atleast_2d(np.corrcoef(matrix, rowvar=False))
+    values = np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
+    table = {
+        name: dict(zip(feature_names, row.tolist(), strict=True))
+        for name, row in zip(feature_names, values, strict=True)
+    }
+    if threshold is None:
+        return table, []
+    pairs = _redundant_pairs(feature_names, table, threshold, values=values)
+    return table, pairs
+
+
 def _pairwise_correlations(
     feature_names: Sequence[str], matrix: np.ndarray
 ) -> Dict[str, Dict[str, float]]:
-    if matrix.shape[0] < 2:
-        return {name: {other: 0.0 for other in feature_names} for name in feature_names}
-    corr = np.corrcoef(matrix, rowvar=False)
-    corr = np.nan_to_num(corr, nan=0.0, posinf=0.0, neginf=0.0)
-    return {
-        feature_names[i]: {feature_names[j]: float(corr[i, j]) for j in range(len(feature_names))}
-        for i in range(len(feature_names))
-    }
+    return _correlation_diagnostics(feature_names, matrix)[0]
 
 
 def _redundant_pairs(
-    feature_names: Sequence[str], corr: Mapping[str, Mapping[str, float]], threshold: float
+    feature_names: Sequence[str],
+    corr: Mapping[str, Mapping[str, float]],
+    threshold: float,
+    *,
+    values: np.ndarray | None = None,
 ) -> List[Dict[str, object]]:
     pairs: List[Dict[str, object]] = []
+    # For short rows direct lookups cost less than dispatching a NumPy operation.
+    # Longer rows use the same unrounded values, without a second square mask.
     for i, left in enumerate(feature_names):
-        for right in feature_names[i + 1 :]:
+        if values is not None and len(feature_names) - i - 1 > 64:
+            hits = np.flatnonzero(np.abs(values[i, i + 1 :]) >= threshold)
+            rights = [feature_names[i + 1 + int(offset)] for offset in hits]
+        else:
+            rights = feature_names[i + 1 :]
+        for right in rights:
             value = float(corr[left][right])
             if abs(value) >= threshold:
                 pairs.append(
@@ -408,8 +432,7 @@ def analyze_signal_orthogonality(
 
     rank = _rank(matrix)
     condition_number = _condition_number(matrix)
-    corr = _pairwise_correlations(names, matrix)
-    redundant = _redundant_pairs(names, corr, cfg.correlation_threshold)
+    corr, redundant = _correlation_diagnostics(names, matrix, cfg.correlation_threshold)
     vif = _vif_scores(names, matrix)
 
     reason_codes: list[str] = []
