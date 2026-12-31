@@ -208,7 +208,8 @@ def _verify(key, case, topic, role, content, entry, lower, upper):
 
 
 class Journal:
-    def __init__(self, feeds, key, parent, lock, wake):
+    def __init__(self, feeds, key, parent, lock, wake, *, read_only=False):
+        self.read_only = read_only
         self.feeds = feeds
         self.case = case_of(feeds.binding, key, parent)
         self.day = self.case["day"]
@@ -223,9 +224,12 @@ class Journal:
         name = "case.json"
         row = h._safe(self.root, name)
         mirror = h._safe(self.mirror, name)
-        _check(self.lock is None or (row.exists() and mirror.exists()), "JOURNAL_CASE_LOST")
+        _check(
+            (self.lock is None and not self.read_only) or (row.exists() and mirror.exists()),
+            "JOURNAL_CASE_LOST",
+        )
         _check(not mirror.exists() or row.exists(), "JOURNAL_CASE_LOST")
-        if row.exists():
+        if self.read_only or row.exists():
             saved = _read(self.root, name)
             self.started = saved["requested_ns"]
         else:
@@ -236,11 +240,19 @@ class Journal:
             "JOURNAL_REQUEST_TIME",
         )
         self.case["requested_ns"] = self.started
-        if row.exists():
+        if self.read_only or row.exists():
             _check(saved == self.case, "JOURNAL_CASE_CHANGED")
         else:
             roles._save(self.root, name, self.case, self.feeds.veto)
-        roles._save(self.mirror, name, dict(pin=s.dg(self.case)), self.feeds.veto)
+        if self.read_only:
+            _check(
+                _read(self.mirror, name) == dict(pin=s.dg(self.case))
+                and row.is_file()
+                and _read(self.root, name) == self.case,
+                "JOURNAL_CASE_CHANGED",
+            )
+        else:
+            roles._save(self.mirror, name, dict(pin=s.dg(self.case)), self.feeds.veto)
 
     def notice(self, at):
         if self.wake is not None:
@@ -261,6 +273,7 @@ class Journal:
         local = s.dg(topic) + ".json"
         seen = h._safe(self.root, local).exists()
         mirrored = h._safe(self.mirror, local).exists()
+        _check(not self.read_only or mirrored, "JOURNAL_LOST")
         _check(not mirrored or seen, "JOURNAL_LOST")
         if not h._safe(b, name).exists():
             _check(not seen, "JOURNAL_LOST")

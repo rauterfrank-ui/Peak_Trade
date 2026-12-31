@@ -183,7 +183,7 @@ def closed_market(t, mp):
     mp.setattr(subject.public.public, "read_page", page)
 
 
-def test_to_reader(provision, monkeypatch):
+def _observed(provision, monkeypatch):
     t = provision
     variant(t, monkeypatch)
     prior.configure(t, monkeypatch, adjust=configure, run=prior.collect)
@@ -229,6 +229,12 @@ def test_to_reader(provision, monkeypatch):
         assert poll(role) == expected
     t.clock.now += 10
     packet, pin, bars, cfg = t.receive(lock)
+    return spec, lock, poll, packet, pin, bars, cfg
+
+
+def test_to_reader(provision, monkeypatch):
+    t = provision
+    spec, lock, poll, packet, pin, bars, cfg = _observed(t, monkeypatch)
     assert packet["body"]["regime"]["failures"] == [False] * 960
     portfolio = packet["body"]["portfolio"]
     assert set(portfolio["tapes"]) == set(spec["plans"])

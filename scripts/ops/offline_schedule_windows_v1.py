@@ -158,6 +158,16 @@ def _finish(work, judge, state):
         and s.dg(judge.review.originals()) == judge.receipt["witness"],
         "WINDOW_CYCLE",
     )
+    proof = _window_proof(work, vault, final)
+    pin = judge._save("windows.json", proof)
+    _check(_read(vault, "windows.json") == proof, "WINDOW_READBACK")
+    return dict(state, windows=pin)
+
+
+def _window_proof(work, vault, final):
+    """Reconstruct both complete tapes without publishing or repairing a receipt."""
+    root = h._safe(work, "stunde-null-handoff")
+    body = s.read(final, final["sha256"])
     tapes = {}
     for phase, base in (("A", work), ("B", h._safe(root, "successor"))):
         folder = h._safe(base, "candidate-shadow")
@@ -191,12 +201,9 @@ def _finish(work, judge, state):
             parent = s.dg(ack)
         tapes[phase] = dict(tape=tape["tape"], last=parent, plan=key)
     _check(tapes["A"]["tape"] != tapes["B"]["tape"], "WINDOW_DUPLICATE")
-    proof = dict(
+    return dict(
         cycle=final["sha256"], tapes=tapes, verdict=s.dg(_read(vault, "verdict.json")), **h.LIMITS
     )
-    pin = judge._save("windows.json", proof)
-    _check(_read(vault, "windows.json") == proof, "WINDOW_READBACK")
-    return dict(state, windows=pin)
 
 
 @dataclass(frozen=True)

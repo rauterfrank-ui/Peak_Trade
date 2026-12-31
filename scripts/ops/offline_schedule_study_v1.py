@@ -432,7 +432,7 @@ def _observe(feeds, lock, spec, now):
     return packet, data
 
 
-def supply(root, binding, request, address, veto, wake=None):
+def supply(root, binding, request, address, veto, wake=None, *, read_only=False):
     """No externally prepared context or verdict. Recheck originals on every read."""
     stage, key = request["stage"], request["request"]
     base = f"source/context/{key}"
@@ -446,6 +446,11 @@ def supply(root, binding, request, address, veto, wake=None):
     _check(not witness.exists() or response.exists(), "STUDY_RESPONSE_LOST")
     _check(not response.exists() or provenance.exists(), "STUDY_ORIGINS_LOST")
     lock = request["parent"] if stage == "observation" else None
+    if read_only:
+        _check(
+            lock is not None and accepted.is_file() and "observation" in binding,
+            "STUDY_UNCONFIRMED",
+        )
     now = research.roles._clock()
     if lock is not None:
         lease = s.read(lock, lock["sha256"])
@@ -456,7 +461,7 @@ def supply(root, binding, request, address, veto, wake=None):
     feeds = _Feeds(root, binding, parent, veto)
     journal = None
     if "journal" in binding:
-        journal = feeds.journal = trace.Journal(feeds, key, parent, lock, wake)
+        journal = feeds.journal = trace.Journal(feeds, key, parent, lock, wake, read_only=read_only)
         opening = journal.day["opening_ns"]
         _check(issued < opening, "JOURNAL_LOCK_LATE")
         if lock is None and now < journal.day["preparation_ns"]:
@@ -528,6 +533,16 @@ def supply(root, binding, request, address, veto, wake=None):
         )
     feeds.check()
     _check(s.dg(_read(folder, "request.json")) == address, "STUDY_REQUEST")
+    if read_only:
+        _check(
+            _read(folder, "origins.json") == origins
+            and _read(folder, "response.json") == reply
+            and _read(folder, "accepted.json")
+            == _read(root, confirm)
+            == dict(request=address, response=s.dg(reply)),
+            "STUDY_READBACK",
+        )
+        return True
     _save(folder, "origins.json", origins, veto)
     pin = _save(folder, "response.json", reply, veto)
     _save(root, confirm, dict(request=address, response=pin), veto)

@@ -54,7 +54,7 @@ class _History:
     mirror: Path
     binding: dict
 
-    def load(self, *, full):
+    def load(self, *, full, repair=True):
         file = h._safe(self.mirror, "status.json")
         head = intake.review._read(intake.review._regular(file)) if file.exists() else None
         index = 0 if head is None else head["number"]
@@ -86,6 +86,7 @@ class _History:
                 _check(head == self.receipt(row), "WATCH_RECEIPT")
             prior = row
         if last > index:
+            _check(repair, "WATCH_UNCONFIRMED")
             self.mirror_row(prior)
         return prior
 
