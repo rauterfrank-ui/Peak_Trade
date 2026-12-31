@@ -4,6 +4,7 @@ from copy import deepcopy
 import os
 from pathlib import Path
 
+from scripts.ops import offline_schedule_capacity_v1 as capacity
 from scripts.ops import offline_schedule_qualification_v1 as q
 
 s, p, ctx, check = q.s, q.prep, q.ctx, q.check
@@ -20,7 +21,7 @@ _TRANSIENT = {
 }
 
 
-def _validate(plan):
+def _validate(plan, *, historical=False):
     policy = plan["design"]
     names = plan["universe"]
     check(
@@ -62,6 +63,46 @@ def _validate(plan):
         "BOOT_BUDGET",
     )
 
+    if historical and "resources" not in plan:
+        return
+    if "resources" in plan:
+        capacity.validate(plan["resources"])
+    check(capacity.span(policy) < plan["budget_ns"], "BOOT_BUDGET")
+    estimate = capacity.estimate(plan, plan["issued_ns"])
+    check(estimate["slack_ns"] >= 0, "BOOT_CAPACITY")
+    return estimate
+
+
+def _plan(
+    natives,
+    design,
+    issued,
+    resources,
+    *,
+    minimum,
+    attempts,
+    budget_ns,
+    before_ns,
+    lead_ns,
+    floor_ns,
+    step_ns,
+):
+    return dict(
+        schema=VERSION,
+        authority="NONE",
+        universe=sorted(natives),
+        design=deepcopy(design),
+        minimum=minimum,
+        attempts=attempts,
+        budget_ns=budget_ns,
+        before_ns=before_ns,
+        lead_ns=lead_ns,
+        floor_ns=floor_ns,
+        step_ns=step_ns,
+        issued_ns=issued,
+        resources=deepcopy(resources),
+    )
+
 
 def initialize(
     root,
@@ -76,6 +117,7 @@ def initialize(
     floor_ns,
     step_ns,
     draft_pin=None,
+    _resources=None,
     guard,
 ):
     """Bind the entire candidate set and common research constraints. No market read."""
@@ -83,11 +125,12 @@ def initialize(
     root = Path(root)
     q.ready.signals._layout(root)
     check(type(natives) is list and not os.path.lexists(root), "BOOT_ROOT")
-    plan = dict(
-        schema=VERSION,
-        authority="NONE",
-        universe=sorted(natives),
-        design=deepcopy(design),
+    limits = capacity.resources([], 0, 0) if _resources is None else _resources
+    plan = _plan(
+        natives,
+        design,
+        p.clock(),
+        limits,
         minimum=minimum,
         attempts=attempts,
         budget_ns=budget_ns,
@@ -95,10 +138,8 @@ def initialize(
         lead_ns=lead_ns,
         floor_ns=floor_ns,
         step_ns=step_ns,
-        issued_ns=p.clock(),
-        root=str(root),
-        draft_pin=draft_pin,
     )
+    plan.update(root=str(root), draft_pin=draft_pin)
     _validate(plan)
     guard()
     root.mkdir(mode=0o700)
@@ -135,8 +176,7 @@ def _capture(native, policy, start, stop, guard):
     seed = dict(start_ns=start, stop_ns=stop, venue=venue, current=current)
     case, prior = q.seed_case(native, policy, seed)
     guard()
-    limiter.wait()
-    raw = p._capture(case, policy, guard, previous=prior)
+    raw = p._capture(case, policy, guard, previous=prior, limiter=limiter)
     known = p.clock()
     sample = dict(seed=seed, case=case, raw=raw, known_ns=known)
     q.verify_seed(sample, native, policy)
@@ -151,12 +191,12 @@ def _capture(native, policy, start, stop, guard):
 
 def _after_history(known):
     # The whole 100-minute lookback must start strictly after the previous observation.
-    return (known // MIN + 101) * MIN
+    return capacity.after_history(known)
 
 
 class _Series:
     def __init__(self, plan):
-        _validate(plan)
+        _validate(plan, historical=True)
         self.plan = plan
         self.policy = plan["design"]
         self.samples = {n: dict(train=[], control=[]) for n in plan["universe"]}
@@ -167,6 +207,7 @@ class _Series:
         self.stage = "train"
         self.failures = []
         self.listings = {}
+        self.observed = False
         self.fit = None
         self.result = None
 
@@ -203,6 +244,15 @@ class _Series:
             and stop <= min(plan["before_ns"], (start // MIN + 1) * MIN),
             "BOOT_ORDER",
         )
+        if "resources" in plan:
+            limits = plan["resources"]
+            check(
+                (not self.observed or start >= self.last + capacity.INTERVAL)
+                and start + capacity.span(self.policy) < stop
+                and all(stop <= a or start >= b for a, b in limits["blocked"]),
+                "BOOT_RESERVATION",
+            )
+        self.observed = True
         self.last = done
         if "listing" in row:
             check(
@@ -226,6 +276,11 @@ class _Series:
                 self.stage == "control"
                 or row["failure"] not in _TRANSIENT
                 or self.tries[native] >= plan["attempts"]
+                or (
+                    "resources" in plan
+                    and self.tries[native] + plan["minimum"] - len(self.samples[native]["train"])
+                    > plan["attempts"]
+                )
             ):
                 self.stage = "BLOCKED"
             else:
@@ -351,6 +406,14 @@ def _status(series, count, head):
     earliest, _, native = pending
     now = p.clock()
     start = max(earliest, now)
+    if "resources" in series.plan:
+        if count:
+            start = max(start, series.last + capacity.INTERVAL)
+        remaining = capacity.estimate(series.plan, start, series=series, count=count)
+        state["capacity"] = remaining
+        if remaining["slack_ns"] < 0:
+            return dict(state, status="EXPIRED")
+        start = remaining["first_ns"]
     budget = series.plan["budget_ns"]
     if start // NS * NS + budget > (start // MIN + 1) * MIN:
         start = (start // MIN + 1) * MIN
@@ -370,7 +433,10 @@ def advance(root, *, trusted, guard):
     guard()
     series, count = _read(root, trusted)
     status = _status(series, count, trusted)
-    if "wake_ns" not in status or p.clock() < status["wake_ns"]:
+    if "wake_ns" not in status:
+        return status
+    check("resources" in series.plan, "BOOT_LEGACY_READ_ONLY")
+    if p.clock() < status["wake_ns"]:
         return status
     native = status["native"]
     guard()
@@ -386,6 +452,9 @@ def advance(root, *, trusted, guard):
         and stop <= min(series.plan["before_ns"], (start // MIN + 1) * MIN),
         "BOOT_SLOT",
     )
+    # Claim and guard may have crossed a minute or an external reservation.
+    latest = capacity.estimate(series.plan, start, series=series, count=count)
+    check(latest["first_ns"] == start and latest["slack_ns"] >= 0, "BOOT_CAPACITY")
     row = dict(native=native, stage=series.stage, start_ns=start, stop_ns=stop)
 
     def observe_guard():
@@ -394,6 +463,9 @@ def advance(root, *, trusted, guard):
             guard()
         except Exception as exc:
             raise RuntimeError("S4_SCHEDULE_BOOT_VETO") from exc
+
+        if p.clock() >= stop:
+            raise TimeoutError
 
     try:
         row["sample"] = _capture(native, series.policy, start, stop, observe_guard)
@@ -429,9 +501,7 @@ def provision(root, *, trusted, guard, wait_until, checkpoint):
     return status
 
 
-def provision_study(root, draft, *, constraints, trusted, guard, wait_until, checkpoint):
-    """Supply one new day draft. Never change the caller's draft or a signed proposal."""
-    study = deepcopy(draft)
+def _terms(study, constraints):
     days = study["qualification"]["days"]
     check(
         len(days) == 1
@@ -449,7 +519,25 @@ def provision_study(root, draft, *, constraints, trusted, guard, wait_until, che
         and constraints["before_ns"] <= ctx._at(period["start"]) - MIN - lead,
         "BOOT_UNIVERSE",
     )
+    check(options, "BOOT_UNIVERSE")
+    for native, rule in options.items():
+        product = p.products.slot(native)
+        if "xperp" in rule:
+            p.products.verify(
+                product, rule["xperp"], ctx._at(period["start"]) - MIN, ctx._at(period["end"])
+            )
+    return options, lead, period
+
+
+def provision_study(
+    root, draft, *, constraints, trusted, guard, wait_until, checkpoint, _resources=None
+):
+    """Supply one new day draft. Never change the caller's draft or a signed proposal."""
+    study = deepcopy(draft)
+    options, lead, period = _terms(study, constraints)
     anchor = s.dg([study, constraints])
+    if _resources is not None:
+        anchor = s.dg([anchor, _resources])
     if trusted is None:
         first = initialize(
             root,
@@ -458,6 +546,7 @@ def provision_study(root, draft, *, constraints, trusted, guard, wait_until, che
             guard=guard,
             lead_ns=lead,
             draft_pin=anchor,
+            _resources=_resources,
             **constraints,
         )
         trusted = first["head"]
@@ -484,3 +573,156 @@ def provision_study(root, draft, *, constraints, trusted, guard, wait_until, che
     study["preparation"] = deepcopy(result["preparation"])
     q._calibration(study, result["calibration"], options, p.clock())
     return dict(status, study=study)
+
+
+def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns):
+    """Seal consecutive day inputs and price the entire serial lane before any request."""
+    check(
+        type(entries) is list
+        and len(entries) >= 2
+        and s.stamp(start_ns)
+        and s.stamp(overhead_ns)
+        and s.stamp(replay_ns),
+        "BOOT_PROGRAMME",
+    )
+    limits = capacity.resources(occupied, overhead_ns, replay_ns)
+    days = []
+    previous = None
+    roots = []
+    for entry in entries:
+        study, constraints = entry["draft"], entry["constraints"]
+        options, lead, period = _terms(study, constraints)
+        (key,) = study["windows"]
+        check(type(key) is str and key.isdecimal(), "BOOT_SEQUENCE")
+        date = int(key)
+        root = Path(entry["root"])
+        q.ready.signals._layout(root)
+        check(
+            str(root) == entry["root"]
+            and root.parent.is_dir()
+            and all(
+                root != other and root not in other.parents and other not in root.parents
+                for other in roots
+            ),
+            "BOOT_ROOT",
+        )
+        roots.append(root)
+        check(
+            s.stamp(date)
+            and str(date) == key
+            and date % s.DAY == 0
+            and (previous is None or date == previous + s.DAY)
+            and entry["universe"] == sorted(options),
+            "BOOT_SEQUENCE",
+        )
+        previous = date
+        opening = ctx._at(period["start"]) - MIN
+        check(
+            funding.role_floor(date)[2] < opening - lead
+            and ctx._at(period["end"]) > opening + MIN
+            and constraints["before_ns"] <= date,
+            "BOOT_TIMING",
+        )
+        for native, rule in options.items():
+            if "members" in rule:
+                first = min(
+                    block[0] for member in rule["members"].values() for block in member["blocks"]
+                )
+                check(constraints["before_ns"] <= (first - 6000) * NS, "BOOT_TRIAL")
+            if rule.get("xperp") is not None:
+                p.products.verify(
+                    p.products.slot(native),
+                    rule["xperp"],
+                    start_ns // MIN * MIN - 100 * MIN,
+                    ctx._at(period["end"]),
+                )
+        plan = _plan(
+            list(options), study["preparation"], start_ns, limits, lead_ns=lead, **constraints
+        )
+        _validate(plan)
+        days.append((key, plan))
+    # Work backwards so an earlier draft cannot consume a successor's time.
+    rows = []
+    until = days[-1][1]["before_ns"]
+    for key, plan in reversed(days):
+        plan["before_ns"] = min(plan["before_ns"], until)
+        until = capacity.latest(plan, start_ns)
+        rows.append(dict(day=key, before_ns=plan["before_ns"], latest_start_ns=until))
+    rows.reverse()
+    cursor = start_ns
+    for row, (_, plan) in zip(rows, days, strict=True):
+        row["start_ns"] = cursor
+        row["estimate"] = capacity.estimate(plan, cursor)
+        check(row["estimate"]["slack_ns"] >= 0, "BOOT_CAPACITY")
+        cursor = row["estimate"]["finish_ns"]
+    return s.sealed(
+        dict(
+            status="PLAN_ONLY",
+            authority="NONE",
+            inputs=s.dg(entries),
+            start_ns=start_ns,
+            latest_start_ns=until,
+            finish_ns=cursor,
+            occupied=deepcopy(occupied),
+            overhead_ns=overhead_ns,
+            replay_ns=replay_ns,
+            days=rows,
+        )
+    )
+
+
+def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, checkpoint):
+    """Explicit offline consumer. Keep each head outside its archive, including on restart."""
+    guard()
+    entries = deepcopy(entries)
+    body = s.read(packet, trusted)
+    timing = {k: body[k] for k in ("start_ns", "occupied", "overhead_ns", "replay_ns")}
+    check(plan_studies(entries, **timing)["sha256"] == trusted, "BOOT_PROGRAMME")
+    limits = capacity.resources(body["occupied"], body["overhead_ns"], body["replay_ns"])
+    limits["programme"] = trusted
+    check(set(heads) == {r["day"] for r in body["days"]}, "BOOT_HEADS")
+    results = []
+    # Validate all archived predecessors before any new claim. No missing middle day.
+    pending = False
+    work = []
+    for row, entry in zip(body["days"], entries, strict=True):
+        root = Path(entry["root"])
+        key = row["day"]
+        head = heads[key]
+        constraints = dict(entry["constraints"], before_ns=row["before_ns"])
+        if head is None:
+            check(not os.path.lexists(root), "BOOT_ROOT")
+            pending = True
+        else:
+            check(not pending, "BOOT_HEADS")
+            series, _ = _read(root, head)
+            check(
+                series.plan["draft_pin"] == s.dg([s.dg([entry["draft"], constraints]), limits]),
+                "BOOT_DRAFT",
+            )
+            pending = series.stage != "PROPOSAL_ONLY"
+        work.append((root, key, entry["draft"], constraints, head))
+    earliest = body["start_ns"]
+    for root, key, draft, constraints, head in work:
+        guard()
+        if p.clock() < earliest:
+            wait_until(earliest)
+            check(p.clock() >= earliest, "BOOT_EARLY")
+        result = provision_study(
+            root,
+            draft,
+            constraints=constraints,
+            trusted=head,
+            guard=guard,
+            wait_until=wait_until,
+            checkpoint=lambda pin, day=key: checkpoint(day, pin),
+            _resources=limits,
+        )
+        guard()
+        if result["status"] != "PROPOSAL_ONLY":
+            return dict(authority="NONE", status=result["status"], day=key)
+        results.append(result)
+        earliest = (
+            ctx._at(result["result"]["preparation"]["calibration"]["end"]) + capacity.INTERVAL
+        )
+    return dict(authority="NONE", status="PROPOSAL_ONLY", programme=trusted, days=results)

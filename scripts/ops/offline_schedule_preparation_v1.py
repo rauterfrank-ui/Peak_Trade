@@ -136,14 +136,15 @@ def _page(request, sent, until):
     )
 
 
-def _capture(case, policy, guard, *, previous=None):
+def _capture(case, policy, guard, *, previous=None, limiter=None):
     start = clock()
     fit = policy.get("freshness", {}).get("gap_fit")
     if fit is not None:
         check(start > fit["frozen_ns"], "FIT_FROZEN")
     pages = []
     raw = dict(case=s.dg(case), host=regimes.HOST, start=start, pages=pages)
-    limiter = trace.public._Limiter(guard)
+    if limiter is None:
+        limiter = trace.public._Limiter(guard)
     state = None
     if "freshness" in policy:
         state = fresh.Capture(case, policy, start, previous)
