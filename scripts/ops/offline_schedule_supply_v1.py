@@ -340,7 +340,7 @@ def _context(root, veto, sources=None):
     return receive
 
 
-def advance(root, *, trusted, veto, approval, event=None):
+def advance(root, *, trusted, veto, approval, event=None, occupied_elsewhere=None):
     """A single autonomous poll or a bounded series driven by an external wake event."""
     h.attribution._offline()
     signals._layout(root)
@@ -360,7 +360,9 @@ def advance(root, *, trusted, veto, approval, event=None):
     series = manifest["series"]
     stop = _stop(root, veto)
     calendar = _Calendar(source, series, manifest["first"], stop)
-    inbox = signals.SignalIntake(root / "copy", calendar.attest, calendar.lookup, stop)
+    inbox = signals.SignalIntake(
+        root / "copy", calendar.attest, calendar.lookup, stop, occupied_elsewhere=occupied_elsewhere
+    )
     witness = custody.PublicCustody(inbox, root / "witness", manifest["witness"])
     hand = handoff.PublicHandoff(inbox, witness, _provider(inbox, calendar))
     worker = inbox._worker(signals._layout(inbox.root))

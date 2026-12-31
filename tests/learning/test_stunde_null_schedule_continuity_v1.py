@@ -1,0 +1,608 @@
+"""Private temporary copies, synthetic clocks, no network, operator or service access."""
+
+from copy import deepcopy
+from dataclasses import replace
+from types import SimpleNamespace
+import pytest
+from nacl.signing import SigningKey
+
+from scripts.ops import offline_schedule_continuity_v1 as subject
+from tests.learning.test_stunde_null_schedule_readiness_v1 import (
+    five as five,
+    approved as approved,
+    case as case,
+    env as env,
+    day as day,
+    n1_path_reservation as n1_path_reservation,
+    series as series,
+    inbox as inbox,
+    provision as provision,
+    draft as draft,
+    observer,
+)
+
+s, ctx, NS = subject.s, subject.ready.ctx, subject.NS
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
+
+def later(t, offset):
+    plan = deepcopy(t.plan)
+    delta = offset * s.DAY
+    key = str(int(t.key) + delta)
+    plan["series"]["first_open_ns"] = int(key)
+    spec = plan["study"]
+    for table, names in [
+        (plan["windows"], ("first_close", "search_at", "second_close")),
+        (spec["windows"], ("start", "end")),
+    ]:
+        table[key] = table.pop(t.key)
+        for k in names:
+            table[key][k] = ctx._iso(ctx._at(table[key][k]) + delta)
+    for k in ("records", "register"):
+        path = t.folder.parent / (k + key)
+        path.mkdir(mode=0o700)
+        spec[k] = str(path)
+    native = t.chosen["native"]
+    rows = spec["journal"]["funding"]
+    rows[key] = rows.pop(t.key)
+    opening = ctx._at(spec["windows"][key]["start"]) - s.MIN
+    rows[key][native]["anchor"] = ctx._iso(opening)
+    spec["qualification"]["days"] = {key: {native: observer.prior.rule_for(native, opening // NS)}}
+    observer.configure(spec)
+    return plan
+
+
+@pytest.fixture
+def pair(draft, monkeypatch):
+    t = draft
+    t.office, t.vault = (t.folder.parent / name for name in ("office", "vault"))
+    for path in t.office, t.vault:
+        path.mkdir(mode=0o700)
+    t.keys = {role: SigningKey.generate() for role in ("author", "witness")}
+    for row in t.spec["journal"]["keys"].values():
+        row.update({role: bytes(key.verify_key).hex() for role, key in t.keys.items()})
+    t.other = t.folder.parent / "later"
+    t.second = later(t, 1)
+    t.revision = t.plan["series"]["revision"]
+    t.approval = subject.watch.execution.host.LocalApproval("fixture", "synthetic")
+    t.chosen.update(
+        revision=t.revision,
+        lane="LANE_3",
+        authority="NONE",
+        round=2,
+        selections=dict(LANE_3=s.dg(3)),
+        ranking=s.dg("rank"),
+        universe=s.dg("universe"),
+    )
+    snapshot = observer.prior.selected_units(t, monkeypatch)
+    owner = observer.prep.market.owner
+    monkeypatch.setattr(
+        owner,
+        "load_and_validate_universe_snapshot_v1",
+        lambda *a, **kw: SimpleNamespace(ok=True, snapshot=snapshot),
+    )
+    pick = SimpleNamespace(
+        state="SELECTED_ACTIVE",
+        instrument_id=t.chosen["instrument"],
+        venue_native_id=t.chosen["native"],
+        integrity_digest=s.dg(3),
+        ranking_integrity_digest=t.chosen["ranking"],
+        selection_id=s.dg("selection"),
+        ranking_snapshot_id=s.dg("snapshot"),
+    )
+    monkeypatch.setattr(
+        owner,
+        "load_and_validate_selection_v1",
+        lambda *a, **kw: SimpleNamespace(ok=True, selection=pick),
+    )
+
+    def produce(root, revision, q, guard):
+        assert q is None and revision == t.revision
+        guard()
+        root.mkdir()
+        t.count.append(root)
+        return dict(t.chosen)
+
+    monkeypatch.setattr(subject.supply.market, "produce", produce)
+    monkeypatch.setattr(subject.supply.market, "read_first", lambda *a: dict(t.chosen))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unplanned effect")
+
+    monkeypatch.setattr(observer.prep, "HTTPSConnection", forbidden)
+    monkeypatch.setattr(subject.watch.intake, "github", forbidden)
+
+    def propose():
+        entries = [
+            (root, s.sealed(plan), s.dg(plan))
+            for root, plan in ((t.folder, t.plan), (t.other, t.second))
+        ]
+        return subject.propose(t.office, t.vault, entries, revision=t.revision, operator="fixture")
+
+    t.propose = propose
+    t.packet = propose()
+    t.p, t.q = (r["preview"]["body"] for r in t.packet["body"]["days"])
+    t.retained = {}
+
+    def keep(key, pin):
+        assert t.retained.setdefault(key, pin) == pin
+
+    t.keeper = SimpleNamespace(lookup=t.retained.get, keep=keep)
+    t.host = subject.Programme(
+        t.office, t.vault, t.packet["sha256"], lambda: t.a.day.stop, t.keeper
+    )
+    t.start = lambda: subject.register(
+        t.packet,
+        trusted=t.host.trusted,
+        revision=t.revision,
+        approval=t.approval,
+        veto=t.host.veto,
+        keeper=t.keeper,
+    )
+    t.step = lambda: t.host.poll("supervisor", approval=t.approval)["body"]["days"]
+    t.sign = lambda role: lambda k, b: t.keys[role].sign(b).signature.hex()
+    return t
+
+
+def test_book_two(pair):
+    t = pair
+    assert not t.count
+    t.start()
+    assert not t.count
+    t.clock.now = max(t.clock.now, t.p["start_ns"] / NS + 1)
+    first, second = t.step()
+    assert first["status"] in ("WAIT_SIGNAL", "WAIT_CALENDAR"), first
+    assert second["status"] == "SCHEDULED"
+    assert len(t.count) == 1
+    t.clock.now = max(t.clock.now + 2, t.q["start_ns"] / NS + 1)
+    first, second = t.step()
+    assert first["status"] == "WAIT_SIGNAL", first
+    assert second["status"] in ("WAIT_SIGNAL", "WAIT_CALENDAR"), second
+    assert len(t.count) == 2
+    t.clock.now += 2
+    first, second = t.step()
+    assert first["status"] == second["status"] == "WAIT_SIGNAL"
+    assert not t.reads and len(t.count) == 2
+    assert not t.host._occupied(t.host._plan(), int(t.key))
+    for role in ("author", "witness"):
+        response = t.host.poll(role, sign=t.sign(role))
+        assert [row["status"] for row in response["body"]["days"]] == ["WAIT_POINT"] * 2
+
+
+def begin(t):
+    t.start()
+    t.clock.now = max(t.clock.now, t.p["start_ns"] / NS + 1)
+    first, second = t.step()
+    assert first["status"] in ("WAIT_SIGNAL", "WAIT_CALENDAR"), first
+    return first, second
+
+
+def test_independent_first_point(pair, monkeypatch):
+    t = pair
+    begin(t)
+    point = next(iter(observer.prior.single.schedule(t.rule)))
+    t.opening = t.p["lock_before_ns"] // NS
+    observer.prior.install_pages(t, monkeypatch, point)
+
+    def poll(role):
+        [row] = replace(t.host).poll(role, sign=t.sign(role), opening=int(t.key))["body"]["days"]
+        return row
+
+    assert poll("witness")["status"] == "WAIT_CONFIRMATION"
+    author = poll("author")
+    assert author["status"] == "WAIT_CONFIRMATION", author
+    monkeypatch.setattr(
+        observer.prep, "HTTPSConnection", lambda *a, **kw: pytest.fail("reacquired")
+    )
+    assert poll("witness")["status"] == "OBSERVED"
+    assert poll("author")["status"] == "OBSERVED"
+    t.clock.now = point[-1] + 121
+    assert poll("author")["reason"].endswith("SINGLE_MISSED")
+
+
+def test_capacity_across_copies(pair, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    t = pair
+    begin(t)
+    t.clock.now = t.q["start_ns"] / NS + 2
+    t.step()
+    t.clock.now += 2
+    assert all(x["status"] == "WAIT_SIGNAL" for x in t.step())
+    base = subject.signals._layout(t.other / "copy")[0]
+    db = s.journal.Journal(base / "receiver")
+    assert db.db.is_relative_to(t.office.parent)
+    with closing(sqlite3.connect(db.db)) as con:
+        for state in ("QUEUED", "PREPARING", "STARTING", "UNCERTAIN"):
+            con.execute("DELETE FROM jobs")
+            con.execute(
+                "INSERT INTO jobs VALUES (1,1,'held','SHADOW',7200,?,NULL,NULL,1)", (state,)
+            )
+            con.commit()
+            t.clock.now = t.p["due_ns"] / NS + 1
+            first, second = t.step()
+            assert first["status"] == "WAIT_CAPACITY", first
+            assert second["status"] == "WAIT_SIGNAL", second
+            assert not t.reads
+        con.execute("DELETE FROM jobs")
+        con.commit()
+    assert not t.host._occupied(t.host._plan(), int(t.key))
+    t.clock.now = t.q["due_ns"] / NS - 1
+    first, second = t.step()
+    assert first["status"] == "MISSED_SIGNAL", first
+    assert second["status"] == "WAIT_SIGNAL"
+    assert first["report"] and t.step()[0] == first
+    with pytest.raises(ValueError, match="DUTY_UNMEASURED"):
+        t.host.readback(int(t.key))
+
+
+def test_external_roles_to_consumer(pair, monkeypatch):
+    # This boundary test supplies the synthetic parent of the study, not a real 08b.
+    import json
+    from pathlib import Path
+
+    t = pair
+    begin(t)
+    prior = observer.prior
+    t.opening = t.p["lock_before_ns"] // NS
+
+    def poll(role):
+        [row] = replace(t.host).poll(role, sign=t.sign(role), opening=int(t.key))["body"]["days"]
+        assert row["status"] != "FAULT", row
+        return row
+
+    t.poll = lambda role: {t.key: poll(role)}
+    prior.collect(t, monkeypatch)
+    t.bound = s.read_v1(t.folder / "source/manifest.json")["study"]
+    [(previous, t.window)] = t.bound["days"].items()
+    monkeypatch.setattr(prior.previous.prev.lab.evidence, "NOW", t.opening - 60)
+    t.clock.now = t.opening - 29
+    prior.previous.pages(
+        t.chosen["native"],
+        t.opening * NS,
+        monkeypatch,
+        lambda seconds: setattr(t.clock, "now", t.clock.now + seconds),
+    )
+    connection = observer.prep.HTTPSConnection
+    old = connection.request
+
+    def announced(self, method, uri):
+        old(self, method, uri)
+        if "funding-rate?" in uri:
+            data = json.loads(self.raw)
+            data["data"][0]["nextFundingTime"] = str((t.opening + 150) * 1000)
+            self.raw = json.dumps(data).encode()
+
+    monkeypatch.setattr(connection, "request", announced)
+    observer.variant(t, monkeypatch)
+    key = s.dg("question")
+    parent = dict(
+        case=s.dg("single"),
+        previous_end=previous,
+        native=t.chosen["native"],
+        primary=s.dg("trial"),
+        result=s.dg("first"),
+        roles=[dict(session=s.dg(i)) for i in ctx.SLOTS],
+    )
+
+    def receive(lock=None):
+        with s.offline_copy(*(Path(x[0]) for x in t.bound["paths"])):
+            return subject.supply._context(t.folder, lambda: False, t.bound)(
+                key, "design" if lock is None else "observation", lock or parent
+            )
+
+    assert poll("author")["status"] == "WAIT_DESIGN"
+    assert receive() is None
+    for role, expected in zip(
+        ("author", "witness") * 2,
+        ("WAIT_REGISTER", "WAIT_AUTHOR", "SIGNED", "CONFIRMED"),
+        strict=True,
+    ):
+        row = poll(role)
+        assert row["prefix"] == row["protocol"] == expected
+    lock = ctx._freeze(parent, *receive(), observer.prep.clock())
+    monkeypatch.setattr(ctx.start, "time_ns", t.clock.time_ns)
+    monkeypatch.setattr(observer.sync, "time", lambda: t.clock.now)
+    assert receive(lock) is None
+    t.clock.now = t.opening
+    for phase in t.rule["phases"]:
+        assert poll("author")["status"] == "WAIT_PHASE"
+        t.clock.now = phase["phase_known"]
+        assert poll("author")["status"] == poll("witness")["status"] == "WAIT_PHASE_CONFIRMATION"
+        assert receive(lock) is None
+        for i in range(t.rule["count"]):
+            at = phase["start"] + t.rule["stride"] * i
+            observer.snapshot(t, monkeypatch, at, i)
+            assert poll("author")["status"] == "WAIT_TICK"
+            monkeypatch.setattr(
+                observer.prep, "HTTPSConnection", lambda *a, **kw: pytest.fail("reacquired")
+            )
+            t.clock.now = at
+            assert poll("author")["status"] == "WAIT_TICK_CONFIRMATION"
+            assert poll("witness")["status"] in ("WAIT_CAPTURE", "WAIT_PHASE", "WAIT_CLOSE")
+    observer.closed_market(t, monkeypatch)
+    t.clock.now = t.opening + 57700
+    for role, expected in zip(
+        ("author", "witness") * 3,
+        ("WAIT_PUBLIC", "WAIT_REPORT", "WAIT_REGISTER", "WAIT_AUTHOR", "SIGNED", "CONFIRMED"),
+        strict=True,
+    ):
+        t.clock.now += 1
+        assert poll(role)["status"] == expected
+    t.clock.now += 10
+    packet, pin, bars, _ = receive(lock)
+    assert s.read(packet, pin)["regime"]["failures"] == [False] * 960 and len(bars) == 960
+    assert len(packet["body"]["portfolio"]["tapes"]) == 2
+
+
+def test_follow_is_external_and_unique(pair):
+    t = pair
+    begin(t)
+    proposal = s.sealed(later(t, 2))
+
+    def offer(day, previous):
+        assert day == int(t.key) + 2 * s.DAY
+        request = s.sealed(
+            dict(
+                previous=previous,
+                root=str(t.folder.parent / "third"),
+                operator="fixture",
+                proposal=proposal,
+            )
+        )
+        return request, request["sha256"]
+
+    assert t.host.follow(lambda *_: None, approval=t.approval) is False
+    assert t.host.follow(offer, approval=t.approval)
+    reopened = replace(t.host)
+    assert len(reopened._plan()["days"]) == 3
+    assert len(t.count) == 1
+    assert (
+        reopened.poll("supervisor", approval=t.approval)["body"]["next_day"]["open_ns"]
+        == int(t.key) + 3 * s.DAY
+    )
+    with pytest.raises(ValueError, match="DUTY_PARENT"):
+        reopened.follow(lambda *_: offer(int(t.key) + 2 * s.DAY, s.dg("old")), approval=t.approval)
+    t.clock.now = t.q["development_ns"] / NS + 2 * 86400
+    with pytest.raises(ValueError, match="DUTY_LATE"):
+        t.host.follow(offer, approval=t.approval)
+
+
+def test_wrong_programme_and_role(pair):
+    t = pair
+    with pytest.raises(ValueError, match="DUTY_OPERATOR"):
+        subject.register(
+            t.packet,
+            trusted=t.host.trusted,
+            revision=t.revision,
+            approval=subject.watch.execution.host.LocalApproval("other", "synthetic"),
+            veto=t.host.veto,
+            keeper=t.keeper,
+        )
+    with pytest.raises(ValueError):
+        subject.register(
+            t.packet,
+            trusted=t.host.trusted,
+            revision="a" * 40,
+            approval=t.approval,
+            veto=t.host.veto,
+            keeper=t.keeper,
+        )
+    assert not t.retained
+    t.start()
+    with pytest.raises(ValueError, match="DUTY_PIN"):
+        replace(t.host, trusted=s.dg("other")).poll("author", sign=t.sign("author"))
+    for role in ("author", "witness", "supervisor"):
+        with pytest.raises(ValueError, match="DUTY_SIGNER"):
+            t.host.poll(role, approval=t.approval, sign=t.sign("author"))
+    assert not t.count
+
+
+def test_recheck_before_action(pair):
+    t = pair
+    t.start()
+    t.clock.now = max(t.clock.now, t.p["start_ns"] / NS + 1)
+    from pathlib import Path
+
+    (Path(t.spec["records"]) / "foreign").touch()
+    first, second = t.step()
+    assert first["status"] == "FAULT" and first["reason"].endswith("PREVIEW_REUSE")
+    assert not t.count and not t.folder.exists()
+
+
+def test_veto_all_roles(pair, monkeypatch):
+    t = pair
+    t.start()
+    t.clock.now = max(t.clock.now, t.p["start_ns"] / NS + 1)
+    service = subject.signals.service
+    for name in service._STOPS:
+        path = service._SERVICE / name / "PAUSE"
+        assert path.is_relative_to(t.office.parent.parent) and "pytest-" in str(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(exist_ok=False)
+        for role in ("author", "witness", "supervisor"):
+            with pytest.raises(ValueError, match="DUTY_VETO"):
+                t.host.poll(
+                    role,
+                    **(
+                        dict(sign=t.sign(role))
+                        if role != "supervisor"
+                        else dict(approval=t.approval)
+                    ),
+                )
+        path.unlink()
+    with pytest.raises(ValueError, match="DUTY_VETO"):
+        replace(t.host, veto=lambda: None).poll("supervisor", approval=t.approval)
+
+    def unavailable():
+        raise OSError("no veto")
+
+    with pytest.raises(OSError):
+        replace(t.host, veto=unavailable).poll("author", sign=t.sign("author"))
+    monkeypatch.setattr(subject.watch.intake.host, "kill_switch_should_block_trading", lambda: True)
+    with pytest.raises(ValueError, match="DUTY_VETO"):
+        t.step()
+    assert not t.count
+
+
+def test_veto_inside_signature(pair, monkeypatch):
+    t = pair
+    begin(t)
+    t.opening = t.p["lock_before_ns"] // NS
+    point = next(iter(observer.prior.single.schedule(t.rule)))
+    observer.prior.install_pages(t, monkeypatch, point)
+
+    def sign(k, b):
+        t.a.day.stop = True
+        return t.sign("author")(k, b)
+
+    with pytest.raises(ValueError, match="DUTY_VETO"):
+        t.host.poll("author", sign=sign, opening=int(t.key))
+    assert t.a.day.stop
+    t.a.day.stop = False
+    [result] = t.host.poll("author", sign=t.sign("author"), opening=int(t.key))["body"]["days"]
+    assert result["reason"].endswith("SINGLE_INTERRUPTED")
+
+
+def test_lost_custody_and_competing_start(pair):
+    t = pair
+    begin(t)
+    with subject.watch.intake.exclusive_v1(t.office / (t.key + "-supervisor.lock")):
+        with pytest.raises(ValueError, match="WRITER_BUSY"):
+            t.step()
+    del t.retained[t.key + "/manifest"]
+    first, second = t.step()
+    assert first["status"] == "FAULT" and first["reason"].endswith("DUTY_RECEIPT")
+    assert second["status"] == "SCHEDULED" and len(t.count) == 1
+
+
+def test_interrupted_first_choice(pair, monkeypatch):
+    t = pair
+
+    class Interrupted(BaseException):
+        pass
+
+    original = subject.supply.market.produce
+
+    def interrupt(*args):
+        original(*args)
+        raise Interrupted
+
+    with monkeypatch.context() as mp:
+        mp.setattr(subject.supply.market, "produce", interrupt)
+        with pytest.raises(Interrupted):
+            begin(t)
+    t.clock.now = t.q["start_ns"] / NS + 1
+    first, second = t.step()
+    assert first["status"] == "INTERRUPTED_SELECTION"
+    assert second["status"] in ("WAIT_SIGNAL", "WAIT_CALENDAR")
+    assert len(t.count) == 2 and len(set(t.count)) == 2
+    assert t.step()[0] == first and len(t.count) == 2
+
+
+def test_notices_and_clock(pair):
+    t = pair
+    begin(t)
+    seen = []
+
+    def notify(key, message):
+        assert s.dg(message) == key
+        seen.append(key)
+        return key
+
+    with pytest.raises(ValueError, match="DUTY_DELIVERY"):
+        t.host.deliver(lambda k, m: None)
+    assert replace(t.host).deliver(notify) >= 3
+    assert t.host.deliver(notify) == 0 and len(set(seen)) == len(seen)
+    t.clock.now = t.q["development_ns"] / NS + 86400
+    # The successor's cut precedes the still outstanding first signal.
+    first, second = t.step()
+    assert first["status"] == "WAIT_SIGNAL" and second["status"] == "MISSED"
+    waits = []
+
+    def resume(seconds):
+        assert not waits and 0 < seconds <= 60
+        waits.append(seconds)
+        t.clock.now = t.q["due_ns"] / NS + 86400
+        return True
+
+    event = SimpleNamespace(clear=lambda: None, wait=resume)
+    report = t.host.drive(
+        "supervisor", event=event, notify=notify, retry_ns=NS // 2, approval=t.approval
+    )
+    assert waits and report["body"]["days"][0]["status"] == "MISSED_SIGNAL"
+    assert report["body"]["next_day"]["status"] == "MISSED"
+    assert report["body"]["days"][1]["status"] == "MISSED"
+
+
+def test_binding_across_days(pair):
+    t = pair
+    t.second["study"]["register"] = t.spec["records"]
+    with pytest.raises(ValueError, match="DUTY_PATH"):
+        t.propose()
+    t.second = later(t, 3)
+    with pytest.raises(ValueError, match="DUTY_SEQUENCE"):
+        t.propose()
+    assert not t.count
+
+
+def test_reader_refuses_unmeasured_and_lost_report(pair):
+    t = pair
+    begin(t)
+    state = t.host.poll("reader")["body"]
+    assert all(row["status"] == "WAIT_REPORT" for row in state["days"])
+    with pytest.raises(ValueError, match="DUTY_SIGNER"):
+        t.host.poll("reader", approval=t.approval)
+    t.clock.now = t.q["due_ns"] / NS + 86400
+    first, second = t.step()
+    assert first["status"] == "MISSED_SIGNAL" and second["status"] == "MISSED"
+    assert t.host.poll("reader")["body"]["days"] == [first, second]
+    assert not any(key.endswith("/readback") for key in t.retained)
+    record = t.vault / t.key / "end.json"
+    assert record.is_relative_to(t.office.parent)
+    record.unlink()
+    first, second = t.step()
+    assert first["reason"].endswith("DUTY_LOST") and not record.exists()
+    assert second["status"] == "MISSED"
+
+
+def test_reject_cross_day_keys_and_overlap(pair):
+    t = pair
+    pair2 = t.second["study"]["journal"]["keys"]["protocol"]
+    pair2["witness"] = bytes(t.keys["author"].verify_key).hex()
+    with pytest.raises(ValueError, match="SELF_CONFIRMATION"):
+        t.propose()
+    days = deepcopy(t.packet["body"]["days"])
+    first, second = (x["preview"]["body"] for x in days)
+    first["ready_after_ns"] = second["preparation_ns"]
+    with pytest.raises(ValueError, match="DUTY_OVERLAP"):
+        subject._sequence(t.office, t.vault, days)
+
+
+def test_late_or_invalid_first_case_does_not_replace_day(pair, monkeypatch):
+    t = pair
+    t.start()
+    t.clock.now = t.q["start_ns"] / NS + 1
+    # The first day has reached the exclusive planning cutoff.
+    first, second = t.step()
+    assert first["status"] == "MISSED" and second["status"] in ("WAIT_SIGNAL", "WAIT_CALENDAR")
+    assert len(t.count) == 1 and t.count[0].name == str(t.q["open_ns"])
+    assert t.host.follow(lambda *_: None, approval=t.approval) is False
+    assert t.step()[0] == first and len(t.count) == 1
+
+
+def test_preflight_timings_conflict(pair):
+    t = pair
+    times = t.plan["study"]["windows"][t.key]
+    for k in ("start", "end"):
+        times[k] = ctx._iso(ctx._at(times[k]) - 157 * s.MIN)
+    opening = ctx._at(times["start"]) - s.MIN
+    t.spec["journal"]["funding"][t.key][t.chosen["native"]]["anchor"] = ctx._iso(opening)
+    t.spec["qualification"]["days"][t.key][t.chosen["native"]] = observer.prior.rule_for(
+        t.chosen["native"], opening // NS
+    )
+    observer.configure(t.spec)
+    with pytest.raises(ValueError, match="DUTY_CONFLICT"):
+        t.propose()
+    assert not t.count and not t.folder.exists()
