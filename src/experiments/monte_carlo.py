@@ -149,15 +149,21 @@ def _block_bootstrap(
         # Fallback zu simple bootstrap wenn Block zu groß
         return _simple_bootstrap(returns, n_samples, rng)
 
-    blocks: List[pd.Series] = []
-    for _ in range(n_blocks):
-        start_idx = rng.integers(0, max_start_idx)
-        block = returns.iloc[start_idx : start_idx + block_size]
-        blocks.append(block)
+    if n_samples <= 0:
+        raise ValueError("n_samples muss positiv sein")
 
-    # Kombiniere Blöcke und schneide auf n_samples
-    combined = pd.concat(blocks, ignore_index=True)
-    return combined.iloc[:n_samples].reset_index(drop=True)
+    # Gleiche Ziehungsfolge wie bei einem Start pro Block. Nur den letzten
+    # Block kürzen, ohne die Reihenfolge innerhalb der Blöcke zu ändern.
+    starts = rng.integers(0, max_start_idx, size=n_blocks)
+    offsets = np.arange(min(block_size, n_samples))
+    positions = (starts[:, None] + offsets).ravel()[:n_samples]
+
+    # Wiederholte Positionen sind zulässig, auch bei eindeutigem Quellindex.
+    # Wie bisher erhält die Stichprobe einen eigenen fortlaufenden Index.
+    source = returns.set_flags(allows_duplicate_labels=True)
+    sample = source.iloc[positions].reset_index(drop=True)
+    sample.flags.allows_duplicate_labels = returns.flags.allows_duplicate_labels
+    return sample
 
 
 # =============================================================================
