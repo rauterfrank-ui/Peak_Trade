@@ -1,9 +1,9 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
   "pull_request": 7884,
-  "candidate_source_commit": "ae83ce219dab7777107da94d286539c3d9a2f986",
+  "candidate_source_commit": "b2663e46f2e9769c7c944de67b4b5c43e1440401",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "a1f4e0f394a4c5c26fcd44f88fee1498d2c2c0eba51ac7249759055d7951ac87",
+  "operating_delta_sha256": "5e4fbff9592b944a7d031ce5f1f10e8a9cca4892c89e3a489292b3b2d6b9e827",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/ops/specs/learning_stunde_null_v1/Dualer-Lernweg-A.md",
