@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from scripts.ops import offline_schedule_failure_memory_v1 as memory
+from scripts.ops.offline_schedule_failure_handoff_v1 import History as History
 from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_archive_v1 as archive
 from scripts.ops import offline_schedule_capacity_v1 as capacity
@@ -145,6 +146,7 @@ def initialize(
     step_ns,
     draft_pin=None,
     _followup=None,
+    _before_create=None,
     _resources=None,
     guard,
 ):
@@ -178,6 +180,9 @@ def initialize(
     plan.update(root=str(root), draft_pin=draft_pin)
     _validate(plan)
     guard()
+    if _before_create is not None:
+        _before_create()
+        guard()
     root.mkdir(mode=0o700)
     s.publish_v1(root / "plan.json", plan)
     return readback(root, trusted=s.dg(plan))
@@ -416,15 +421,34 @@ class _Series:
         self.stage = "PROPOSAL_ONLY"
 
 
-def _resolve(sources, names, cutoff, ancestors=()):
+def _resolve(sources, names, cutoff, ancestors=(), cache=None):
+    # A previous archive can also be the parent of another input. Replay it once
+    # per independent verification, never reuse this cache across admissions.
+    cache = {} if cache is None else cache
+
     def prior(root, head):
         check(root not in ancestors, "MEMORY_CYCLE")
-        return _read(root, head, ancestors=ancestors)
+        key = (root, head)
+        if key not in cache:
+            series, count = _read(root, head, ancestors=ancestors, cache=cache)
+            if series.stage in ("PROPOSAL_ONLY", "BLOCKED"):
+                # Retain only the names, terminal answer and failure evidence.
+                series.samples = dict.fromkeys(series.samples)
+                if series.result:
+                    series.result = {
+                        k: series.result[k]
+                        for k in ("preparation", "followup")
+                        if k in series.result
+                    }
+                cache[key] = series, count
+            else:
+                return series, count
+        return cache[key]
 
     return memory.resolve(sources, names, min(cutoff, p.clock()), prior)
 
 
-def _read(root, trusted, *, prefix=None, ancestors=()):
+def _read(root, trusted, *, prefix=None, ancestors=(), cache=None):
     q.ready.signals._layout(root)
     read = prefix.read if prefix is not None else s.read_v1
     plan = read(root / "plan.json")
@@ -434,7 +458,9 @@ def _read(root, trusted, *, prefix=None, ancestors=()):
         check(
             _windows(plan)
             and task
-            == _resolve(task["sources"], plan["universe"], plan["issued_ns"], (*ancestors, root)),
+            == _resolve(
+                task["sources"], plan["universe"], plan["issued_ns"], (*ancestors, root), cache
+            ),
             "MEMORY_CHANGED",
         )
     series = _Series(plan)
@@ -674,13 +700,33 @@ def provision_study(
     checkpoint,
     _resources=None,
     failure_memory=None,
+    history=None,
 ):
     """Supply one new day draft. Never change the caller's draft or a signed proposal."""
     study = deepcopy(draft)
     options, lead, period = _terms(study, constraints)
     guard()
-    followup = _resolve(failure_memory, list(options), p.clock())
     anchor = s.dg([study, constraints])
+    claim = None
+    if history is not None:
+        check(_resources is None, "HANDOFF_NESTED")
+        operation = s.dg(["day", str(root), anchor])
+        marker, failure_memory = history.snapshot(
+            [root], p.clock(), resume=operation, initial=failure_memory
+        )
+        anchor = s.dg([anchor, marker])
+    followup = _resolve(failure_memory, list(options), p.clock())
+
+    def begin():
+        nonlocal claim
+        claim = history._begin(
+            marker, operation, failure_memory, guard, restarting=trusted is not None
+        )
+
+    def finish():
+        if history is not None:
+            history._finish(marker, claim, [status], guard, p.clock, ctx._at)
+
     if followup is not None:
         anchor = s.dg([anchor, followup])
     if _resources is not None:
@@ -694,11 +740,16 @@ def provision_study(
             lead_ns=lead,
             draft_pin=anchor,
             _followup=followup,
+            _before_create=begin if history is not None else None,
             _resources=_resources,
             **constraints,
         )
         trusted = first["head"]
         checkpoint(trusted)
+    elif history is not None:
+        q.ready.signals._layout(Path(root))
+        check(s.read_v1(Path(root) / "plan.json")["draft_pin"] == anchor, "BOOT_DRAFT")
+        begin()
     status = provision(
         root,
         trusted=trusted,
@@ -708,6 +759,7 @@ def provision_study(
         _draft_pin=anchor,
     )
     if status["status"] != "PROPOSAL_ONLY":
+        finish()
         return status
     result = status["result"]
     check(set(options) == set(result["options"]), "BOOT_UNIVERSE")
@@ -721,6 +773,7 @@ def provision_study(
             rule["xperp"] = deepcopy(terms)
     study["preparation"] = deepcopy(result["preparation"])
     q._calibration(study, result["calibration"], options, p.clock())
+    finish()
     return dict(status, study=study)
 
 
@@ -733,6 +786,8 @@ def plan_studies(
     replay_ns,
     storage_profile=None,
     failure_memory=None,
+    history=None,
+    _resume=None,
     _legacy=False,
     _compact_v2=False,
 ):
@@ -746,6 +801,14 @@ def plan_studies(
         "BOOT_PROGRAMME",
     )
     windowed = not (_legacy or _compact_v2)
+    if history is not None:
+        check(windowed, "HANDOFF_WINDOWS")
+        marker, failure_memory = history.snapshot(
+            [entry["root"] for entry in entries],
+            min(start_ns, p.clock()),
+            resume=_resume,
+            initial=failure_memory,
+        )
     limits = capacity.resources(occupied, overhead_ns, replay_ns)
     days = []
     previous = None
@@ -847,6 +910,8 @@ def plan_studies(
             if failure_memory is not None:
                 row["followup"] = plan["followup"]
                 timing["failure_memory"] = deepcopy(failure_memory)
+    if history is not None:
+        timing["handoff"] = marker
     if _legacy:
         del timing["archive"]
     if storage_profile is not None:
@@ -856,7 +921,9 @@ def plan_studies(
     return s.sealed(timing)
 
 
-def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, checkpoint):
+def provision_studies(
+    entries, packet, *, trusted, heads, guard, wait_until, checkpoint, history=None
+):
     """Explicit offline consumer. Keep each head outside its archive, including on restart."""
     guard()
     entries = deepcopy(entries)
@@ -865,7 +932,12 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
     check("storage" in body, "STORAGE_REQUIRED")
     ticket = body["storage"]
     timing["storage_profile"] = ticket["body"]["profile"]
-    timing["failure_memory"] = body.get("failure_memory")
+    marker = body.get("handoff")
+    check((marker is not None) == (history is not None), "HANDOFF_REQUIRED")
+    if marker is not None:
+        timing.update(history=history, _resume=trusted)
+    if marker is None or marker["index"] == 0:
+        timing["failure_memory"] = body.get("failure_memory")
     timing["_legacy"] = not archive.compact(body)
     timing["_compact_v2"] = archive.compact(body) and not _windows(body)
     check(plan_studies(entries, **timing)["sha256"] == trusted, "BOOT_PROGRAMME")
@@ -909,6 +981,11 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
         check(
             not any(os.path.lexists(row["work"]) for row in ticket["body"]["days"]), "STORAGE_WORK"
         )
+    if history is not None:
+        claim = history._begin(
+            marker, trusted, body.get("failure_memory"), guard, restarting=not fresh
+        )
+        guard()
     storage._access(ticket, create=fresh)
     guard = storage.Guard(guard, trusted, body)
 
@@ -932,6 +1009,8 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
         guard()
         references.extend(result.get("failure_memory", []))
         if result["status"] != "PROPOSAL_ONLY":
+            if history is not None:
+                history._finish(marker, claim, [*results, result], guard, p.clock, ctx._at)
             return dict(
                 authority="NONE",
                 status=result["status"],
@@ -944,6 +1023,8 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
         earliest = (
             ctx._at(result["result"]["preparation"]["calibration"]["end"]) + capacity.INTERVAL
         )
+    if history is not None:
+        history._finish(marker, claim, results, guard, p.clock, ctx._at)
     return dict(
         authority="NONE",
         status="PROPOSAL_ONLY",

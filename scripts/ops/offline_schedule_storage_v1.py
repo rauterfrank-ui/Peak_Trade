@@ -103,6 +103,12 @@ def project(entries, timing, profile):
         ("effects", sum(b[k] for k in LEARNING)),
     ):
         add(profile[k], n * cost + scratch)
+    if "handoff" in timing:
+        # Private claim, terminal references and the optional initial evidence list.
+        marker = timing["handoff"]
+        size = len(json.dumps([marker, timing.get("failure_memory")]).encode())
+        size += sum(len(json.dumps(entry["root"]).encode()) for entry in entries)
+        add(marker["location"][0], n * b["ledger"] + size + scratch)
     for entry, row in zip(entries, timing["days"], strict=True):
         day = row["day"]
         spec = entry["draft"]
