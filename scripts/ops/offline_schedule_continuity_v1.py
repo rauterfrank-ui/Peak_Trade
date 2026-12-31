@@ -29,6 +29,10 @@ _VERSION = "s4.schedule.continuity.v1"
 _ROLES = ("supervisor", "author", "witness", "reader")
 
 
+def _conditional(p):
+    return any(v.get("funding", {}).get("basis") == "CONDITIONAL" for v in p["options"].values())
+
+
 def _separate(paths):
     seen = []
     for path in paths:
@@ -366,7 +370,7 @@ class Programme:
             self._put(str(day) + "/successor", entry, guard)
         return True
 
-    def _get(self, key):
+    def _get(self, key, *, interval=None):
         path = h._safe(self.vault, key + ".json")
         mirror = h._safe(self.office, key + ".json")
         if not os.path.lexists(path):
@@ -381,6 +385,11 @@ class Programme:
             and read(self.office, key + ".json") == dict(pin=s.dg(row)),
             "DUTY_RECEIPT",
         )
+        if interval is not None:
+            check(
+                interval[0] <= row["value"]["proof"]["at_ns"] <= row["at_ns"] < interval[1],
+                "FUNDING_STORED_LATE",
+            )
         return row["value"]
 
     def _put(self, key, value, guard):
@@ -431,6 +440,7 @@ class Programme:
                 veto=stop,
                 approval=approval,
                 occupied_elsewhere=lambda: self._occupied(plan, p["open_ns"]),
+                **({"programme": self} if _conditional(p) else {}),
             )
         guard()
         [row] = report["days"]
@@ -588,12 +598,37 @@ class Programme:
             and s.dg(read(root, "source/manifest.json")) == pin,
             "DUTY_ORIGINAL",
         )
+        budget = None
+        if _conditional(p):
+            manifest = read(root, "source/manifest.json")
+            check(s.dg(manifest) == pin, "DUTY_ORIGINAL")
+            budget = ready.funding.advance(self, entry, manifest, role, sign, guard, now)
+            if "status" in budget:
+                return budget
         if role == "supervisor":
             result = self._supervise(plan, p, pin, approval, stop, guard)
             if "report" in result:
+                if budget is not None and result["status"] == "MEASURED":
+                    check("proof" in budget, "FUNDING_INCOMPLETE")
+                    ready.readback(
+                        root,
+                        preview,
+                        preview_pin=preview["sha256"],
+                        trusted=pin,
+                        report_pin=result["report"],
+                        veto=stop,
+                        programme=self,
+                    )
+                    result["funding"] = budget["proof"]
                 self._put(key + "/end", result, lambda: _guard(plan, self.veto, p))
-            return result
-        return self._external(p, pin, role, sign, stop, guard)
+                return result
+        else:
+            result = self._external(p, pin, role, sign, stop, guard)
+        if budget is not None and "wake_ns" in budget:
+            if result["status"] == "CLOSED":
+                return dict(status="SCHEDULED", wake_ns=budget["wake_ns"])
+            result["wake_ns"] = min(result.get("wake_ns") or budget["wake_ns"], budget["wake_ns"])
+        return result
 
     def poll(self, role, *, approval=None, sign=None, opening=None):
         """One pass per due day. Pass only the capability of the calling participant."""
@@ -817,11 +852,18 @@ class Programme:
             _guard(plan, self.veto, p, nested=True)
             return False
 
+        calendar = None
+        if _conditional(p):
+            manifest = read(Path(p["root"]), "source/manifest.json")
+            check(s.dg(manifest) == pin, "DUTY_ORIGINAL")
+            calendar = ready.funding.advance(self, entry, manifest, "reader", None, stop, now)
+            check(calendar["proof"] == end["funding"], "FUNDING_READBACK")
         return ready.readback(
             Path(p["root"]),
             entry["preview"],
             preview_pin=entry["preview"]["sha256"],
             trusted=pin,
             report_pin=end["report"],
+            **({"programme": self} if calendar is not None else {}),
             veto=stop,
         )

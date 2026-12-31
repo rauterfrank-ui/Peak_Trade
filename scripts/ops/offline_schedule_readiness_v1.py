@@ -6,6 +6,7 @@ from pathlib import Path
 
 from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_supply_v1 as supply
+from scripts.ops import offline_schedule_funding_v2 as funding
 from scripts.ops import scheduled_learning_research_v1 as learning
 from scripts.ops import offline_schedule_closure_v1 as closure
 
@@ -96,7 +97,7 @@ def preview(root: Path, proposal, *, trusted, revision):
     policy = spec["journal"]
     options = spec["qualification"]["days"][key]
     check(set(options) == set(policy["funding"][key]), "PREVIEW_OPTIONS")
-    due = date + s.DAY + s.master.CRON * NS
+    due, shadow, floor = funding.role_floor(date)
     opening = ctx._at(period["start"]) - s.MIN
     prefix = opening - policy["lead_ns"]
     ready = ctx._at(period["end"]) + s.MIN
@@ -104,10 +105,7 @@ def preview(root: Path, proposal, *, trusted, revision):
         ctx._at(terms[k]) for k in ("first_close", "search_at", "second_close")
     )
     deadline = first - s.MIN
-    # Optimistic lower bound. O4 actually starts from each independent decision.
-    earliest = watch.intake.review.shadow_o4_window_start_v1(ctx._iso(due))
-    shadow = ctx._at(earliest.isoformat() + "Z") + 2 * 60 * s.MIN
-    spare = prefix - max(shadow, due + s.journal.DURATION * NS)
+    spare = prefix - floor
     schedules = {}
     for native, rule in options.items():
         product = products.slot(native)
@@ -117,6 +115,7 @@ def preview(root: Path, proposal, *, trusted, revision):
             choice["xperp"] = rule["xperp"]
         [(start, d)] = signals.planning._windows(dict(series, days=[choice]))
         schedules[native] = _option(native, rule, spec, deadline)
+    funding.preview(spec, key, terms, schedules, prefix, shadow)
     now = watch._now()
     development = d["development_ns"]
     check((max(start, now) // NS + 1) * NS < development, "PREVIEW_BOOKING")
@@ -566,13 +565,17 @@ def _open(root, preview_packet, preview_pin, trusted, veto):
     return m, supervisor
 
 
-def readback(root: Path, preview_packet, *, preview_pin, trusted, report_pin, veto):
+def readback(root: Path, preview_packet, *, preview_pin, trusted, report_pin, veto, programme=None):
     """Cold inspection only. Supply three independently retained pins, never a local approval."""
     stop = supply._stop(root, veto)
     manifest, supervisor = _open(root, preview_packet, preview_pin, trusted, stop)
     row, work, vault, history, worker = _measured(
         supervisor, manifest["series"], manifest["copy"], report_pin
     )
+    calendar = None
+    if funding.conditional(manifest):
+        calendar = funding.audit(programme, manifest, stop, final=True)
+        funding.reconcile(manifest["study"], work, calendar["settlements"])
     with s.offline_copy(worker.receiver, worker.learning):
         result = _study(root, manifest["study"], work, vault, worker._veto)
     check(
@@ -589,6 +592,7 @@ def readback(root: Path, preview_packet, *, preview_pin, trusted, report_pin, ve
             manifest=trusted,
             report=report_pin,
             day=row,
+            **({"funding": calendar["proof"]} if calendar is not None else {}),
             **result,
         )
     )

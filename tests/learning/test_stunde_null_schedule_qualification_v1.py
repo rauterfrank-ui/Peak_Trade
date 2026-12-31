@@ -100,7 +100,18 @@ def prepare(t, proposal, mp):
         cal = rule["calendar"]
         opening = ctx._at(anchor["anchor"]) // NS
         cal["events"] = sorted(
-            set([opening - 28800, opening - 18000, *cal["events"], opening + 28800])
+            set(
+                [
+                    opening - 28800,
+                    opening - 18000,
+                    *cal["events"],
+                    opening + 28800,
+                    *(
+                        ctx._at(proposal["windows"][day][k]) // NS - 60
+                        for k in ("first_close", "second_close")
+                    ),
+                ]
+            )
         )
         announced = dict(issuer="fixture", reference="no real evidence", native=native)
         calendar = dict(**announced, event=cal["known"], known=cal["known"], events=cal["events"])

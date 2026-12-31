@@ -137,6 +137,18 @@ def _option(native, rule, journal, option, originals, risk, known):
     times = cal["events"]
     first = option["points"][0]["at_ns"]
     last = option["phases"][-1]["ticks"][-1]["at_ns"]
+    conditional = "policy" in cal
+    if conditional:
+        docs = ready.funding.declaration(native, times, cal["policy"], opening, cal["pair"])
+        check(calendar == docs["calendar"] and funding == docs["funding"], "QUAL_CONDITION")
+    check(
+        not option["funding"]["missing"]
+        and all(
+            t % ctx.NS == 0 and t // ctx.NS in times
+            for t in option["funding"]["anchors_ns"].values()
+        ),
+        "QUAL_FUNDING_ANCHORS",
+    )
     # Trials can span several periods. sample_case uses each trial's own due time.
     earlier = [t for t in times if t * ctx.NS < opening]
     check(
@@ -149,7 +161,7 @@ def _option(native, rule, journal, option, originals, risk, known):
         and ctx._at(calendar["event"]) <= ctx._at(cal["known"]) <= known
         and ctx._at(journal["known"]) <= known
         and funding["anchor"] == journal["anchor"]
-        and funding["method"] == "current_period"
+        and funding["method"] == ("conditional_current_period" if conditional else "current_period")
         and s.dg(calendar["events"]) == s.dg(times)
         and s.stamp(funding["previous"])
         and earlier

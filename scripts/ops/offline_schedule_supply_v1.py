@@ -9,6 +9,7 @@ from pathlib import Path
 from scripts.ops import offline_schedule_market_v1 as market
 from scripts.ops import offline_schedule_study_v1 as study
 from scripts.ops import offline_schedule_supervision_v1 as watch
+from scripts.ops import offline_schedule_funding_v2 as funding
 
 s, h, signals, custody = watch.s, watch.h, watch.signals, watch.custody
 handoff, cycle = market.handoff, signals.cycle
@@ -344,7 +345,7 @@ def _context(root, veto, sources=None):
     return receive
 
 
-def advance(root, *, trusted, veto, approval, event=None, occupied_elsewhere=None):
+def advance(root, *, trusted, veto, approval, event=None, occupied_elsewhere=None, programme=None):
     """A single autonomous poll or a bounded series driven by an external wake event."""
     h.attribution._offline()
     signals._layout(root)
@@ -363,6 +364,9 @@ def advance(root, *, trusted, veto, approval, event=None, occupied_elsewhere=Non
     )
     series = manifest["series"]
     stop = _stop(root, veto)
+    if funding.conditional(manifest):
+        _check(event is None, "FUNDING_POLL")
+        funding.audit(programme, manifest, stop, final=False)
     calendar = _Calendar(source, series, manifest["first"], stop)
     inbox = signals.SignalIntake(
         root / "copy", calendar.attest, calendar.lookup, stop, occupied_elsewhere=occupied_elsewhere

@@ -132,7 +132,13 @@ def validate(rule, native, window, earliest, deadline):
     cal = rule["calendar"]
     events = cal["events"]
     check(
-        set(cal) == {"events", "source", "known"}
+        (
+            set(cal) == {"events", "source", "known"}
+            or (
+                set(cal) == {"events", "source", "known", "policy", "pair"}
+                and type(cal["policy"]) is dict
+            )
+        )
         and s.pin(cal["source"])
         and ctx._at(cal["known"]) <= prep.clock()
         and isinstance(events, list)
