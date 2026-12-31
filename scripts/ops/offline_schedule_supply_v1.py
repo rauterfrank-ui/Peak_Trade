@@ -33,7 +33,8 @@ class _Calendar:
             start <= d["frozen_ns"]
             and seed["known_ns"] <= d["frozen_ns"]
             and s.dg(d) == s.dg(s._terms(d["frozen_ns"], **terms))
-            and all(seed["choice"][k] == d[k] for k in ("native", "instrument")),
+            and all(seed["choice"][k] == d[k] for k in ("native", "instrument"))
+            and seed["choice"].get("xperp") == d.get("xperp"),
             "SUPPLY_DESIGN",
         )
         term = s.dg([self.series["sha256"], seed, design["sha256"]])
@@ -237,6 +238,9 @@ def prepare(root, proposal, *, trusted, veto, originals=None):
         _check(item == market.read_first(capture, revision, known / NS), "SUPPLY_CHANGED")
         first[key] = dict(choice=item, known_ns=known, source=str(capture))
         day.update(instrument=item["instrument"], native=item["native"])
+        if "xperp" in item:
+            day["xperp"] = item["xperp"]
+            watch.research._terms(plan["windows"][key], dict(day, open_ns=int(key)))
     list(signals.planning._windows(series))
     if sources is not None:
         bound = study.bind(root, plan["study"], plan["windows"], series, first)

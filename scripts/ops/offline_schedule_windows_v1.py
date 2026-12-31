@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_research_v1 as research
 from scripts.ops import scheduled_research_market_data_v1 as market
 
@@ -97,7 +98,7 @@ def _plans(work, judge, *, publish):
             and mandate["slot"] == d["slot"]
             and mandate["roles"] == judge.cohort["bundle"]["sha256"]
             and row["native"] == d["native"]
-            and row["underlying"] == d["native"].removesuffix("-SWAP")
+            and row["underlying"] == products.slot(d["native"]).index_id
             and row["count"] == 360
             and h._utc(row["registered"]) <= h._now()
             and row["first_close"] == mandate["first_close" if phase == "A" else "second_close"]

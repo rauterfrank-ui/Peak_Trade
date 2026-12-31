@@ -13,6 +13,7 @@ import tempfile
 
 import pandas as pd
 
+from src.experiments import scheduled_contract_v1 as products
 from src.experiments import scheduled_core_learning_v1 as core
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
@@ -27,6 +28,12 @@ def _clock():
 def _plan(chain, trial, binding, stamp, *, registered, first_close, tolerance, underlying):
     from src.experiments.scheduled_research_decision_v1 import AWAITING, trial_decision
 
+    if "_UM_XPERP-" in binding["native"]:
+        product = products.slot(binding["native"])
+        _require(
+            product.instrument_id == binding["instrument"] and underlying == product.index_id,
+            "SHADOW_PRODUCT",
+        )
     question = trial["shadow_question"]
     first = _utc(first_close)
     observed = trial["holdout"]
@@ -119,6 +126,9 @@ def _minute(plan, close, row):
     )
     ms = (close - MINUTE).value // 1000000
     selected = {}
+    dated = "_UM_XPERP-" in plan["native"]
+    if dated:
+        _require(plan["underlying"] == products.slot(plan["native"]).index_id, "SHADOW_PRODUCT")
     for role, reply in row["responses"].items():
         inst = plan["underlying"] if role == "index" else plan["native"]
         raw = json.loads(reply["body"])
@@ -132,7 +142,10 @@ def _minute(plan, close, row):
         if role == "funding":
             items = raw["data"]
             _require(
-                all(x["instId"] == inst for x in items)
+                all(
+                    x["instId"] == inst and (not dated or x.get("instType") == "FUTURES")
+                    for x in items
+                )
                 and len({int(x["fundingTime"]) for x in items}) == len(items),
                 "SHADOW_FUNDING",
             )

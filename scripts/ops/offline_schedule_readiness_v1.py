@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_supply_v1 as supply
 from scripts.ops import scheduled_learning_research_v1 as learning
 from scripts.ops import offline_schedule_closure_v1 as closure
@@ -109,10 +110,11 @@ def preview(root: Path, proposal, *, trusted, revision):
     spare = prefix - max(shadow, due + s.journal.DURATION * NS)
     schedules = {}
     for native, rule in options.items():
-        base, quote, kind = native.split("-")
-        check(base and kind == "SWAP", "PREVIEW_CONTRACT")
-        instrument = f"okx_eea:linear_perpetual:{base}:{quote}:{quote}:{native.lower()}"
-        choice = dict(series["days"][0], native=native, instrument=instrument)
+        product = products.slot(native)
+        choice = dict(series["days"][0], native=native, instrument=product.instrument_id)
+        if product.instrument_type == "FUTURES":
+            products.verify(product, rule.get("xperp"), date, second + 360 * s.MIN)
+            choice["xperp"] = rule["xperp"]
         [(start, d)] = signals.planning._windows(dict(series, days=[choice]))
         schedules[native] = _option(native, rule, spec, deadline)
     now = watch._now()
@@ -416,7 +418,7 @@ def _measured(supervisor, series, copy_pin, report_pin):
         plan = read(base, "candidate-shadow/plan.json")
         check(
             plan["native"] == row["native"]
-            and plan["underlying"] == row["native"].removesuffix("-SWAP")
+            and plan["underlying"] == products.slot(row["native"]).index_id
             and plan["first_close"] == mandate["first_close" if phase == "A" else "second_close"]
             and h._utc(plan["registered"]) < h._utc(plan["first_close"]) - h.MINUTE
             and plan["count"] == 360
@@ -530,6 +532,7 @@ def _open(root, preview_packet, preview_pin, trusted, veto):
                     proposal["series"]["days"][0],
                     native=choice["native"],
                     instrument=choice["instrument"],
+                    **({"xperp": choice["xperp"]} if "xperp" in choice else {}),
                 )
             ],
         )
@@ -544,6 +547,7 @@ def _open(root, preview_packet, preview_pin, trusted, veto):
         and calendar["opening_ns"] == expected["lock_before_ns"]
         and calendar["deadline_ns"] == expected["observation_before_ns"]
         and calendar["window"]["native"] == native
+        and calendar["window"].get("xperp") == choice.get("xperp")
         and calendar["instrument"] == day["instrument"],
         "COLD_FIRST",
     )

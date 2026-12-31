@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_external_v1 as external
 from scripts.ops import offline_schedule_observer_v1 as observer
 from scripts.ops import offline_schedule_preparation_v1 as preparation
@@ -118,7 +119,16 @@ def bind(root, spec, windows, series=None, first_choices=None):
         last = final
         if series is not None:
             [(_, day)] = research.planning._selected(series, int(opening))
-            days[ctx._iso(boundary)] = dict(native=day["native"], **period)
+            window = dict(native=day["native"], **period)
+            if "xperp" in day:
+                _check(
+                    "qualification" in spec
+                    and all(ids[k] == v for k, v in external.ORIGINS.items()),
+                    "STUDY_XPERP_SOURCES",
+                )
+                window["xperp"] = day["xperp"]
+                external._grid(window)
+            days[ctx._iso(boundary)] = window
     result = dict(paths=paths, channels=ids, days=days)
     if "journal" in spec:
         result["journal"] = trace.calendar(spec, windows, ids, days, series, first_choices)
@@ -293,8 +303,7 @@ class _Feeds:
 def _measure(lock, bars):
     engine = json.loads(s.CONFIG.read_bytes())["engine"]
     symbol = lock["design"]["native"]
-    base, quote, _ = symbol.split("-")
-    instrument = f"okx_eea:linear_perpetual:{base}:{quote}:{quote}:{symbol.lower()}"
+    instrument = products.slot(symbol).instrument_id
     args = ctx.forward_args(lock, bars, engine, instrument)
     review = ctx.review
     identity = review.plan._identity(args)

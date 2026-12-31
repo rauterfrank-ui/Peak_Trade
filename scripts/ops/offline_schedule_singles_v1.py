@@ -8,6 +8,7 @@ import platform
 
 import pandas as pd
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_preparation_v1 as prep
 from src.learning import stunde_null_research_plan_v1 as plan
 from src.strategies.registry import get_strategy_spec
@@ -85,6 +86,7 @@ def validate(rule, native, window, earliest, deadline):
         == set(
             "profile members thresholds minimum stress_bps stress_size calendar hypothesis seed phases stride count".split()
         )
+        | ({"xperp"} if products.slot(native).instrument_type == "FUTURES" else set())
         and s.pin(rule["hypothesis"])
         and s.stamp(rule["seed"])
         and s.stamp(rule["minimum"])
@@ -109,13 +111,23 @@ def validate(rule, native, window, earliest, deadline):
         and all(type(k) is str and k.isidentifier() and k != "all" for k in keys)
         and set(keys) == set(p["instruments"]) == set(p["allocation"]) == set(rule["members"])
         and set(p["instruments"].values()) == {native}
-        and p["currency"] == native.split("-")[1] in ("USDT", "USD")
+        and p["currency"] == products.slot(native).settlement_currency in ("USDT", "USD")
         and all(s.pin(p[k]) for k in ("pool", "risk_policy", "slippage_model", "funding_model"))
         and all(sync.number(x) > 0 for x in p["allocation"].values())
         and 0 < sync.number(p["loss_limit"]) <= sum(map(sync.number, p["allocation"].values())),
         "SINGLE_PROFILE",
     )
     contract = sync._contracts(p)[native]
+    if "xperp" in rule:
+        venue = rule["xperp"]
+        products.verify(
+            products.slot(native), venue, ctx._at(window["start"]), ctx._at(window["end"])
+        )
+        check_units(contract, venue["tickSz"], venue["minSz"], venue["lotSz"], "SINGLE_UNITS")
+        check(
+            Decimal(venue["ctVal"]) * Decimal(venue["ctMult"]) == contract.contract_size,
+            "SINGLE_SIZE",
+        )
     sync.learning._canonicalize_policy(sync.learning.PortfolioPolicyV1(**p["policy"]))
     cal = rule["calendar"]
     events = cal["events"]
@@ -154,6 +166,11 @@ def validate(rule, native, window, earliest, deadline):
                 "SINGLE_SPLIT",
             )
             previous = block[-1] + 180
+    if "xperp" in rule:
+        check(
+            int(rule["xperp"]["listTime"]) <= (next(schedule(rule))[-1] - 6000) * 1000,
+            "SINGLE_LISTING",
+        )
     check(len(implementations) == 2, "SINGLE_DUPLICATE")
     check(previous < deadline, "SINGLE_LATE")
     phases = rule["phases"]
@@ -209,6 +226,7 @@ def check_selection(seed, rule):
     ]
     check(len(matches) == 1, "SINGLE_CHOICE")
     venue = matches[0]
+    check(choice.get("xperp") == rule.get("xperp"), "SINGLE_PRODUCT")
     contract = sync._contracts(rule["profile"])[choice["native"]]
     check_units(contract, venue.tick_size, venue.minimum_order_size, venue.lot_size, "SINGLE_UNITS")
 

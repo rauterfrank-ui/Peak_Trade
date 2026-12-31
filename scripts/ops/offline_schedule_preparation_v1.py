@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_schedule_market_v1 as market
 from scripts.ops import offline_schedule_provenance_v1 as trace
 from scripts.ops import offline_schedule_regimes_v1 as regimes
@@ -54,14 +55,13 @@ def bind(result, policy, series, first):
     for day in journal["calendar"].values():
         choice = first[day["day"]]["choice"]
         native = day["window"]["native"]
-        base, quote, kind = native.split("-")
+        product = products.slot(native)
         check(
-            kind == "SWAP"
+            choice.get("xperp") == day["window"].get("xperp")
             and choice["lane"] == "LANE_3"
             and choice["authority"] == "NONE"
             and choice["revision"] == series["revision"]
-            and day["instrument"]
-            == f"okx_eea:linear_perpetual:{base}:{quote}:{quote}:{native.lower()}"
+            and day["instrument"] == product.instrument_id
             and ctx._at(policy["calibration"]["known"]) < day["preparation_ns"],
             "PREFIX_SELECTION",
         )
@@ -90,9 +90,10 @@ def bind(result, policy, series, first):
 
 
 def _requests(native, close, count):
-    swap = dict(instType="SWAP", instId=native)
+    product = products.slot(native)
+    typed = dict(instType=product.instrument_type, instId=native)
     one = dict(instId=native)
-    yield "venue", "/api/v5/public/instruments", swap
+    yield "venue", "/api/v5/public/instruments", typed
     for role, limit in (("marks", "61"), ("candles", "100")):
         path = (
             "/api/v5/market/history-mark-price-candles"
@@ -103,11 +104,11 @@ def _requests(native, close, count):
     yield "settled", "/api/v5/public/funding-rate-history", dict(**one, limit="1")
     yield "funding", "/api/v5/public/funding-rate", one
     yield "ticker", "/api/v5/market/ticker", one
-    yield "oi", "/api/v5/public/open-interest", swap
+    yield "oi", "/api/v5/public/open-interest", typed
     for _ in range(count):
         yield "book", "/api/v5/market/books", dict(**one, sz="50")
-        yield "index", "/api/v5/market/index-tickers", dict(instId=native.removesuffix("-SWAP"))
-        yield "mark", "/api/v5/public/mark-price", swap
+        yield "index", "/api/v5/market/index-tickers", dict(instId=product.index_id)
+        yield "mark", "/api/v5/public/mark-price", typed
 
 
 def _capture(case, policy, guard):
@@ -156,6 +157,7 @@ def _capture(case, policy, guard):
 def _inputs(case, policy, raw, cutoff):
     day = case["day"]
     native = day["window"]["native"]
+    product = products.slot(native)
     start = raw["start"]
     close = start // s.MIN * s.MIN
     check(
@@ -192,20 +194,30 @@ def _inputs(case, policy, raw, cutoff):
             )
             if role == "marks":
                 data["history_received"] = last
+            else:
+                products.check_volume(day["window"].get("xperp"), rows)
             continue
         [row] = rows
         if role != "book":
             check(
-                row["instId"] == query["instId"] and (role == "index" or row["instType"] == "SWAP"),
+                row["instId"] == query["instId"]
+                and (role == "index" or row["instType"] == product.instrument_type),
                 "PREFIX_NATIVE",
             )
         if role == "venue":
+            products.verify(
+                product,
+                day["window"].get("xperp"),
+                close - 100 * s.MIN,
+                day["opening_ns"],
+                observed=row,
+            )
             check(
                 row["state"] == "live"
                 and row["ctType"] == "linear"
-                and row["uly"] == native[:-5]
-                and row["ctValCcy"] == native.split("-")[0]
-                and row["settleCcy"] == native.split("-")[1]
+                and row["uly"] == product.index_id
+                and row["ctValCcy"] == product.base_currency
+                and row["settleCcy"] == product.settlement_currency
                 and int(row["listTime"]) * MS <= close - 100 * s.MIN,
                 "PREFIX_VENUE",
             )
@@ -433,7 +445,9 @@ def _forecast(case, policy, data, frames, guard, saved):
                     session=session,
                     config=policy["config"],
                     confirmation_epochs=config.canonical_confirmation_epochs_v1(),
-                    target=dict(**day["window"], source=trace.public.ORIGINS["reference"]),
+                    target=dict(
+                        products.grid(day["window"]), source=trace.public.ORIGINS["reference"]
+                    ),
                     decisions=decisions,
                     direction=side,
                 )

@@ -7,6 +7,7 @@ from hashlib import sha256
 import math
 import json
 
+from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_candidate_shadow_v1 as original
 from scripts.ops import offline_schedule_closure_v1 as closure
 from scripts.ops import scheduled_learning_research_v1 as research
@@ -33,6 +34,10 @@ def _terms(terms, day):
     config = json.loads(s.CONFIG.read_bytes())
     reference = config["engine"]["economic_evaluation_v1"]["strategy_params"]
     fast, tolerance = terms["extra_fast"], terms["tolerance"]
+    if "native" in day:
+        products.verify(
+            products.slot(day["native"]), day.get("xperp"), day["open_ns"], second + 360 * s.MIN
+        )
     _check(
         first % s.MIN == second % s.MIN == 0
         and day["open_ns"] + s.DAY + s.master.CRON * cycle.NS < first - s.MIN
@@ -211,6 +216,7 @@ def _parent(back, bound, d):
         result=back["realization"]["sha256"],
         primary=facts["experiment"],
         native=d["native"],
+        **({"xperp": d["xperp"]} if "xperp" in d else {}),
         roles=[v["body"] for v in bundle["views"]],
         case=bundle["shared"]["sha256"],
         previous_end=context._iso(d["end_ns"]),

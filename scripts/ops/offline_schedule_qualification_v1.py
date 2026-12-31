@@ -122,11 +122,16 @@ def _calibration(spec, report, options, known):
             samples = study[group]
             check(len(samples) >= report["minimum"], "QUAL_COVERAGE")
             for sample in samples:
+                check(
+                    sample["case"]["day"]["window"].get("xperp") == options[native].get("xperp"),
+                    "QUAL_PRODUCT",
+                )
                 lower = _sample(sample, native, policy, lower, upper) + 1
 
 
 def _option(native, rule, journal, option, originals, risk, known):
     funding, calendar = originals["funding"], originals["calendar"]
+    check(originals.get("xperp") == rule.get("xperp"), "QUAL_PRODUCT")
     cal = rule["calendar"]
     opening = ctx._at(journal["anchor"])
     times = cal["events"]
