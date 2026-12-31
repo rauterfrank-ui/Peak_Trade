@@ -3462,5 +3462,6 @@
   "increment_reason_learning_stunde_null_schedule_qualification_v1": "Check independently retained calendars, earlier calibration samples, research terms and protected source transition for every proposed offline day. No authorization or activation.",
   "increment_reason_learning_stunde_null_xperp_v1": "Bind dated public X-Perp terms to the initial selection, admission, measurement, portfolio and both offline readbacks. No runtime authorization.",
   "increment_reason_learning_stunde_null_funding_v2": "Bind all three 08c funding anchors to the original instrument, independent public observations and checked offline readbacks. No runtime authorization.",
-  "increment_reason_learning_stunde_null_source_freshness_v1": "Bind source-specific age and progress, bounded retries and replay of the original public observations in private offline studies. No runtime authorization."
+  "increment_reason_learning_stunde_null_source_freshness_v1": "Bind source-specific age and progress, bounded retries and replay of the original public observations in private offline studies. No runtime authorization.",
+  "increment_reason_learning_stunde_null_source_intervals_v1": "Bind retry intervals to each offline research source and its purpose during acquisition and independent replay. Preserve scalar profiles and existing deadlines. No runtime authorization."
 }

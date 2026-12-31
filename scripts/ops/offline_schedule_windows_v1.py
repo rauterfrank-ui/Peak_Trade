@@ -50,6 +50,7 @@ def _pending(role, text, close, native, anchor):
 def _verify_pages(row, limits, anchor):
     if limits is None:
         return
+    intervals = fresh.retry_intervals(limits)
     close = h._utc(row["close"]).value
     last = h._utc(row["requested"]).value
     responses = row["responses"]
@@ -64,7 +65,7 @@ def _verify_pages(row, limits, anchor):
                 set(item) == {"sent", "received", "body"}
                 and s.stamp(item["sent"])
                 and s.stamp(item["received"])
-                and last + (limits["retry_ns"] if i else 0)
+                and last + (intervals["window_" + role] if i else 0)
                 <= item["sent"]
                 <= item["received"]
                 < close + fresh.MIN,
@@ -92,6 +93,7 @@ def _public(veto, limits=None, anchors=(), judge=None):
         begin = h._utc(close).value
         anchor = begin in anchors
         if limits is not None:
+            intervals = fresh.retry_intervals(limits)
             s._guard(veto)
             _check(begin <= h._now().value < begin + fresh.MIN, "WINDOW_RETRY_CLOCK")
             _claim(judge, native, begin, limits)
@@ -121,7 +123,9 @@ def _public(veto, limits=None, anchors=(), judge=None):
                 if not pending:
                     return body
                 _check(len(attempts) < limits["attempts"], "WINDOW_EXHAUSTED")
-                fresh.pause(received + limits["retry_ns"], stop, lambda: s._guard(veto), now)
+                fresh.pause(
+                    received + intervals["window_" + role], stop, lambda: s._guard(veto), now
+                )
 
         pages = cycle.minute_reader(read, veto)(native=native, underlying=underlying, close=close)
         for k, attempts in trail.items():

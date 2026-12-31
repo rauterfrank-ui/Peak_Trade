@@ -49,6 +49,23 @@ def limits():
     )
 
 
+def split_limits():
+    # Deliberately distinct values, including sources that share an endpoint.
+    return dict(
+        limits(), retry_ns={k: i * 25 * p.MS for i, k in enumerate(sorted(fresh.RETRY_SOURCES), 1)}
+    )
+
+
+@pytest.fixture(params=["scalar", "table"])
+def retry_rule(request):
+    return split_limits() if request.param == "table" else limits()
+
+
+def expected_delay(rule, key):
+    value = rule["retry_ns"]
+    return value[key] if isinstance(value, dict) else value
+
+
 @pytest.fixture
 def sample(monkeypatch):
     context, policy, raw = base.sample(monkeypatch)
@@ -98,8 +115,9 @@ def edit_once(monkeypatch, role, number, edit):
         ("book", 2),
     ],
 )
-def test_retry_one_page_and_replay(sample, monkeypatch, role, number):
+def test_retry_one_page_and_replay(sample, monkeypatch, role, number, retry_rule):
     c, policy, now = sample
+    policy["freshness"] = retry_rule
 
     def lag(row):
         if role in ("candles", "marks"):
@@ -117,7 +135,11 @@ def test_retry_one_page_and_replay(sample, monkeypatch, role, number):
     [attempt] = raw["rejected"]
     assert attempt["page"]["role"] == role
     assert len(seen) == (6 if number == 2 else 2) and len(raw["pages"]) == 22
-    assert seen[number] - seen[number - 1] >= policy["freshness"]["retry_ns"]
+    assert seen[number] - attempt["page"]["received"] == expected_delay(retry_rule, role)
+    early = deepcopy(raw)
+    early["pages"][attempt["position"]]["sent"] -= 1
+    with pytest.raises(ValueError, match="FRESH_PAGE"):
+        p._inputs(c, policy, early, now[0])
     monkeypatch.setattr(p, "_page", lambda *a: pytest.fail("reacquired"))
     p._inputs(c, policy, raw, now[0])
     tampered = deepcopy(raw)
@@ -204,15 +226,15 @@ def test_hard_stops(sample, monkeypatch, fault):
     assert len(calls) == (3 if fault == "exhaust" else 1)
 
 
-def test_close_retry_and_ledger(monkeypatch, tmp_path):
+def test_close_retry_and_ledger(monkeypatch, tmp_path, retry_rule):
     receiver, learning = tmp_path.resolve() / "receiver", tmp_path.resolve() / "learning"
     receiver.mkdir()
     learning.mkdir()
     with windows.s.offline_copy(receiver, learning):
-        _close_retry(monkeypatch, learning, receiver)
+        _close_retry(monkeypatch, learning, receiver, retry_rule)
 
 
-def _close_retry(monkeypatch, learning, receiver):
+def _close_retry(monkeypatch, learning, receiver, rule):
     start = 1893456060 * N
     now = [start]
     monkeypatch.setattr(windows.h, "_now", lambda: pd.Timestamp(now[0], unit="ns", tz="UTC"))
@@ -230,7 +252,7 @@ def _close_retry(monkeypatch, learning, receiver):
             )
         else:
             row = [str(stamp)] + ["1"] * (8 if k == "ohlcv" else 5)
-            if len(seen) == 1:
+            if seen.count(k) == 1:
                 row[-1] = "0"
         return json.dumps(dict(code="0", data=[row])).encode(), None
 
@@ -241,30 +263,37 @@ def _close_retry(monkeypatch, learning, receiver):
             review=SimpleNamespace(vault=root),
             _save=lambda name, data: windows.s.publish_v1(root / name, data),
         )
-        return windows._public(lambda: False, limits(), [start], judge)
+        return windows._public(lambda: False, rule, [start], judge)
 
     invoke = reader(learning)
     t = p.ctx._iso(start)
     pages = invoke(native="ADA-USDT-SWAP", underlying="ADA-USDT", close=t)
-    assert seen == ["ohlcv", "ohlcv", "mark", "index", "funding", "funding"]
+    assert seen == ["ohlcv", "ohlcv", "mark", "mark", "index", "index", "funding", "funding"]
     row = dict(close=t, requested=t, received=p.ctx._iso(now[0]), responses=pages)
-    windows._verify_pages(row, limits(), True)
+    windows._verify_pages(row, rule, True)
+    for role, reply in pages.items():
+        first, second = reply["attempts"]
+        assert second["sent"] - first["received"] == expected_delay(rule, "window_" + role)
+        early = deepcopy(row)
+        early["responses"][role]["attempts"][1]["sent"] -= 1
+        with pytest.raises(ValueError, match="WINDOW_RECEIPT"):
+            windows._verify_pages(early, rule, True)
     pages["ohlcv"]["attempts"][0]["body"] = pages["ohlcv"]["body"]
     with pytest.raises(ValueError, match="WINDOW_FIRST"):
-        windows._verify_pages(row, limits(), True)
+        windows._verify_pages(row, rule, True)
     seen.clear()
     with pytest.raises(ValueError, match="WINDOW_INTERRUPTED"):
         reader(learning)(native="ADA-USDT-SWAP", underlying="ADA-USDT", close=t)
     assert not seen
     invoke = reader(receiver)
-    now[0] = start + M - limits()["retry_ns"]
+    now[0] = start + M - expected_delay(rule, "window_ohlcv")
     with pytest.raises(ValueError, match="DEADLINE"):
         invoke(native="ADA-USDT-SWAP", underlying="ADA-USDT", close=t)
     assert seen == ["ohlcv"]
 
 
 @pytest.mark.parametrize("history", [False, True])
-def test_anchor_replay(history, monkeypatch):
+def test_anchor_replay(history, monkeypatch, retry_rule):
     native = "ADA-USDT-SWAP"
     anchor = 1893456060 * N
     now = [anchor + N if history else anchor - 10 * N]
@@ -288,25 +317,34 @@ def test_anchor_replay(history, monkeypatch):
     monkeypatch.setattr(funding, "_capture", capture)
     monkeypatch.setattr(fresh.time, "sleep", lambda s: now.__setitem__(0, now[0] + int(s * N)))
     page = funding._fresh_page(
-        query, lambda: None, lambda: now[0], stop, limits(), N, history, anchor, lambda: None
+        query, lambda: None, lambda: now[0], stop, retry_rule, N, history, anchor, lambda: None
     )
     assert len(seen) == 2
+    assert seen[1] - seen[0] == expected_delay(
+        retry_rule, "anchor_settled" if history else "anchor_current"
+    )
+    early = deepcopy(page)
+    early["sent_ns"] -= 1
+    with pytest.raises(ValueError, match="ATTEMPT_CLOCK"):
+        funding._verify_attempts(
+            early, native, history, retry_rule, stop, N, expected=anchor, start=start, anchor=True
+        )
     funding._verify_attempts(
-        page, native, history, limits(), stop, N, expected=anchor, start=start, anchor=True
+        page, native, history, retry_rule, stop, N, expected=anchor, start=start, anchor=True
     )
     page["rejected"][0]["sent_ns"] = start - 1
     with pytest.raises(ValueError, match="ATTEMPT_CLOCK"):
         funding._verify_attempts(
-            page, native, history, limits(), stop, N, expected=anchor, start=start, anchor=True
+            page, native, history, retry_rule, stop, N, expected=anchor, start=start, anchor=True
         )
 
 
-def test_bound_programme_to_independent_reader(provision, monkeypatch):
+def test_bound_programme_to_independent_reader(provision, monkeypatch, retry_rule):
     configure = obs.configure
 
     def apply(plan):
         configure(plan)
-        plan["preparation"]["freshness"] = limits()
+        plan["preparation"]["freshness"] = retry_rule
 
     monkeypatch.setattr(obs, "configure", apply)
     _, lock, _, packet, pin, _, _ = obs._observed(provision, monkeypatch)
@@ -315,12 +353,12 @@ def test_bound_programme_to_independent_reader(provision, monkeypatch):
 
 
 @pytest.fixture
-def prepared_calendar_profile(monkeypatch):
+def prepared_calendar_profile(monkeypatch, retry_rule):
     make = fake.q.prepare
     original = fake.sample
 
     def qualify(t, proposal, mp):
-        proposal["study"]["preparation"]["freshness"] = limits()
+        proposal["study"]["preparation"]["freshness"] = retry_rule
         return make(t, proposal, mp)
 
     def inputs(*args):
@@ -330,9 +368,11 @@ def prepared_calendar_profile(monkeypatch):
     monkeypatch.setattr(fake, "sample", inputs)
 
 
-def test_four_eyes_all_anchors(prepared_calendar_profile, prepared_calendar, monkeypatch):
+def test_four_eyes_all_anchors(
+    prepared_calendar_profile, prepared_calendar, monkeypatch, retry_rule
+):
     t = fake.live_case.__wrapped__(prepared_calendar, monkeypatch)
-    assert t.manifest["study"]["preparation"]["freshness"] == limits()
+    assert t.manifest["study"]["preparation"]["freshness"] == retry_rule
     fake.test_all_anchors_and_cold(t)
 
 
@@ -370,8 +410,9 @@ def test_price_owner_stays_stricter(sample, monkeypatch, role):
     p._inputs(c, policy, raw, now[0])
 
 
-def test_settlement_behind_same_contract(sample, monkeypatch):
+def test_settlement_behind_same_contract(sample, monkeypatch, retry_rule):
     c, policy, now = sample
+    policy["freshness"] = retry_rule
     c["point"] = "exit"
     old = fresh.prior_funding(p._capture(c, policy, lambda: None))
     seen = edit_once(
@@ -382,6 +423,7 @@ def test_settlement_behind_same_contract(sample, monkeypatch):
     )
     raw = p._capture(c, policy, lambda: None, previous=old)
     assert len(seen) == 2 and len(raw["rejected"]) == 1
+    assert seen[1] - raw["rejected"][0]["page"]["received"] == expected_delay(retry_rule, "settled")
     p._inputs(c, policy, raw, now[0])
 
 
@@ -401,7 +443,9 @@ def test_anchor_exhaustion_cannot_restart(
     assert len(t.calls) == 3
 
 
-def test_snapshot_cutoff_and_cold_replay(prepared_calendar_profile, prepared_calendar, monkeypatch):
+def test_snapshot_cutoff_and_cold_replay(
+    prepared_calendar_profile, prepared_calendar, monkeypatch, retry_rule
+):
     packet, source = fake.template(prepared_calendar)
     [pair] = source["body"]["pages"].values()
     now = [fake.host.now() - 2 * N]
@@ -434,13 +478,73 @@ def test_snapshot_cutoff_and_cold_replay(prepared_calendar_profile, prepared_cal
         limiter=SimpleNamespace(wait=lambda: waits.append(now[0])),
     )
     assert reads == ["current", "current", "previous", "previous"] and len(waits) == 4
+    assert waits[1] - waits[0] == expected_delay(retry_rule, "calendar_current")
+    assert waits[2] == waits[1]
+    assert waits[3] - waits[2] == expected_delay(retry_rule, "calendar_previous")
     with pytest.raises(ValueError, match="FUNDING_POLICY"):
         fake.compile_one(packet, result)
     now[0] = p.ctx._at(packet["body"]["policy"]["known"])
     fake.compile_one(packet, result)
+    for k in ("current", "previous"):
+        early = deepcopy(result["body"])
+        [pair] = early["pages"].values()
+        pair[k]["sent_ns"] -= 1
+        with pytest.raises(ValueError, match="ATTEMPT_CLOCK"):
+            fake.compile_one(packet, p.s.sealed(early))
     data = result["body"]
     [pages] = data["pages"].values()
     pages["current"]["rejected"][0]["sent_ns"] = pages["current"]["received_ns"]
     with pytest.raises(ValueError, match="ATTEMPT_CLOCK"):
         fake.compile_one(packet, p.s.sealed(data))
     assert len(reads) == 4
+
+
+@pytest.mark.parametrize("value", [True, False, 0, -1, M, M + 1, 0.5, "1000", None, {}, []])
+def test_bad_value_in_unused_source_rejected_before_get(sample, monkeypatch, value):
+    c, policy, _ = sample
+    policy["freshness"] = split_limits()
+    policy["freshness"]["retry_ns"]["window_mark"] = value
+    monkeypatch.setattr(p, "_page", lambda *a: pytest.fail("unexpected request"))
+    with pytest.raises(ValueError, match="FRESH_RETRY"):
+        p._capture(c, policy, lambda: None)
+
+
+@pytest.mark.parametrize("source", sorted(fresh.RETRY_SOURCES))
+def test_no_implicit_retry_source(sample, source):
+    _, policy, _ = sample
+    policy["freshness"] = split_limits()
+    table = policy["freshness"]["retry_ns"]
+    table.pop(source)
+    with pytest.raises(ValueError, match="FRESH_RETRY_SOURCES"):
+        fresh.validate(policy)
+    table["venue"] = N
+    with pytest.raises(ValueError, match="FRESH_RETRY_SOURCES"):
+        fresh.validate(policy)
+
+
+def test_duration_domain_and_no_rewrite(sample):
+    _, policy, _ = sample
+    policy["freshness"] = split_limits()
+    policy["freshness"]["retry_ns"].update(oi=1, marks=M - 1)
+    original = deepcopy(policy)
+    intervals = fresh.validate(policy)
+    assert intervals == original["freshness"]["retry_ns"]
+    intervals["oi"] = 0
+    assert policy == original
+    policy["freshness"] = limits()
+    digest = p.s.dg(policy)
+    assert set(fresh.validate(policy).values()) == {N // 4}
+    assert p.s.dg(policy) == digest
+
+
+def test_book_spacing_may_dominate_and_other_expiry_may_veto(sample):
+    c, policy, now = sample
+    rule = policy["freshness"] = split_limits()
+    state = fresh.Capture(c, policy, now[0])
+    state.book_sent = now[0]
+    state.count = 1
+    assert state.earliest("book") == now[0] + policy["spacing_ns"]
+    assert state.earliest("index") == now[0] + rule["retry_ns"]["index"]
+    state.stop = state.earliest("index")
+    with pytest.raises(ValueError, match="FRESH_DEADLINE"):
+        fresh.pause(state.earliest("index"), state.deadline("index"), lambda: None, p.clock)

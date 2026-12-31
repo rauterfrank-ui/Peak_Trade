@@ -421,9 +421,18 @@ def _pending(page, native, history, at, age, expected, earliest):
     return row["event_ns"] < earliest or at - row["event_ns"] > age
 
 
+def _retry_ns(limits, *, history, snapshot):
+    if snapshot:
+        source = "calendar_previous" if history else "calendar_current"
+    else:
+        source = "anchor_settled" if history else "anchor_current"
+    return prep.fresh.retry_intervals(limits)[source]
+
+
 def _fresh_page(
     query, guard, now, stop, limits, age, history, expected, wait, *, snapshot=False, earliest=0
 ):
+    delay = _retry_ns(limits, history=history, snapshot=snapshot)
     rejected = []
     while True:
         guard()
@@ -445,12 +454,13 @@ def _fresh_page(
             return dict(page, rejected=rejected)
         rejected.append(page)
         check(len(rejected) < limits["attempts"], "FUNDING_EXHAUSTED")
-        prep.fresh.pause(page["received_ns"] + limits["retry_ns"], stop, guard, now)
+        prep.fresh.pause(page["received_ns"] + delay, stop, guard, now)
 
 
 def _verify_attempts(
     page, native, history, limits, stop, age, *, expected=None, start=0, earliest=0, anchor=False
 ):
+    delay = _retry_ns(limits, history=history, snapshot=not anchor)
     skipped = page["rejected"]
     check(type(skipped) is list and len(skipped) < limits["attempts"], "FUNDING_ATTEMPTS")
     after = start
@@ -471,7 +481,7 @@ def _verify_attempts(
         check(
             _pending(part, native, history, at, age, expected, earliest) != final, "FUNDING_FIRST"
         )
-        after = part["received_ns"] + limits["retry_ns"]
+        after = part["received_ns"] + delay
 
 
 def _signed(host, name, case, role, key, parent, sign, guard, now, limits=None, prior=None):
@@ -578,6 +588,7 @@ def advance(host, entry, manifest, role, sign, guard, now):
     p = entry["preview"]["body"]
     key = str(p["open_ns"])
     spec = entry["proposal"]["body"]["study"]
+    prep.fresh.validate(spec["preparation"])
     choice = manifest["first"][key]["choice"]
     native = choice["native"]
     rule = spec["qualification"]["days"][key][native]

@@ -16,11 +16,31 @@ PRICE_NS = PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS * 1_000_000_000
 MIN = 60_000 * MS
 SERIES = {"book", "index", "mark"}
 CURRENT = SERIES | {"ticker", "oi", "funding"}
+# Source names describe the requested observation, never a field of an answer.
+# Venue identity is a hard prerequisite and cannot be retried for freshness.
+RETRY_SOURCES = frozenset(
+    CURRENT
+    | {"settled", "marks", "candles"}
+    | {"window_ohlcv", "window_mark", "window_index", "window_funding"}
+    | {"calendar_current", "calendar_previous", "anchor_current", "anchor_settled"}
+)
 
 
 def require(ok, reason):
     if not ok:
         raise ValueError("S4_SCHEDULE_FRESH_" + reason)
+
+
+def retry_intervals(rule):
+    """Expand legacy scalar only in memory. Never complete a partial table."""
+    require(type(rule) is dict and "retry_ns" in rule, "RETRY")
+    value = rule["retry_ns"]
+    if type(value) is dict:
+        require(value.keys() == RETRY_SOURCES, "RETRY_SOURCES")
+        require(all(stamp(v) and v < MIN for v in value.values()), "RETRY")
+        return value.copy()
+    require(stamp(value) and value < MIN, "RETRY")
+    return dict.fromkeys(RETRY_SOURCES, value)
 
 
 def validate(policy):
@@ -34,12 +54,11 @@ def validate(policy):
         and set(rule["age_ns"]) == CURRENT
         and type(rule["gap_ns"]) is dict
         and set(rule["gap_ns"]) == SERIES
-        and stamp(rule["retry_ns"])
-        and rule["retry_ns"] < MIN
         and stamp(rule["attempts"])
         and rule["attempts"] > 1,
         "POLICY",
     )
+    intervals = retry_intervals(rule)
     for k, age in rule["age_ns"].items():
         require(stamp(age) and (k == "funding" or age <= policy["max_age_ns"]), "AGE")
     for k, gap in rule["gap_ns"].items():
@@ -50,6 +69,7 @@ def validate(policy):
             "GAP",
         )
     require(policy["spacing_ns"] < rule["gap_ns"]["book"], "BOOK")
+    return intervals
 
 
 def age(policy, role):
@@ -117,7 +137,7 @@ class Capture:
     """Same first-usable-page rule at acquisition and replay. No sample restarts."""
 
     def __init__(self, case, policy, start, previous=None):
-        validate(policy)
+        self.intervals = validate(policy)
         self.policy = policy
         self.rule = policy["freshness"]
         self.close = start // MIN * MIN
@@ -145,7 +165,7 @@ class Capture:
         return stop
 
     def earliest(self, role):
-        t = self.last + (self.rule["retry_ns"] if self.count else 0)
+        t = self.last + (self.intervals[role] if self.count else 0)
         if role == "book" and self.book_sent is not None:
             t = max(t, self.book_sent + self.policy["spacing_ns"])
         return t
