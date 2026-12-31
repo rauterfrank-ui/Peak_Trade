@@ -6,6 +6,7 @@ from pathlib import Path
 
 from scripts.ops.autonomy_control_v1 import ressourcen as ledger
 from scripts.ops import offline_schedule_signal_v1 as signals
+from scripts.ops import offline_schedule_archive_v1 as layout
 from src.learning import stunde_null_schedule_v1 as s
 
 check = s._check
@@ -106,9 +107,9 @@ def project(entries, timing, profile):
         spec = entry["draft"]
         options = len(entry["universe"])
         packets = row["estimate"]["packets"]
-        control = entry["constraints"]["minimum"] * options
-        # The table recurs at freeze, in each control and twice in the final result.
-        archive = packets * b["packet"] + (control + 3) * options * b["fit_row"] + b["calibration"]
+        # One table at freeze. Packet includes references, calibration the compact close.
+        tables = 1 if layout.compact(timing) else entry["constraints"]["minimum"] * options + 3
+        archive = packets * b["packet"] + tables * options * b["fit_row"] + b["calibration"]
         work = profile["days"][day]
         add(entry["root"], archive + scratch, future=True)
         add(

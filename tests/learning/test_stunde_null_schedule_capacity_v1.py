@@ -95,7 +95,7 @@ def test_prior_counterexample_and_reserve(lab):
     state = start(names, **limits(p.clock() + 2 * s.DAY))
     est = state["capacity"]
     assert est["instruments"] == 829 and est["packets"] == 2487
-    assert est["logical_pages"] == 2487 * 24 and est["rereads"] == 2487**2
+    assert est["logical_pages"] == 2487 * 24 and est["rereads"] == 2 * 2487
     assert est["control_ns"] - est["freeze_ns"] > 100 * MIN
     assert not history and state["authority"] == "NONE"
 
@@ -285,7 +285,7 @@ def test_disjoint_groups_and_attempt_limits(lab):
     _, start, _, _ = lab
     state = start(minimum=2, attempts=4)
     est = state["capacity"]
-    assert est["packets"] == 12 and est["rereads"] == 144
+    assert est["packets"] == 12 and est["rereads"] == 24
     assert est["lead_ns"] > 300 * MIN and est["control_ns"] > est["freeze_ns"] + 100 * MIN
 
 

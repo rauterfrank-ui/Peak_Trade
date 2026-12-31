@@ -1,5 +1,6 @@
 """Serial reservations for the complete 08c bootstrap. No clock, I/O or selection."""
 
+from scripts.ops import offline_schedule_archive_v1 as archive
 from scripts.ops import offline_schedule_qualification_v1 as q
 
 s, p, check = q.s, q.prep, q.check
@@ -135,6 +136,7 @@ def estimate(plan, now, *, series=None, count=0):
     budget = plan["budget_ns"]
     cursor = max(now, plan["issued_ns"])
     first = freeze = control = previous = None
+    compact = archive.compact(plan)
     attempts = index = rereads = 0
     for stage, size, ready in _waves(plan, series):
         if previous == "retry":
@@ -143,20 +145,25 @@ def estimate(plan, now, *, series=None, count=0):
             cursor = after_history(cursor)
         cursor = max(cursor, ready)
         for _ in range(size):
-            # One before and one after a successful archive step. Account for all
-            # old receipts and the new one. Do not charge a second full wait at wake.
+            # A continuous run confirms the new receipt once. Keep the legacy quote.
             k = count + attempts
             start, stop, index = _slot(cursor, budget, limits["blocked"], index, span_ns)
             if first is None:
                 first = start
             if stage == "control" and control is None:
                 control = start
-            rereads += 2 * k + 1
-            cursor = stop + INTERVAL + overhead + (2 * k + 1) * replay
+            reads = 1 if compact else 2 * k + 1
+            rereads += reads
+            cursor = stop + INTERVAL + overhead + reads * replay
             attempts += 1
         if stage == "train":
             freeze = cursor
         previous = stage
+    if compact and attempts:
+        # Entry verification is already reflected in now. Reserve a cold final sweep
+        # including every receipt retained from before a restart.
+        rereads += count + attempts
+        cursor += (count + attempts) * replay
     pages = 2 + sum(1 for _ in p._requests(plan["universe"][0], 0, plan["design"]["samples"]))
     return dict(
         instruments=len(plan["universe"]),

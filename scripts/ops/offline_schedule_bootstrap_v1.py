@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from scripts.ops import offline_schedule_storage_v1 as storage
+from scripts.ops import offline_schedule_archive_v1 as archive
 from scripts.ops import offline_schedule_capacity_v1 as capacity
 from scripts.ops import offline_schedule_qualification_v1 as q
 
@@ -64,6 +65,7 @@ def _validate(plan, *, historical=False):
         "BOOT_BUDGET",
     )
 
+    archive.compact(plan)
     if historical and "resources" not in plan:
         return
     if "resources" in plan:
@@ -90,6 +92,7 @@ def _plan(
 ):
     return dict(
         schema=VERSION,
+        archive=archive.VERSION,
         authority="NONE",
         universe=sorted(natives),
         design=deepcopy(design),
@@ -140,6 +143,8 @@ def initialize(
         floor_ns=floor_ns,
         step_ns=step_ns,
     )
+    if type(guard) is storage.Guard and not archive.compact(guard.body):
+        del plan["archive"]
     plan.update(root=str(root), draft_pin=draft_pin)
     _validate(plan)
     guard()
@@ -210,6 +215,7 @@ class _Series:
         self.listings = {}
         self.observed = False
         self.fit = None
+        self.fit_pin = None
         self.result = None
 
     def next(self):
@@ -319,6 +325,7 @@ class _Series:
                 step_ns=plan["step_ns"],
             )
             self.fit["frozen_ns"] = self._known(row, record)
+            self.fit_pin = s.dg(self.fit)
             self.policy = dict(
                 self.policy, freshness=dict(self.policy["freshness"], gap_fit=self.fit)
             )
@@ -356,9 +363,10 @@ class _Series:
         self.stage = "PROPOSAL_ONLY"
 
 
-def _read(root, trusted):
+def _read(root, trusted, *, prefix=None):
     q.ready.signals._layout(root)
-    plan = s.read_v1(root / "plan.json")
+    read = prefix.read if prefix is not None else s.read_v1
+    plan = read(root / "plan.json")
     check(plan["root"] == str(root) and plan["issued_ns"] <= p.clock(), "BOOT_LOCATION")
     series = _Series(plan)
     head = s.dg(plan)
@@ -370,13 +378,18 @@ def _read(root, trusted):
             path in paths
             and not path.is_symlink()
             and path.is_dir()
-            and {p.name for p in path.iterdir()} == {"claim.json", "receipt.json"}
+            and (
+                prefix is not None
+                or {p.name for p in path.iterdir()} == {"claim.json", "receipt.json"}
+            )
             and series.next() is not None,
             "BOOT_INTERRUPTED",
         )
         paths.remove(path)
-        claim = s.read_v1(path / "claim.json")
-        item = s.read_v1(path / "receipt.json")
+        if prefix is not None:
+            prefix.folder(path)
+        claim = read(path / "claim.json")
+        item = read(path / "receipt.json")
         row = item["row"]
         check(
             claim == dict(parent=head, index=count, native=row["native"], stage=row["stage"])
@@ -384,10 +397,12 @@ def _read(root, trusted):
             "BOOT_CHAIN",
         )
         series.consume(row)
-        check(item["fit"] == series.fit and item["result"] == series.result, "BOOT_REPLAY")
         head = s.dg(item)
+        check(head == s.dg(archive.receipt(series, claim, row)), "BOOT_REPLAY")
         count += 1
     check(s.pin(trusted) and trusted == head, "BOOT_PIN")
+    if prefix is not None:
+        prefix.verify()
     return series, count
 
 
@@ -432,7 +447,17 @@ def advance(root, *, trusted, guard):
     """Perform at most one due public observation and return the next durable pin."""
     root = Path(root)
     guard()
-    series, count = _read(root, trusted)
+    prefix = archive.Prefix(root)
+    series, count = _read(root, trusted, prefix=prefix)
+    status = _step(root, series, count, trusted, guard, prefix)
+    if status["head"] != trusted and "wake_ns" not in status:
+        head, before = status["head"], series.plan["before_ns"]
+        del status, series, prefix
+        return _completed(root, head, before, guard)
+    return status
+
+
+def _step(root, series, count, trusted, guard, prefix):
     status = _status(series, count, trusted)
     if "wake_ns" not in status:
         return status
@@ -448,7 +473,9 @@ def advance(root, *, trusted, guard):
         return status
     native = status["native"]
     guard()
+    prefix.verify()
     path = root / str(count)
+    q.ready.signals._layout(path)
     # Exclusive durable claim. Even a process restart cannot request a second first answer.
     path.mkdir(mode=0o700)
     claim = dict(parent=trusted, index=count, native=native, stage=series.stage)
@@ -487,26 +514,48 @@ def advance(root, *, trusted, guard):
     guard()
     row["finished_ns"] = p.clock()
     series.consume(row, record=True)
-    item = dict(claim=s.dg(claim), row=row, fit=series.fit, result=series.result)
+    item = archive.receipt(series, claim, row)
     guard()
     check(series.result is None or p.clock() < series.plan["before_ns"], "BOOT_LATE")
     s.publish_v1(path / "receipt.json", item)
-    return readback(root, trusted=s.dg(item))
+    return _status(series, count + 1, prefix.confirm(path, claim, item))
 
 
-def provision(root, *, trusted, guard, wait_until, checkpoint):
-    """Optional finite caller loop. Its owner supplies the clock wait and external custody."""
-    status = readback(root, trusted=trusted)
+def provision(root, *, trusted, guard, wait_until, checkpoint, _draft_pin=None):
+    """A fresh verifier on entry and an independent one at completion."""
+    root = Path(root)
+    guard()
+    prefix = archive.Prefix(root)
+    series, count = _read(root, trusted, prefix=prefix)
+    if _draft_pin is not None:
+        check(series.plan["draft_pin"] == _draft_pin, "BOOT_DRAFT")
+    status = _status(series, count, trusted)
+    if "wake_ns" not in status:
+        return status
     while "wake_ns" in status:
         guard()
         if status["wake_ns"] > p.clock():
             wait_until(status["wake_ns"])
             check(p.clock() >= status["wake_ns"], "BOOT_EARLY")
-        status = advance(root, trusted=trusted, guard=guard)
+        guard()
+        status = _step(root, series, count, trusted, guard, prefix)
         if status["head"] != trusted:
             trusted = status["head"]
+            count += 1
             checkpoint(trusted)
-    return status
+    guard()
+    prefix.verify()
+    before = series.plan["before_ns"]
+    # No in-memory proposal can pass the completion gate. Drop the hot samples first.
+    del series, status, prefix
+    return _completed(root, trusted, before, guard)
+
+
+def _completed(root, trusted, before, guard):
+    result = readback(root, trusted=trusted)
+    guard()
+    check(result["result"] is None or p.clock() < before, "BOOT_LATE")
+    return result
 
 
 def _terms(study, constraints):
@@ -559,12 +608,13 @@ def provision_study(
         )
         trusted = first["head"]
         checkpoint(trusted)
-    else:
-        guard()
-        series, _ = _read(Path(root), trusted)
-        check(series.plan["draft_pin"] == anchor, "BOOT_DRAFT")
     status = provision(
-        root, trusted=trusted, guard=guard, wait_until=wait_until, checkpoint=checkpoint
+        root,
+        trusted=trusted,
+        guard=guard,
+        wait_until=wait_until,
+        checkpoint=checkpoint,
+        _draft_pin=anchor,
     )
     if status["status"] != "PROPOSAL_ONLY":
         return status
@@ -583,7 +633,9 @@ def provision_study(
     return dict(status, study=study)
 
 
-def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns, storage_profile=None):
+def plan_studies(
+    entries, *, start_ns, occupied, overhead_ns, replay_ns, storage_profile=None, _legacy=False
+):
     """Seal consecutive day inputs and price the entire serial lane before any request."""
     check(
         type(entries) is list
@@ -647,6 +699,8 @@ def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns, storage
         plan = _plan(
             list(options), study["preparation"], start_ns, limits, lead_ns=lead, **constraints
         )
+        if _legacy:
+            del plan["archive"]
         _validate(plan)
         days.append((key, plan))
     # Work backwards so an earlier draft cannot consume a successor's time.
@@ -665,6 +719,7 @@ def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns, storage
         cursor = row["estimate"]["finish_ns"]
     timing = dict(
         status="PLAN_ONLY",
+        archive=archive.VERSION,
         authority="NONE",
         inputs=s.dg(entries),
         start_ns=start_ns,
@@ -675,6 +730,8 @@ def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns, storage
         replay_ns=replay_ns,
         days=rows,
     )
+    if _legacy:
+        del timing["archive"]
     if storage_profile is not None:
         ticket = storage.project(entries, timing, deepcopy(storage_profile))
         storage._access(ticket, preview=True)
@@ -691,6 +748,7 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
     check("storage" in body, "STORAGE_REQUIRED")
     ticket = body["storage"]
     timing["storage_profile"] = ticket["body"]["profile"]
+    timing["_legacy"] = not archive.compact(body)
     check(plan_studies(entries, **timing)["sha256"] == trusted, "BOOT_PROGRAMME")
     limits = capacity.resources(body["occupied"], body["overhead_ns"], body["replay_ns"])
     limits["programme"] = trusted
@@ -715,6 +773,7 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
                 "BOOT_DRAFT",
             )
             pending = series.stage != "PROPOSAL_ONLY"
+            del series
         work.append((root, key, entry["draft"], constraints, head))
     guard()
     fresh = all(head is None for head in heads.values())
