@@ -1,9 +1,9 @@
 """An explicitly frozen SWAP or dated X-Perp family for the original scheduled native worker."""
 
 from contextvars import ContextVar
-from decimal import Decimal
 from hashlib import sha256
 import json
+import math
 from dataclasses import dataclass, replace
 
 from src.experiments import scheduled_contract_v1 as products
@@ -11,7 +11,7 @@ from src.experiments import canonical_native_research_measurements_v1 as native
 from src.experiments.canonical_advanced_search_v1 import build_canonical_advanced_search_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1 as digest, read_v1
 from src.experiments.double_play_comparison_lock_v1 import read
-from scripts.ops.offline_trial_evidence_v1 import observations
+from scripts.ops.offline_trial_evidence_v1 import check_execution_volume, observations
 
 
 PREFIX = "ScheduledFixedFamily.v1."
@@ -30,14 +30,8 @@ def _stress_frame(work, bars):
     market = read_v1(folder / "source.json")
     venue = market["venue"]
     base, quote = venue["uly"].split("-")
-    value, multiplier = Decimal(venue["ctVal"]), Decimal(venue["ctMult"])
     _check(
-        venue["ctValCcy"] == base
-        and venue["settleCcy"] == quote
-        and value.is_finite()
-        and multiplier.is_finite()
-        and value > 0
-        and multiplier > 0,
+        venue["ctValCcy"] == base and venue["settleCcy"] == quote and venue["ctType"] == "linear",
         "UNIT",
     )
     rows = {}
@@ -54,21 +48,27 @@ def _stress_frame(work, bars):
         )
         data = path.read_bytes()
         _check(sha256(data).hexdigest() == source["sha256"], "PAGE_HASH")
-        for r in json.loads(data)["data"]:
+        page = json.loads(data)
+        _check(page["code"] == "0" and isinstance(page["data"], list), "PAGE")
+        for r in page["data"]:
+            _check(isinstance(r, list) and len(r) == 9, "CANDLE")
             ts = int(r[0])
-            _check(len(r) == 9 and r[8] == "1" and ts not in rows, "CANDLE")
+            _check(r[8] == "1" and ts not in rows and ts % 60000 == 0, "CANDLE")
             rows[ts] = r
     volumes = []
+    _check("volume" in bars, "VOLUME_MISSING")
     for close, contracts in bars.volume.items():
-        row = rows[close.value // 1_000_000 - 60000]
-        amount = Decimal(row[5])
-        measured = Decimal(row[6])
+        timestamp = close.value // 1_000_000 - 60000
+        _check(timestamp in rows and close.value % 60_000_000_000 == 0, "CANDLE_MISSING")
+        row = rows[timestamp]
+        measured = products.base_volume(venue, row, "SCHEDULED_FAMILY_VOLUME")
+        _check(contracts is not None, "VOLUME_MISSING")
         _check(
-            amount.is_finite()
-            and measured.is_finite()
-            and measured > 0
-            and float(amount) == contracts
-            and amount * value * multiplier == measured,
+            type(contracts) in (float, int)
+            and math.isfinite(contracts)
+            and float(row[5]) == contracts
+            and math.isfinite(float(measured))
+            and (contracts == 0) == (measured == 0) == (float(measured) == 0),
             "VOLUME",
         )
         volumes.append(float(measured))
@@ -161,11 +161,15 @@ def prepare(provider, search, bound):
         probe(candidate)
     grid.sort(key=lambda m: m["parameters"]["fast_window"])
     _check([m["parameters"]["fast_window"] for m in grid] == d["family"], "INCOMPLETE")
+    frame = _stress_frame(work, provider.bars)
+    # No partial publication or substitution if even one fixed control cannot trade.
+    for receipt in [provider.context.champion_measurements.receipt, *grid]:
+        check_execution_volume(receipt, frame)
     return _Provider(
         **vars(provider),
         grid=tuple(grid),
         stress=d["stress"],
-        stress_frame=_stress_frame(work, provider.bars),
+        stress_frame=frame,
     ), PREFIX + trusted
 
 

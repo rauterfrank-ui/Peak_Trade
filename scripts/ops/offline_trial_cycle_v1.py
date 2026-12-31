@@ -12,7 +12,7 @@ from src.experiments import scheduled_contract_v1 as products
 from scripts.ops import offline_candidate_shadow_v1 as candidate_return
 from scripts.ops import offline_learning_returns_v1 as returns
 from scripts.ops import offline_meta_return_v1 as store
-from scripts.ops.offline_trial_evidence_v1 import observations
+from scripts.ops.offline_trial_evidence_v1 import check_execution_volume, observations
 from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import source_tree_digest_v1
 from src.evaluation.golden_vectors.integration.offline_native_learning_replay_v1 import (
     evaluate_offline_native_learning_replay_v1,
@@ -120,6 +120,7 @@ def _provider(measured, request):
 def _execute(archive, search, provider, policy):
     candidates = [c for c in search["candidates"] if c["status"] == "PROPOSED"]
     _require(len(candidates) == len(search["candidates"]) >= 2, "INCOMPLETE_FAMILY")
+    check_execution_volume(provider.context.champion_measurements.receipt, provider.bars)
     captured = []
     bound = replace(provider, measurement_observer=captured.append)
     requests = [bound(c) for c in candidates]

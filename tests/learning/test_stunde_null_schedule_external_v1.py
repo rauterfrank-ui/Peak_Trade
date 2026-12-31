@@ -45,6 +45,9 @@ def case(tmp_path, monkeypatch):
                     instId=native,
                     instType="SWAP",
                     ctType="linear",
+                    ctValCcy=native.split("-")[0],
+                    ctVal="1",
+                    ctMult="1",
                     settleCcy="USDT",
                     listTime="1",
                     uly="ADA-USDT" if t.changes != "venue" else "OTHER",
@@ -76,7 +79,11 @@ def case(tmp_path, monkeypatch):
                     volume = "12" if t.changes == "drift" else "10"
                     row = [str(stamp), "100", "102", "99", price]
                     if role == "ohlcv":
-                        row.extend([volume, "10", "1000"])
+                        row.extend([volume, volume, "1000"])
+                        if stamp == first and t.changes == "zero":
+                            row[5:8] = ["0"] * 3
+                        if stamp == first and t.changes == "unit":
+                            row[6] = "0"
                     row.append("0" if t.changes == "final" else "1")
                     data.append(row)
                 if t.changes == "gap" and size > 5:
@@ -129,7 +136,7 @@ def test_distinct_acquisitions_and_no_http_replay(case, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "reason", ["gap", "final", "anchor", "venue", "mark", "duplicate", "pause"]
+    "reason", ["gap", "final", "anchor", "venue", "mark", "duplicate", "pause", "unit"]
 )
 def test_bad_public_input(case, reason):
     t = case
@@ -281,3 +288,12 @@ def test_original_grid_binds_both_captures(case, monkeypatch):
         origins["pins"]["execution"]["captures"] = s.dg("tampered")
         with pytest.raises(ValueError, match="ORIGINAL_SEALS"):
             ready._grid_originals(t.plan, origins, lambda: None)
+
+
+def test_confirmed_zero_is_a_minute(case):
+    case.changes = "zero"
+    assert case.deliver(False) == "PUBLISHED"
+    assert case.deliver(True) == "CORROBORATED"
+    with s.offline_copy(case.source, case.counter):
+        f = case.read()
+        f.get("execution", x.h._now().value)

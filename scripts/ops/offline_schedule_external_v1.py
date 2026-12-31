@@ -79,6 +79,7 @@ def _market(window, get, second):
         and venue["instType"] == product.instrument_type
         and venue["ctType"] == "linear"
         and venue["uly"] == product.index_id
+        and venue.get("ctValCcy") == product.base_currency
         and venue["settleCcy"] == product.settlement_currency
         and int(venue["listTime"]) <= first,
         "EXTERNAL_VENUE",
@@ -114,7 +115,8 @@ def _market(window, get, second):
         else:
             _check(set(selected) == set(range(first, stop, MIN_MS)), "EXTERNAL_GAP")
         if role == "ohlcv":
-            products.check_volume(window.get("xperp"), selected.values())
+            for candle in selected.values():
+                products.base_volume(venue, candle, "EXTERNAL_VOLUME")
         series[role] = selected
     # The independent reference is never populated by indexing the execution tape.
     marks = {}

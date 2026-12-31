@@ -68,6 +68,7 @@ def _terms(orders, design, bars, cfg, run, report):
         and (bars.decision_time == bars.index).all(),
         "BARS",
     )
+    evidence._volume(bars)
     source = dict(native.native_research_input_hashes_v1(bars, cfg))
     _check(bars.index.equals(pd.date_range(bars.index[0], periods=len(bars), freq="min")), "GRID")
     common = None
@@ -194,7 +195,7 @@ def _receipt(row, args, terms, bars, cfg):
             and run["equity"][0]["value"] == local["backtest"]["initial_cash"],
             "SPLIT",
         )
-        evidence._trade_intervals(run, frame.index)
+    evidence._check_endpoints(runs, evidence._volume(bars))
     return native.native_comparison_score_v1(
         row,
         ident,
@@ -269,6 +270,28 @@ def _audit(row, grid, bars, cfg, policy, obs):
             previous = current
         return _score(series)
 
+    # Independently inspect every endpoint, including those absent in the full path.
+    _check("volume" in bars, "VOLUME_MISSING")
+    volumes = bars.volume.tolist()
+    _check(
+        all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in volumes),
+        "VOLUME_INVALID",
+    )
+    for run in runs.values():
+        for trade in run["closed_trade_intervals"]:
+            for key in ("entry_time", "exit_time"):
+                _check(
+                    volumes[bars.index.get_loc(panel.core._utc(trade[key]))] > 0,
+                    "ZERO_VOLUME_EXECUTION",
+                )
+
+    def liquidity(g, v, p):
+        if g == 0:
+            return 0.0
+        depth = v * p * policy["depth_fraction"]
+        _check(math.isfinite(depth) and depth > 0, "LIQUIDITY_DEPTH")
+        return g * math.sqrt(g / depth) * policy["impact_bps"] / 10000
+
     stressed = {
         k: shock(g * cost[name] / 10000 for g in gross)
         for k, name in (
@@ -280,10 +303,7 @@ def _audit(row, grid, bars, cfg, policy, obs):
     stressed.update(
         funding=shock(funding),
         latency=shock(delay),
-        liquidity=shock(
-            g * math.sqrt(g / (v * p * policy["depth_fraction"])) * policy["impact_bps"] / 10000
-            for g, v, p in zip(gross, bars.volume, close)
-        ),
+        liquidity=shock(liquidity(g, v, p) for g, v, p in zip(gross, volumes, close, strict=True)),
     )
     for k, val in stressed.items():
         actual = (

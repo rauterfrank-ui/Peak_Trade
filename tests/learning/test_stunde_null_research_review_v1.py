@@ -483,3 +483,50 @@ def test_directional_holdout_and_gross_stress(family):
     obs["multiple_testing"]["p_value"] = long["p_value"]
     with pytest.raises(ValueError, match="SIGN_TEST"):
         x._audit(*args, obs)
+
+
+def test_zero_volume_is_not_a_gap_or_permission_to_trade(family):
+    c = family
+    grid = deepcopy(c.packet["body"]["grid"])
+    for row in grid:
+        for run in row["runs"]:
+            clock = x.panel._returns(run).index
+            trades = [(0, 60, 1), (60, 120, -2)] if run["split"] == "full" else [(0, 30, -1)]
+            for key, values in _round_trips(clock, *trades).items():
+                if key in ("closed_trade_intervals", "closed_trade_quantities"):
+                    run[key] = values
+    row = grid[0]
+    bars = c.bars.copy()
+    args = row, grid, bars, c.cfg, offline.POLICY
+    expected = x.evidence.observations(*args)
+    volume = bars.columns.get_loc("volume")
+    # Long held, short held, then flat. Zero volume changes neither costs nor exposure.
+    bars.iloc[[1, 61, 121], volume] = 0
+    assert x.evidence.observations(*args) == expected
+    x._audit(*args, expected)
+    for i in (0, 60, 120, 30):
+        before = bars.iloc[i, volume]
+        bars.iloc[i, volume] = 0
+        with pytest.raises(ValueError, match="ZERO_VOLUME_EXECUTION"):
+            x.evidence.observations(*args)
+        with pytest.raises(ValueError, match="ZERO_VOLUME_EXECUTION"):
+            x._audit(*args, expected)
+        bars.iloc[i, volume] = before
+    # A different control or a forced exit in the last minute also vetoes the family.
+    other = next(r for r in grid[1]["runs"] if r["split"] == "full")
+    sample = _round_trips(bars.index, (1, len(bars) - 1, -1))
+    for key in ("closed_trade_intervals", "closed_trade_quantities"):
+        other[key] = sample[key]
+    with pytest.raises(ValueError, match="ZERO_VOLUME_EXECUTION_FULL"):
+        x.evidence.observations(*args)
+    bars.iloc[1, volume] = 100
+    bars.iloc[-1, volume] = 0
+    with pytest.raises(ValueError, match="ZERO_VOLUME_EXECUTION_FULL"):
+        x.evidence.check_execution_volume(grid[1], bars)
+    bars.iloc[-1, volume] = 100
+    for v in (math.nan, math.inf, -1):
+        bars.iloc[1, volume] = v
+        with pytest.raises(ValueError, match="VOLUME"):
+            x.evidence.observations(*args)
+    with pytest.raises(ValueError, match="VOLUME_MISSING"):
+        x.evidence.observations(row, grid, bars.drop(columns="volume"), c.cfg, offline.POLICY)

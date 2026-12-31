@@ -19,3 +19,7 @@ Fehlende Portfoliodaten erzeugen keinen Auftrag. Varianten, historische Paare un
 Der reguläre Fensterleser erkennt fehlende Panels und alte Zusatzbefunde ohne Beobachtungen vor der Neuberechnung. Getrennte Fenster und frühere rollierende Reihen bleiben unterscheidbar. Gemischte oder unvollständige Angaben sperren die Wiederholung. Die ursprünglichen Daten bleiben unverändert.
 
 Keine automatische Einbindung, keine Änderung von N1, keine Allokation, keine Bewertung als produktiv geeignet. HOLD bleibt auch bei erfolgreichen Einzelurteilen bestehen.
+
+## Ausführung und Volumen im unabhängigen Fenster
+
+Beim Rücklesen der externen Schlusskerzen sind Kontrakte, Basismenge und Gegenwert an derselben Minute zu prüfen. Kontraktzahl mal Kontraktwert mal Multiplikator ergibt die Basismenge. Die native Reihe bleibt in Kontrakten. Für die Frage, ob Volumen null ist, stimmen beide Einheiten überein. Das Ausführungsfenster prüft die Belege für alle vier Rechnungen wie im [Forschungsvergleich](Forschungsvergleich.md). Eine offene Position darf ohne Umsatz weiter bewertet werden. Ein modellierter Einstieg, Ausstieg oder Seitenwechsel ohne gemeldeten Umsatz sperrt den betreffenden Nachweis. Das sagt nichts über die Güte der Strategie aus.

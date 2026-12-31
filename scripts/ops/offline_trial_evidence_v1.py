@@ -107,6 +107,31 @@ def _challenge(fields, limit):
     )
 
 
+def _volume(bars):
+    _require("volume" in bars and not bars.volume.isna().any(), "VOLUME_MISSING")
+    _require(
+        all(type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in bars.volume.tolist()),
+        "VOLUME_INVALID",
+    )
+    return bars.volume
+
+
+def check_execution_volume(receipt, bars):
+    """Check the actual split clocks, including split-only liquidations and both reversal legs."""
+    runs, _ = panel._splits(receipt)
+    _require(panel._returns(runs["full"]).index.equals(bars.index), "MINUTE_GRID")
+    _check_endpoints(runs, _volume(bars))
+
+
+def _check_endpoints(runs, volume):
+    for name, run in runs.items():
+        index = panel._returns(run).index
+        _require(index.isin(volume.index).all(), "MINUTE_GRID")
+        for start, end, _ in _trade_intervals(run, index):
+            for i in (start, end):
+                _require(volume.at[index[i]] > 0, "ZERO_VOLUME_EXECUTION_" + name.upper())
+
+
 def observations(measured, grid, bars, cfg, policy):
     runs, metrics = panel._splits(measured)
     full = runs["full"]
@@ -136,12 +161,14 @@ def observations(measured, grid, bars, cfg, policy):
         and policy["alpha"] < 1,
         "POLICY",
     )
+    volume = _volume(bars)
+    _check_endpoints(runs, volume)
     fields = bars[
         ["open", "high", "low", "close", "mark_price", "index_price", "volume", "funding_rate"]
     ]
     _require(
         all(math.isfinite(x) for x in fields.to_numpy().flat)
-        and (fields.drop(columns="funding_rate") > 0).all().all(),
+        and (fields.drop(columns=["funding_rate", "volume"]) > 0).all().all(),
         "MARKET_INPUT",
     )
     close = bars.close
@@ -160,7 +187,11 @@ def observations(measured, grid, bars, cfg, policy):
             and measured["parameters"]["slow_window"] == receipt["parameters"]["slow_window"],
             "GRID",
         )
-        other, _ = panel._splits(receipt)
+        other = runs
+        if receipt is not measured:
+            other, _ = panel._splits(receipt)
+            _require(panel._returns(other["full"]).index.equals(volume.index), "MINUTE_GRID")
+            _check_endpoints(other, volume)
         points.append(
             dict(
                 fast_window=receipt["parameters"]["fast_window"],
@@ -192,7 +223,12 @@ def observations(measured, grid, bars, cfg, policy):
         * settlement
     )
     _require(gross.sum() > 0 and funding.sum() > 0 and delay.sum() > 0, "UNEXERCISED_STRESS")
-    participation = gross / (bars.volume * close * policy["depth_fraction"])
+    # No turnover means no impact, even while holding a position. Never compute 0/0.
+    traded = gross > 0
+    participation = pd.Series(0.0, index=gross.index)
+    depth = bars.volume.loc[traded] * close.loc[traded] * policy["depth_fraction"]
+    _require((depth > 0).all() and depth.map(math.isfinite).all(), "LIQUIDITY_DEPTH")
+    participation.loc[traded] = gross.loc[traded] / depth
     impact = gross * participation.pow(0.5) * policy["impact_bps"] / 10000
 
     def stressed(debit):
