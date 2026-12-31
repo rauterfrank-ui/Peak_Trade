@@ -6,6 +6,7 @@ funding. The sign test concerns disjoint blocks of marked exposure, not account 
 
 import math
 from collections import Counter
+from copy import deepcopy
 
 import pandas as pd
 
@@ -139,7 +140,88 @@ def _check_endpoints(runs, volume):
                     raise ZeroExecution(name, index[i].value)
 
 
-def observations(measured, grid, bars, cfg, policy):
+def _funding(size, bars, policy, calendar):
+    """Build adverse debits. History is ex post, never an input to a trading decision."""
+    minute = 60_000_000_000
+    period = policy["funding_minutes"] * minute
+    shock = policy["funding_shock"]
+    prior = size.shift(1, fill_value=0)
+    grid = bars.index.as_unit("ns").asi8 % period == 0
+    if calendar is None:
+        # Standalone offline studies have only their explicitly hypothetical UTC grid.
+        charges = prior.abs() * bars.mark_price * (bars.funding_rate.abs() + shock) * grid
+        return charges, dict(
+            status="SCENARIO_ONLY"
+            if charges.any()
+            else "NO_EXPOSURE"
+            if grid.any()
+            else "NO_EVENT",
+            model="HYPOTHETICAL_UTC_GRID",
+            minutes=policy["funding_minutes"],
+        )
+    charges = pd.Series(0.0, index=bars.index)
+    events = calendar["events"]
+    _require(events and events[0]["at_ns"] == bars.index[0].value - minute, "FUNDING_ANCHOR")
+    rows = []
+    for previous, event in zip(events, events[1:]):
+        at = event["at_ns"]
+        delta = at - previous["at_ns"]
+        t = pd.Timestamp(at, unit="ns", tz="UTC")
+        _require(
+            delta > 0
+            and delta % minute == 0
+            and t in bars.index
+            and float(previous["rate"]) == bars.funding_rate.at[t]
+            and at <= calendar["known_ns"],
+            "FUNDING_EVENT",
+        )
+        q = float(prior.at[t])
+        mark = float(bars.mark_price.at[t])
+        scenario = abs(float(previous["rate"])) + shock
+        debit = abs(q) * mark * scenario
+        _require(math.isfinite(debit) and (q == 0 or debit > 0), "FUNDING_DEBIT")
+        charges.at[t] = debit
+        rate = event["realized"]
+        signed = None if rate is None else -q * mark * float(rate)
+        _require(signed is None or math.isfinite(signed), "FUNDING_COMPARISON")
+        rows.append(
+            dict(
+                at_ns=at,
+                previous_ns=previous["at_ns"],
+                interval_minutes=delta // minute,
+                matches_grid=at % period == 0,
+                previous_rate=previous["rate"],
+                previous_known_before=None
+                if previous["received_ns"] is None
+                else previous["received_ns"] < at,
+                quantity_before=q,
+                mark=mark,
+                scenario_rate=scenario,
+                adverse_debit=debit,
+                comparison=signed,
+                confirmation="UNCONFIRMED"
+                if rate is None
+                else "ZERO_RATE"
+                if float(rate) == 0
+                else "CONFIRMED",
+            )
+        )
+    status = "MEASURED" if charges.any() else "NO_EXPOSURE" if rows else "NO_EVENT"
+    if status == "MEASURED" and any(r["confirmation"] == "UNCONFIRMED" for r in rows):
+        status = "UNCONFIRMED"
+    return charges, dict(
+        status=status,
+        calendar=deepcopy(calendar),
+        reference_minutes=policy["funding_minutes"],
+        reference_count=int(grid.sum()),
+        shock=shock,
+        events=rows,
+        basis="RETROSPECTIVE_SCENARIO",
+        account_booking=False,
+    )
+
+
+def observations(measured, grid, bars, cfg, policy, *, calendar=None):
     runs, metrics = panel._splits(measured)
     full = runs["full"]
     r = panel._returns(full)
@@ -218,18 +300,8 @@ def observations(measured, grid, bars, cfg, policy):
     )
     _require(min(fee, slip, spread) > 0 and cash == cfg["backtest"]["initial_cash"], "COST")
     gross, size, delay = _positions(full, bars)
-    # Absolute adverse funding on UTC interval boundaries, quantities held
-    # immediately before settlement. Volume is in base units.
-    settlement = (bars.index.as_unit("ns").asi8 // pd.Timedelta(minutes=1).value) % policy[
-        "funding_minutes"
-    ] == 0
-    funding = (
-        size.shift(1, fill_value=0).abs()
-        * bars.mark_price
-        * (bars.funding_rate.abs() + policy["funding_shock"])
-        * settlement
-    )
-    _require(gross.sum() > 0 and funding.sum() > 0 and delay.sum() > 0, "UNEXERCISED_STRESS")
+    funding, funding_evidence = _funding(size, bars, policy, calendar)
+    _require(gross.sum() > 0 and delay.sum() > 0, "UNEXERCISED_STRESS")
     # No turnover means no impact, even while holding a position. Never compute 0/0.
     traded = gross > 0
     participation = pd.Series(0.0, index=gross.index)
@@ -250,8 +322,9 @@ def observations(measured, grid, bars, cfg, policy):
         baseline=base,
         fee=stressed(gross * fee),
         slippage=stressed(gross * slip),
-        funding=stressed(funding),
     )
+    if funding.any():
+        costs["funding"] = stressed(funding)
     dims = {
         k: full["statistics"][k]["value"]
         for k in ("sharpe", "sortino", "profit_factor")
@@ -264,7 +337,11 @@ def observations(measured, grid, bars, cfg, policy):
         turnover=float(gross.sum() / cash),
         fee_drag=float(gross.sum() * fee / cash),
         slippage_sensitivity=score - costs["slippage"]["sharpe"],
-        funding_sensitivity=score - costs["funding"]["sharpe"],
+        **(
+            dict(funding_sensitivity=score - costs["funding"]["sharpe"])
+            if "funding" in costs
+            else {}
+        ),
         tail_risk=max(0.0, -float(r.nsmallest(math.ceil(0.05 * len(r))).mean())),
         exposure=float((size.abs() * bars.mark_price / equity).mean()),
         parameter_stability=max(abs(score - p["sharpe"]) for p in points),
@@ -297,6 +374,7 @@ def observations(measured, grid, bars, cfg, policy):
         embargo=dict(separated, embargo_bars=metrics["validation"]["sample_size"]),
         parameter_sensitivity=dict(center=center, points=points),
         cost_stress=costs,
+        funding_evidence=funding_evidence,
         latency_stress=dict(baseline=base, stressed=stressed(delay)),
         spread_stress=dict(baseline=base, stressed=stressed(gross * spread)),
         liquidity_stress=dict(baseline=base, stressed=stressed(impact)),

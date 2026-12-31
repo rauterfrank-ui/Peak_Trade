@@ -4,6 +4,8 @@ from contextvars import ContextVar
 from hashlib import sha256
 import json
 import math
+import re
+from decimal import Decimal
 from dataclasses import dataclass, replace
 
 from src.experiments import scheduled_contract_v1 as products
@@ -43,6 +45,122 @@ class StudyIssue(ValueError):
 def _check(ok, reason):
     if not ok:
         raise ValueError("SCHEDULED_FAMILY_" + reason)
+
+
+FUNDING_MODEL = "HISTORY_EVENTS_LAGGED_RATE_SCENARIO_V1"
+_MINUTE = 60_000_000_000
+
+
+def funding_calendar(work, bars, native):
+    """Read the recorded history independently of the as-of candle join. No interpolation."""
+    from src.experiments.scheduled_core_learning_v1 import _utc
+    from scripts.ops import scheduled_research_market_data_v1 as public
+
+    folder = work / "market"
+    file = folder / "source.json"
+    _check(file.resolve() == file, "FUNDING_PATH")
+    market = read_v1(file)
+    venue = market["venue"]
+    kind = products.slot(native).instrument_type
+    _check(venue["instId"] == native and venue["instType"] == kind, "FUNDING_INSTRUMENT")
+    known = _utc(market["known"]).value
+    start, end = bars.index[0].value - _MINUTE, bars.index[-1].value
+    _check(
+        known >= end
+        and start % _MINUTE == 0
+        and all(t.value == start + i * _MINUTE for i, t in enumerate(bars.index, 1)),
+        "FUNDING_CLOCK",
+    )
+    names = sorted(k for k in market["pages"] if k.startswith("funding_"))
+    _check(
+        names and names == [f"funding_p{i:04d}.json" for i in range(len(names))], "FUNDING_SOURCE"
+    )
+    cursor = int(market["pages"][names[0]]["params"]["after"])
+    includes_end = cursor == end // 1_000_000 + 1
+    _check(cursor == end // 1_000_000 or includes_end, "FUNDING_CUT")
+    rows = {}
+    last_received = end
+    for name in names:
+        ref = market["pages"][name]
+        path = folder / name
+        _check(
+            path.resolve() == path
+            and ref["endpoint"] == public.SERIES["funding"][0]
+            and ref["params"] == dict(instId=native, limit="100", after=str(cursor)),
+            "FUNDING_REQUEST",
+        )
+        raw = path.read_bytes()
+        _check(sha256(raw).hexdigest() == ref["sha256"], "FUNDING_HASH")
+        received = _utc(ref["received"]).value if "received" in ref else None
+        _check(
+            (received is not None or not includes_end)
+            and last_received <= (received if received is not None else known) <= known,
+            "FUNDING_RECEIPT",
+        )
+        last_received = received if received is not None else known
+        page = json.loads(raw)
+        _check(
+            page["code"] == "0" and isinstance(page["data"], list) and page["data"], "FUNDING_PAGE"
+        )
+        for r in page["data"]:
+            stamp = r["fundingTime"]
+            _check(
+                r["instId"] == native
+                and r["instType"] == kind
+                and isinstance(stamp, str)
+                and re.fullmatch("[0-9]{13}", stamp)
+                and int(stamp) < cursor
+                and int(stamp) % 60000 == 0,
+                "FUNDING_EVENT",
+            )
+            cursor = int(stamp)
+            at = cursor * 1_000_000
+            rate = r["fundingRate"]
+            realized = r.get("realizedRate")
+            for value in (rate,) if realized in (None, "") else (rate, realized):
+                _check(
+                    isinstance(value, str)
+                    and re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value)
+                    and math.isfinite(float(value))
+                    and (float(value) != 0 or Decimal(value) == 0),
+                    "FUNDING_RATE",
+                )
+            if start <= at <= end:
+                rows[at] = dict(
+                    at_ns=at,
+                    rate=rate,
+                    realized=realized or None,
+                    received_ns=received,
+                    published_ns=None,
+                    page=ref["sha256"],
+                )
+    _check(start in rows and cursor * 1_000_000 <= start, "FUNDING_ANCHOR")
+    # At close t the native candle belongs to opening t-1 minute.
+    prior = rows[start]
+    for close, rate in bars.funding_rate.items():
+        _check(float(prior["rate"]) == rate, "FUNDING_ASOF")
+        prior = rows.get(close.value, prior)
+    return dict(
+        model=FUNDING_MODEL,
+        native=native,
+        kind=kind,
+        currency=venue["settleCcy"],
+        unit="FRACTION_PER_EVENT",
+        known_ns=known,
+        includes_end=includes_end,
+        manifest=digest(market),
+        events=[rows[k] for k in sorted(rows)],
+    )
+
+
+def _calendar(work, bars, d):
+    _check(d["funding_model"] == FUNDING_MODEL, "FUNDING_MODEL")
+    try:
+        calendar = funding_calendar(work, bars, d["native"])
+        _check(calendar["includes_end"], "FUNDING_CUT")
+        return calendar
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise StudyIssue("SCHEDULED_FAMILY_FUNDING_SOURCE", "funding") from exc
 
 
 def _stress_frame(work, bars):
@@ -135,6 +253,7 @@ class _Provider(native.NativeResearchExperimentProviderV1):
     grid: tuple = ()
     stress: dict | None = None
     stress_frame: object = None
+    calendar: dict | None = None
 
     def __call__(self, candidate):
         current = _active.get()
@@ -149,7 +268,14 @@ class _Provider(native.NativeResearchExperimentProviderV1):
         (prior,) = [m for m in self.grid if m["experiment_id"] == receipt["experiment_id"]]
         _check(digest(prior) == digest(receipt), "MEASUREMENT")
         try:
-            obs = observations(receipt, self.grid, self.stress_frame, self.base_cfg, self.stress)
+            obs = observations(
+                receipt,
+                self.grid,
+                self.stress_frame,
+                self.base_cfg,
+                self.stress,
+                calendar=self.calendar,
+            )
         except ValueError as exc:
             if str(exc) != "SCHEDULED_CORE_UNEXERCISED_STRESS":
                 raise
@@ -202,6 +328,7 @@ def prepare(provider, search, bound):
         grid=tuple(grid),
         stress=d["stress"],
         stress_frame=frame,
+        calendar=_calendar(work, frame, d),
     ), PREFIX + trusted
 
 
@@ -219,11 +346,18 @@ def replay(work, packets, bars, config, trusted):
     frame = _stress_frame(work, bars)
     grid = sorted((m for _, m in packets), key=lambda m: m["parameters"]["fast_window"])
     _check([m["parameters"]["fast_window"] for m in grid] == d["family"], "GRID")
+    from src.learning import stunde_null_research_review_v1 as review
+
+    calendar = _calendar(work, frame, d)
+    states = {}
     for x, m in packets:
-        rebuilt = observations(m, grid, frame, config["engine"], d["stress"])
+        rebuilt = observations(m, grid, frame, config["engine"], d["stress"], calendar=calendar)
+        review.audit_funding(m, frame, d["stress"], rebuilt, calendar)
+        states[m["experiment_id"]] = rebuilt["funding_evidence"]["status"]
         original = x.next_meta_input.research_loop_record["robustness_evidence"]
         _check(
             x.evidence["provider_ref"] == PREFIX + trusted
             and digest(native._plain(original["observations"])) == digest(rebuilt),
             "REPLAY",
         )
+    return states

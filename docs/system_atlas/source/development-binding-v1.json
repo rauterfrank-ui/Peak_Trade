@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e09f8656f01efc696ba8cd35f03e0521e6081f368aa7b506dc818c1286b6b70a"
+      "sha256": "aa0d6b9cbb91f8239aa2d786a0e2b8b28a794ac6c8d21ab65d72e49043d623b8"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "639f990d204c5ce4a6a116f739871eb6613c60f9814dea4f2b68710a0b393352"
+      "sha256": "abc323fb7a31d7e5653464880dbafd74e64e6a8d3c9fa9f76a6113fecc9a7c90"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -3394,7 +3394,7 @@
     {
       "path": "scripts/ops/offline_schedule_research_v1.py",
       "before_sha256": null,
-      "sha256": "6712358a663f514da240d6bfc4ae2d6eb2b74c2a0c1ca1e7a5895cd0f20eaa4f"
+      "sha256": "0e4117bf1996aa37a11e4a298b9da234a442b758295ecbebda7afbfc1c4f239d"
     },
     {
       "path": "scripts/ops/offline_schedule_signal_v1.py",
@@ -3454,7 +3454,7 @@
     {
       "path": "scripts/ops/offline_trial_evidence_v1.py",
       "before_sha256": null,
-      "sha256": "0eb725ea2284ecffeda67835dfa442a99f3486ca15fe286949a9bf25b4133c84"
+      "sha256": "045167fc72d829e39c6791710c646efe184b9f6d67da38ce21e0fb636ea57cf4"
     },
     {
       "path": "scripts/ops/offline_trial_feedback_v1.py",
@@ -4234,7 +4234,7 @@
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "10d7f310b2dd2f545b37cad55fe6905d509c2128442c3705fb70ca1313a688d7"
+      "sha256": "b5949c27f30d26ba7b38db041495b79cbc75e7277397291acd1142e1632c47d5"
     },
     {
       "path": "scripts/ops/scheduled_market_feedback_v1.py",
@@ -5554,7 +5554,7 @@
     {
       "path": "src/experiments/scheduled_research_family_v1.py",
       "before_sha256": null,
-      "sha256": "c7a8b95ba253321f39212d52ef24950f74e218028374c8b34d3ef08e48d0108d"
+      "sha256": "4ffbaee5f00926351900d7417c1808cc9001dc6c3f09ef2a020948ad9f28c1c8"
     },
     {
       "path": "src/experiments/scheduled_shadow_feedback_v1.py",
@@ -6159,7 +6159,7 @@
     {
       "path": "src/learning/stunde_null_research_review_v1.py",
       "before_sha256": null,
-      "sha256": "f40f69de2e34d508a500ab5ecbc82da27941b21b7aaa8d55bd52ed8d66ababec"
+      "sha256": "00fbc76b5b726340f59990aaa6906c869ff02dcc049922dada9030c9a5d6c2ed"
     },
     {
       "path": "src/learning/stunde_null_safety_v1.py",
@@ -6184,7 +6184,7 @@
     {
       "path": "src/learning/stunde_null_schedule_v1.py",
       "before_sha256": null,
-      "sha256": "97a639739d50b935e9b6c43c406a35421ac0700c75b40fc5eb7ee6503a075378"
+      "sha256": "8f7b547670c8f2a5e3ed0df467871ef87d8fe374e5291a2083b7a27ced4d1d20"
     },
     {
       "path": "src/learning/stunde_null_session_v1.py",
@@ -10014,7 +10014,7 @@
     {
       "path": "tests/learning/test_stunde_null_research_review_v1.py",
       "before_sha256": null,
-      "sha256": "5211f8687e9f050f82fcff84dfc5ea6ccf2a4836daa44f4bfad009ba69b1b56a"
+      "sha256": "3da9ea055d3b90445075ba9d583da35200d9fba70f0aba36c15c349e4fc5ae40"
     },
     {
       "path": "tests/learning/test_stunde_null_safety_v1.py",
@@ -10169,7 +10169,7 @@
     {
       "path": "tests/learning/test_stunde_null_schedule_research_v1.py",
       "before_sha256": null,
-      "sha256": "981c17d14be01ec97e21fdf76d890f2a72527369e1f463cfc645bf12058f23df"
+      "sha256": "b14a8e1bedbceb9d7d93356052ac2e7f834f23d1562609557a29379a611b3359"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_roles_v1.py",
@@ -10214,7 +10214,7 @@
     {
       "path": "tests/learning/test_stunde_null_schedule_v1.py",
       "before_sha256": null,
-      "sha256": "d569f887636b9c6130052dc6f5688808bc47c9d83f5d9f02c6a90751dd2495f2"
+      "sha256": "250fbac80d5411a23abd956c5cdc592ed2261ab846fcbc1333e6e9d219616360"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_windows_v1.py",

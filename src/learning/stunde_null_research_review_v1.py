@@ -218,7 +218,103 @@ def _drawdown(values):
     return worst
 
 
-def _audit(row, grid, bars, cfg, policy, obs):
+def audit_funding(row, bars, policy, obs, calendar):
+    """Cold reconstruction by interval containment, independent of the inventory series."""
+    (run,) = [r for r in row["runs"] if r["split"] == "full"]
+    trace = obs["funding_evidence"]
+    minute = 60_000_000_000
+    period = policy["funding_minutes"]
+    _check(
+        trace["calendar"] == calendar
+        and trace["reference_minutes"] == period
+        and trace["reference_count"] == sum(t.value // minute % period == 0 for t in bars.index)
+        and trace["basis"] == "RETROSPECTIVE_SCENARIO"
+        and trace["account_booking"] is False
+        and trace["shock"] == policy["funding_shock"],
+        "FUNDING_SOURCE",
+    )
+    events = calendar["events"]
+    _check(
+        len(events) == 1 + len(trace["events"])
+        and events[0]["at_ns"] == bars.index[0].value - minute,
+        "FUNDING_COUNT",
+    )
+    debits = [0.0] * len(bars)
+    for i, record in enumerate(trace["events"], 1):
+        event, prior = events[i], events[i - 1]
+        at = event["at_ns"]
+        clock = pd.Timestamp(at, unit="ns", tz="UTC")
+        k = bars.index.get_loc(clock)
+        active = [
+            t["quantity"]
+            for t in run["closed_trade_intervals"]
+            if panel.core._utc(t["entry_time"]) < clock <= panel.core._utc(t["exit_time"])
+        ]
+        _check(
+            len(active) <= 1
+            and prior["at_ns"] < at <= calendar["known_ns"]
+            and float(prior["rate"]) == bars.funding_rate.iloc[k],
+            "FUNDING_TIME",
+        )
+        q = active[0] if active else 0.0
+        price = float(bars.mark_price.iloc[k])
+        rate = abs(float(prior["rate"])) + policy["funding_shock"]
+        debit = abs(q) * price * rate
+        settled = event["realized"]
+        _check(
+            record
+            == dict(
+                at_ns=at,
+                previous_ns=prior["at_ns"],
+                interval_minutes=(at - prior["at_ns"]) // minute,
+                matches_grid=at // minute % period == 0,
+                previous_rate=prior["rate"],
+                previous_known_before=None
+                if prior["received_ns"] is None
+                else prior["received_ns"] < at,
+                quantity_before=q,
+                mark=price,
+                scenario_rate=rate,
+                adverse_debit=debit,
+                comparison=None if settled is None else -q * price * float(settled),
+                confirmation="UNCONFIRMED"
+                if settled is None
+                else "ZERO_RATE"
+                if float(settled) == 0
+                else "CONFIRMED",
+            ),
+            "FUNDING_EVENT",
+        )
+        debits[k] = debit
+    expected = "NO_EVENT" if len(events) == 1 else "NO_EXPOSURE"
+    if any(debits):
+        expected = "UNCONFIRMED" if any(r["realized"] is None for r in events[1:]) else "MEASURED"
+    _check(trace["status"] == expected, "FUNDING_STATUS")
+    if not any(debits):
+        _check(
+            "funding" not in obs["cost_stress"] and "funding_sensitivity" not in obs["metrics"],
+            "FUNDING_MISSING",
+        )
+        return debits
+    adjusted = [run["equity"][0]["value"]]
+    total = 0.0
+    for balance, debit in zip(run["equity"][1:], debits, strict=True):
+        total += debit
+        adjusted.append(balance["value"] - total)
+    score = _score([b / a - 1 for a, b in zip(adjusted, adjusted[1:])])
+    _check(
+        math.isclose(score, obs["cost_stress"]["funding"]["sharpe"], abs_tol=1e-10)
+        and math.isclose(
+            run["statistics"]["sharpe"]["value"] - score,
+            obs["metrics"]["funding_sensitivity"],
+            abs_tol=1e-10,
+        ),
+        "FUNDING_SCORE",
+    )
+    return debits
+
+
+def _audit(row, grid, bars, cfg, policy, obs, *, calendar=None):
     """Second calculation from balances, intervals and market data. No pandas reducers."""
     runs = {r["split"]: r for r in row["runs"]}
     full = runs["full"]
@@ -251,12 +347,16 @@ def _audit(row, grid, bars, cfg, policy, obs):
             delay[k] += magnitude * (
                 abs(close[k + 1] - close[k]) if k + 1 < n else bars.high.iloc[k] - bars.low.iloc[k]
             )
-    funding = [
-        gross_size[k - 1] * mark[k] * (abs(bars.funding_rate.iloc[k]) + policy["funding_shock"])
-        if k and (t.value // 60_000_000_000) % policy["funding_minutes"] == 0
-        else 0.0
-        for k, t in enumerate(bars.index)
-    ]
+    funding = (
+        audit_funding(row, bars, policy, obs, calendar)
+        if calendar is not None
+        else [
+            gross_size[k - 1] * mark[k] * (abs(bars.funding_rate.iloc[k]) + policy["funding_shock"])
+            if k and (t.value // 60_000_000_000) % policy["funding_minutes"] == 0
+            else 0.0
+            for k, t in enumerate(bars.index)
+        ]
+    )
     cost = cfg["backtest"]["economic_research_execution_cost"]
 
     def shock(debits):
@@ -301,10 +401,31 @@ def _audit(row, grid, bars, cfg, policy, obs):
         )
     }
     stressed.update(
-        funding=shock(funding),
+        **(dict(funding=shock(funding)) if any(funding) else {}),
         latency=shock(delay),
         liquidity=shock(liquidity(g, v, p) for g, v, p in zip(gross, volumes, close, strict=True)),
     )
+    if calendar is None:
+        _check(
+            obs["funding_evidence"]
+            == dict(
+                status="SCENARIO_ONLY"
+                if any(funding)
+                else "NO_EXPOSURE"
+                if any(
+                    t.value // 60_000_000_000 % policy["funding_minutes"] == 0 for t in bars.index
+                )
+                else "NO_EVENT",
+                model="HYPOTHETICAL_UTC_GRID",
+                minutes=policy["funding_minutes"],
+            ),
+            "FUNDING_SCENARIO",
+        )
+    if not any(funding):
+        _check(
+            "funding" not in obs["cost_stress"] and "funding_sensitivity" not in obs["metrics"],
+            "FUNDING_MISSING",
+        )
     for k, val in stressed.items():
         actual = (
             obs["cost_stress"][k] if k in obs["cost_stress"] else obs[k + "_stress"]["stressed"]
@@ -319,7 +440,7 @@ def _audit(row, grid, bars, cfg, policy, obs):
         turnover=math.fsum(gross) / cash,
         fee_drag=math.fsum(gross) * cost["fee_bps"] / 10000 / cash,
         slippage_sensitivity=score - stressed["slippage"],
-        funding_sensitivity=score - stressed["funding"],
+        **(dict(funding_sensitivity=score - stressed["funding"]) if any(funding) else {}),
         tail_risk=max(0.0, -mean(sorted(r)[: math.ceil(n * 0.05)])),
         exposure=mean(q * p / v for q, p, v in zip(gross_size, mark, balances[1:])),
         parameter_stability=max(

@@ -120,6 +120,8 @@ def _dataset(root, venue, run, *, archived_only=False):
     start = end - pd.Timedelta(days=1)
     first, stop = [v.value // 1_000_000 for v in (start, end)]
     native = venue["instId"]
+    from src.experiments import scheduled_research_family_v1 as family
+
     directory = root / "market"
     require(directory.resolve() == directory, "REDIRECTED_MARKET")
     fresh = not directory.exists()
@@ -128,9 +130,18 @@ def _dataset(root, venue, run, *, archived_only=False):
     with tempfile.TemporaryDirectory(dir=root) if fresh else nullcontext(directory) as temp:
         path = Path(temp) if fresh else directory
         pages = {}
+        original = {} if fresh else read_v1(review._regular(path / "source.json"))["pages"]
+        active = family._active.get()
         for role, (endpoint, _) in public.SERIES.items():
             inst = venue["uly"] if role == "index" else native
-            cursor = stop
+            # OKX after is exclusive. New scheduled corpora also request the final midnight.
+            include_close = role == "funding" and (
+                (fresh and active is not None and "funding_model" in active[1]["body"])
+                or (
+                    not fresh and original["funding_p0000.json"]["params"]["after"] == str(stop + 1)
+                )
+            )
+            cursor = stop + int(include_close)
             seen = set()
             for n in range(40):
                 params = dict(instId=inst, limit="100", after=str(cursor))
@@ -140,6 +151,8 @@ def _dataset(root, venue, run, *, archived_only=False):
                 file = path / filename
                 if fresh:
                     body, _ = _fresh_page(role, endpoint, params, limiter)
+                    if include_close:
+                        received = scheduled.now()
                     file.write_bytes(body)
                 raw = review._regular(file).read_bytes()
                 obj = json.loads(raw)
@@ -147,6 +160,10 @@ def _dataset(root, venue, run, *, archived_only=False):
                 pages[filename] = dict(
                     endpoint=endpoint, params=params, sha256=sha256(raw).hexdigest()
                 )
+                if include_close:
+                    pages[filename]["received"] = (
+                        received if fresh else original[filename]["received"]
+                    )
                 stamps = []
                 for row in obj["data"]:
                     if role == "funding":

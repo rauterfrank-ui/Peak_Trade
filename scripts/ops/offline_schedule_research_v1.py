@@ -185,8 +185,8 @@ def _corpus(work, run, design, packet, chain, key):
     archive = archives.NativeResearchExecutionArchiveV1(folder / "native-archive")
     packets = [archive._read_packet(i) for i in done["artifacts"]]
     s.family.verify(packets, job, done)
-    s.family.replay(work, packets, bars, config, design["sha256"])
-    return chain, bound, dict(market=s.dg(market), hashes=dict(hashes))
+    funding = s.family.replay(work, packets, bars, config, design["sha256"])
+    return chain, bound, dict(market=s.dg(market), hashes=dict(hashes), funding=funding)
 
 
 def _search(bound, terms):
@@ -434,7 +434,11 @@ class _Judge:
         status = "HOLD_RESEARCH"
         approval = None
         reason = decision["next_question"]
-        if decision["status"] == s.master.candidate.decisions.AWAITING:
+        funding = replay["funding"][facts["experiment"]]
+        if funding != "MEASURED":
+            _check(funding in ("NO_EVENT", "NO_EXPOSURE", "UNCONFIRMED"), "FUNDING_STATUS")
+            reason = "FUNDING_" + funding
+        elif decision["status"] == s.master.candidate.decisions.AWAITING:
             limit = context._at(self.terms["first_close"]) - s.MIN
             if (not saved.exists() and roles._clock() >= limit) or (
                 saved.exists() and _read(r.vault, saved.name)["reviewed_ns"] >= limit

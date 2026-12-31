@@ -83,6 +83,7 @@ def pages(t, monkeypatch):
             data = [
                 dict(
                     instId=native,
+                    instType="SWAP",
                     fundingTime=str(start + 28800000 * i),
                     fundingRate="0.00001",
                     realizedRate="0.00001",
@@ -170,6 +171,7 @@ def possible(prepared, monkeypatch):
         raw, source = original(root, venue, run, **kwargs)
         bars = t.bars.copy()
         bars.index = raw.index
+        bars["funding_rate"] = raw.funding_rate
         bars["decision_time"] = raw.index
         return bars, source
 
@@ -332,3 +334,47 @@ def test_precommitment(change):
     )
     with pytest.raises(ValueError, match="RESEARCH_GRID"):
         subject._terms(dict(terms, **change), dict(open_ns=1))
+
+
+def test_no_funding_exposure_keeps_other_results(prepared, monkeypatch):
+    t = prepared
+    # Synthetic change in cadence. The final short exits at 16:01, not 16:00.
+    # Require flat positions at 08:00, 15:30 and 23:30, never patch fills.
+    original = research.public.read_page
+
+    def page(endpoint, params, limiter):
+        payload, meta = original(endpoint, params, limiter)
+        if "funding-rate-history" in endpoint:
+            anchor = json.loads(payload)["data"][-1]
+            data = [
+                dict(anchor, fundingTime=str(int(anchor["fundingTime"]) + i * 60000))
+                for i in (1410, 930, 480, 0)
+            ]
+            return json.dumps(dict(code="0", data=data)).encode(), meta
+        return payload, meta
+
+    monkeypatch.setattr(research.public, "read_page", page)
+    for stop, span, step in ((480, 30, 0.125), (960, 90, 0.625)):
+        anchor = round(t.bars.close.iloc[stop - 100])
+        for i in range(stop - 100, stop):
+            price = anchor - min(span, i - (stop - 100)) * step + (i % 5) * 0.03125
+            for key in ("open", "close", "mark_price", "index_price", "high", "low"):
+                t.bars.iloc[i, t.bars.columns.get_loc(key)] = price + {
+                    "high": 0.5,
+                    "low": -0.5,
+                }.get(key, 0)
+    waiting = t.step()
+    assert waiting["status"] == "WAIT_READBACK" and "wake" in waiting, waiting
+    t.clock.now = pd.Timestamp(waiting["wake"]).timestamp()
+    held = t.step()
+    assert held["status"] == "HOLD_RESEARCH" and held["reason"] == "FUNDING_NO_EXPOSURE", held
+    assert t.step() == held
+    study = s.read_v1(t.private / "research.json")
+    assert set(study["replay"]["funding"].values()) == {"NO_EXPOSURE"}
+    assert s.read_v1(t.private / "verdict.json")["approval"] is None
+    chain = s.read_v1(next(t.store.rglob("chain.json")))
+    for trial in chain["research_panel"]["trials"]:
+        assert "funding_sensitivity" in trial["missing_metrics"]
+        assert "FUNDING_STRESS" in trial["unresolved"]
+        assert "fee_drag" in trial["supplemental"]["observations"]["metrics"]
+    assert not list(t.store.rglob("candidate-shadow/plan.json"))

@@ -530,3 +530,75 @@ def test_zero_volume_is_not_a_gap_or_permission_to_trade(family):
             x.evidence.observations(*args)
     with pytest.raises(ValueError, match="VOLUME_MISSING"):
         x.evidence.observations(row, grid, bars.drop(columns="volume"), c.cfg, offline.POLICY)
+
+
+def test_funding_history_clock_and_missing_exposure(family):
+    c = family
+    grid = deepcopy(c.packet["body"]["grid"])
+    row = grid[0]
+    full = next(r for r in row["runs"] if r["split"] == "full")
+    bars = c.bars.copy()
+    clock = bars.index
+    minute = 60000000000
+
+    def at(i):
+        return clock[0].value + i * minute
+
+    events = [
+        dict(at_ns=at(i), rate=rate, realized=paid, received_ns=at(1000), published_ns=None)
+        for i, rate, paid in [
+            (-1, "0.0001", "0"),
+            (59, "-0.007", "0"),
+            (179, "0.004", "-0.002"),
+            (239, "-0.01", "0.001"),
+        ]
+    ]
+    calendar = dict(events=events, known_ns=at(1001))
+    for event in events:
+        bars.loc[bars.index.as_unit("ns").asi8 > event["at_ns"], "funding_rate"] = float(
+            event["rate"]
+        )
+
+    def evaluate(*trades):
+        sample = _round_trips(clock, *trades)
+        for key in ("closed_trade_quantities", "closed_trade_intervals"):
+            full[key] = sample[key]
+        args = row, grid, bars, c.cfg, offline.POLICY
+        obs = x.evidence.observations(*args, calendar=calendar)
+        checked = x._audit(*args, obs, calendar=calendar)
+        return obs, checked
+
+    for side in (-1, 1):
+        obs, verified = evaluate((0, 59, side), (59, 179, -2 * side), (239, 400, side))
+        trace = obs["funding_evidence"]
+        assert trace["status"] == "MEASURED" and not trace["account_booking"]
+        a, b, d = trace["events"]
+        assert [e["interval_minutes"] for e in trace["events"]] == [60, 120, 60]
+        assert [e["quantity_before"] for e in trace["events"]] == [side, -2 * side, 0]
+        assert a["confirmation"] == "ZERO_RATE" and a["comparison"] == 0 and a["adverse_debit"] > 0
+        assert a["scenario_rate"] == pytest.approx(0.0001 + offline.POLICY["funding_shock"])
+        assert b["scenario_rate"] == pytest.approx(0.007 + offline.POLICY["funding_shock"])
+        assert b["comparison"] == pytest.approx(-2 * side * bars.mark_price.iloc[179] * 0.002)
+        assert not b["previous_known_before"] and d["adverse_debit"] == 0
+        assert not a["matches_grid"] and "funding_sensitivity" in verified["metrics"]
+        bad = deepcopy(obs)
+        bad["funding_evidence"]["events"][0]["quantity_before"] = -2 * side
+        with pytest.raises(ValueError, match="FUNDING_EVENT"):
+            x.audit_funding(row, bars, offline.POLICY, bad, calendar)
+    previous = obs["cost_stress"]["funding"]
+    events[2]["realized"] = None
+    assert trace["calendar"]["events"][2]["realized"] == "-0.002"
+    events[1]["received_ns"] = None
+    missing, _ = evaluate((0, 59, 1), (59, 179, -2), (239, 400, 1))
+    assert missing["funding_evidence"]["status"] == "UNCONFIRMED"
+    assert missing["funding_evidence"]["events"][1]["comparison"] is None
+    assert missing["cost_stress"]["funding"] == previous
+    assert missing["funding_evidence"]["events"][1]["previous_known_before"] is None
+    events[2]["realized"] = "0.01"
+    for status in ("NO_EXPOSURE", "NO_EVENT"):
+        obs, checked = evaluate((239, 400, 1))
+        assert obs["funding_evidence"]["status"] == status
+        assert "funding" not in obs["cost_stress"] and "funding_sensitivity" not in obs["metrics"]
+        assert "funding_sensitivity" in checked["uncertain"]
+        assert "fee" in obs["cost_stress"] and "exposure" in checked["metrics"]
+        del events[1:]

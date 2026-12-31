@@ -116,6 +116,7 @@ def _terms(
         family=windows,
         selection=evaluation.TRAIN_SELECTION,
         stress=stress,
+        funding_model=family.FUNDING_MODEL,
         criteria=criteria,
     )
 
@@ -464,6 +465,12 @@ def _disposition(detail, d):
         )
         return "RESEARCH_UNMEASURABLE"
     _check(variant is None, "ISSUE_SCOPE")
+    if (
+        reason == "SCHEDULED_FAMILY_FUNDING_SOURCE"
+        and source == "funding"
+        and detail["request"] is None
+    ):
+        return "RESEARCH_INVALID"
     if reason in _VOLUME and detail["request"] is None:
         return "RESEARCH_INVALID"
     if reason in ("RESEARCH_PAGE_UNAVAILABLE", "RESEARCH_PAGE_DEADLINE"):
