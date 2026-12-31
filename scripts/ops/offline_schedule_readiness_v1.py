@@ -601,3 +601,164 @@ def readback(root: Path, preview_packet, *, preview_pin, trusted, report_pin, ve
             **result,
         )
     )
+
+
+def _grid_originals(binding, origins, guard):
+    """Use only the two raw archives already authenticated by the cold study reader."""
+    external = study.external
+    [window] = binding["days"].values()
+    raw, _ = external._paths(window)
+    seals, series = [], []
+    check(
+        binding["channels"]["execution"] == external.ORIGINS["execution"]
+        and origins["binding"] == s.dg(binding),
+        "ORIGINAL_SOURCE",
+    )
+    for folder in binding["paths"]:
+        guard()
+        root = Path(folder[0])
+        capture = read(root, raw)
+        seal = read(root, external.marker(window))
+        check(seal["capture"] == s.dg(capture) and capture["window"] == window, "ORIGINAL_CAPTURE")
+        seals.append(s.dg(seal))
+        pages = iter(capture["pages"])
+
+        def get(role, endpoint, params):
+            page = next(pages, None)
+            check(
+                page
+                and (page["role"], page["endpoint"], page["params"]) == (role, endpoint, params),
+                "ORIGINAL_PAGE",
+            )
+            return funding.prep.fresh.rows(page["body"])
+
+        points, _ = external._market(window, get, bool(series))
+        check(next(pages, None) is None, "ORIGINAL_TAIL")
+        series.append(points)
+    check(
+        len(series) == 2 and s.dg(seals) == origins["pins"]["execution"]["captures"],
+        "ORIGINAL_SEALS",
+    )
+    return series
+
+
+def _match_grid(grids, selected, close):
+    # The exchange labels the open in milliseconds. Tapes label the close in nanoseconds.
+    at = (close - s.MIN) // funding.MS
+    for series in grids:
+        for role in ("ohlcv", "mark", "index"):
+            candle = series[role].get(at)
+            point = selected[role]
+            check(
+                candle
+                and candle[0] == point[0] == str(at)
+                and candle[-1] == point[-1] == "1"
+                and len(candle) == len(point) == (9 if role == "ohlcv" else 6)
+                and all(
+                    funding._rate(x) == funding._rate(y)
+                    for x, y in zip(candle[1:-1], point[1:-1], strict=True)
+                ),
+                "ORIGINAL_CANDLE",
+            )
+        settled = max((k for k in series["funding"] if k <= at), default=None)
+        item = selected["funding"]
+        check(
+            settled is not None
+            and settled == int(item["fundingTime"])
+            and all(
+                funding._rate(series["funding"][settled][k]) == funding._rate(item[k])
+                for k in ("fundingRate", "realizedRate")
+            ),
+            "ORIGINAL_SETTLEMENT",
+        )
+
+
+def _overlap(first, second, proof, grids, load, guard):
+    start = second["lock_before_ns"] + s.MIN
+    check(
+        second["minutes"] == 960
+        and second["ready_after_ns"] == start + 960 * s.MIN
+        and first["windows"]["A"]["first_close_ns"] == start,
+        "ORIGINAL_GRID",
+    )
+    seen = set()
+    phases = {}
+    for phase in ("A", "B"):
+        schedule = first["windows"][phase]
+        begin = schedule["first_close_ns"]
+        check(
+            schedule["count"] == 360
+            and schedule["last_close_ns"] == begin + 359 * s.MIN
+            and begin % s.MIN == 0
+            and start <= begin
+            and schedule["last_close_ns"] < second["ready_after_ns"],
+            "ORIGINAL_GRID",
+        )
+        pins = []
+        retries = 0
+        margin = s.MIN
+        for i in range(360):
+            guard()
+            close = begin + i * s.MIN
+            check(close not in seen, "ORIGINAL_DUPLICATE")
+            seen.add(close)
+            row, selected = load(phase, close)
+            _match_grid(grids, selected, close)
+            check(
+                i or int(selected["funding"]["fundingTime"]) * funding.MS == close - s.MIN,
+                "ORIGINAL_ANCHOR",
+            )
+            pins.append(s.dg(row))
+            retries += sum(len(x["attempts"]) - 1 for x in row["responses"].values())
+            margin = min(margin, close + s.MIN - ctx._at(row["recorded"]))
+        check(s.dg(pins) == proof["tapes"][phase]["tape"] and margin > 0, "ORIGINAL_TAPE")
+        phases[phase] = dict(
+            tape=s.dg(pins), count=len(pins), retries=retries, minimum_reserve_ns=margin
+        )
+    return dict(minutes=len(seen), phases=phases)
+
+
+def originals(first, second, left, right, work, guard):
+    """Join two full readbacks. No HTTP, signer, cloned bars or manual success flag."""
+    native = left["day"]["native"]
+    proof = read(Path(first["root"]), "witness/" + left["day"]["request"] + "/windows.json")
+    root = Path(second["root"])
+    manifest = read(root, "source/manifest.json")
+    origins = read(root, "source/context/" + right["context"] + "/observation/origins.json")
+    check(
+        s.dg(proof) == left["day"]["windows"]
+        and s.dg(manifest) == right["manifest"]
+        and s.dg(origins) == right["sources"],
+        "ORIGINAL_PINS",
+    )
+    binding = manifest["study"]
+    [window] = binding["days"].values()
+    check(
+        window["native"] == native == right["day"]["native"]
+        and ctx._at(window["start"]) == second["lock_before_ns"] + s.MIN
+        and ctx._at(window["end"]) + s.MIN == second["ready_after_ns"],
+        "ORIGINAL_WINDOW",
+    )
+    grids = _grid_originals(binding, origins, guard)
+    plans = {}
+    for phase, base in (("A", work), ("B", h._safe(work, "stunde-null-handoff/successor"))):
+        folder = h._safe(base, "candidate-shadow")
+        plan = read(folder, "plan.json")
+        check(
+            s.dg(plan) == proof["tapes"][phase]["plan"]
+            and plan["native"] == native
+            and ctx._at(plan["first_close"]) == first["windows"][phase]["first_close_ns"],
+            "ORIGINAL_PLAN",
+        )
+        plans[phase] = folder, plan
+
+    def load(phase, close):
+        folder, plan = plans[phase]
+        row = read(folder, f"observations/{close}.json")
+        return row, watch.windows.h.shadow._minute(plan, h._utc(ctx._iso(close)), row)
+
+    return dict(
+        native=native,
+        sources=right["sources"],
+        **_overlap(first, second, proof, grids, load, guard),
+    )

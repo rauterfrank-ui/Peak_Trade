@@ -121,6 +121,18 @@ def _requests(native, close, count):
         yield "mark", "/api/v5/public/mark-price", typed
 
 
+def requests_for(native, close, policy):
+    """The first book opens the stream before short-lived HTTP inputs, never after Mark."""
+    requests = list(_requests(native, close, policy["samples"]))
+    if not streams.enabled(native, policy):
+        return requests
+    if policy["freshness"]["xperp_source"] == fresh.BOOK_FIRST:
+        # Keep the first five pages (including both funding receipts) in their original order.
+        check([r[0] for r in requests[5:8]] == ["ticker", "oi", "book"], "PREFIX_ORDER")
+        requests.insert(5, requests.pop(7))
+    return [streams.route(req) for req in requests]
+
+
 def _page(request, sent, until):
     role, path, query = request
     check(sent < until, "PREFIX_CLOCK")
@@ -157,11 +169,7 @@ def _capture(case, policy, guard, *, previous=None, limiter=None):
         reader = streams.Reader(native, raw["stream"], clock, guard, state)
     try:
         previous_book = None
-        for request in _requests(
-            case["day"]["window"]["native"], start // s.MIN * s.MIN, policy["samples"]
-        ):
-            if reader is not None:
-                request = streams.route(request)
+        for request in requests_for(native, start // s.MIN * s.MIN, policy):
             role = request[0]
             while True:
                 guard()
@@ -211,12 +219,9 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
     product = products.slot(native)
     streaming = streams.enabled(native, policy)
 
-    def requests():
-        for request in _requests(native, close, policy["samples"]):
-            yield streams.route(request) if streaming else request
-
     start = raw["start"]
     close = start // s.MIN * s.MIN
+    requests = requests_for(native, close, policy)
     check(
         set(raw)
         == {"case", "host", "start", "pages"}
@@ -239,11 +244,11 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
             case,
             policy,
             raw,
-            requests(),
+            requests,
             raw["previous"],
             stream=streams.Replay(native, raw["stream"]) if streaming else None,
         )
-    for page, (role, path, query) in zip(raw["pages"], requests(), strict=True):
+    for page, (role, path, query) in zip(raw["pages"], requests, strict=True):
         check(
             set(page) == fresh.page_fields(policy, role, query)
             and (role, path, query) == (page["role"], page["path"], page["query"])

@@ -3503,5 +3503,6 @@
   "increment_reason_learning_stunde_null_requests_v1": "Share a deadline-ordered HTTP queue across offline study days and roles. Bound retry delays and transport timeouts. No activation or authority.",
   "increment_reason_learning_stunde_null_independent_index_v2": "Bind independent index capture and receipt time to the offline X-Perp book stream. Keep legacy replay and freshness thresholds. No activation or authority.",
   "increment_reason_learning_stunde_null_session_v1": "Bind confirmed offline learning histories before each new session. Keep each role and its independent comparison separate. No activation or authority.",
-  "increment_reason_learning_stunde_null_day_history_v1": "Bind MA ties to predeclared windows and pass confirmed prior observations between isolated offline days. No change to deployment, trading permissions or clocks."
+  "increment_reason_learning_stunde_null_day_history_v1": "Bind MA ties to predeclared windows and pass confirmed prior observations between isolated offline days. No change to deployment, trading permissions or clocks.",
+  "increment_reason_learning_original_supply_v1": "Bind scheduled public training and control archives before qualification, read early books and verify shared closes on both independently retained days. No operational authority."
 }

@@ -65,6 +65,8 @@ def _validate(plan, *, historical=False):
         and policy["config"] == p.config.canonical_decision_config_digest_v1(),
         "BOOT_DESIGN",
     )
+    if policy["freshness"].get("xperp_source") == p.fresh.BOOK_FIRST:
+        check(_windows(plan), "BOOT_WINDOWS")
     if _windows(plan):
         check(
             plan["minimum"] >= 2 and archive.compact(plan) and "resources" in plan, "BOOT_WINDOWS"
@@ -511,6 +513,11 @@ def _status(series, count, head):
         fit=series.fit,
         result=series.result,
     )
+    if (
+        series.stage == "PROPOSAL_ONLY"
+        and series.policy["freshness"].get("xperp_source") == p.fresh.BOOK_FIRST
+    ):
+        state["archive"] = dict(root=series.plan["root"], head=head)
     if "followup" in series.plan:
         state["followup"] = deepcopy(series.plan["followup"])
     pending = series.next()

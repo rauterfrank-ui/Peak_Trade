@@ -764,3 +764,119 @@ def test_four_roles_three_separate_days(tmp_path, monkeypatch):
     retained.pop(str(time - 4 * 3600 * NS) + "/forecast")
     with pytest.raises(ValueError):
         today._cut()
+
+
+def test_originals_refuse_missing_days(pair):
+    t = pair
+    begin(t)
+    with pytest.raises(ValueError, match="DUTY_UNMEASURED"):
+        t.host.originals(int(t.key))
+    with pytest.raises(ValueError, match="ORIGINAL_PAIR"):
+        t.host.originals(int(t.key) + s.DAY)
+
+
+def test_same_instrument_originals_across_all_closes():
+    minute = s.MIN
+    start = 1893456000 * NS + minute
+    second = dict(minutes=960, lock_before_ns=start - minute, ready_after_ns=start + 960 * minute)
+    first = dict(windows={})
+    grid = {k: {} for k in ("ohlcv", "mark", "index", "funding")}
+    proof = dict(tapes={})
+    data = {}
+    for phase, offset in (("A", 0), ("B", 480)):
+        begin = start + offset * minute
+        first["windows"][phase] = dict(
+            first_close_ns=begin, last_close_ns=begin + 359 * minute, count=360
+        )
+        anchor = (begin - minute) // 10**6
+        settlement = dict(fundingTime=str(anchor), fundingRate="0.001", realizedRate="-0.002")
+        grid["funding"][anchor] = settlement
+        pins = []
+        for i in range(360):
+            close = begin + i * minute
+            at = (close - minute) // 10**6
+            selected = dict(funding=settlement)
+            for role in ("ohlcv", "mark", "index"):
+                row = (
+                    [str(at), "1", "2", "1", "1"]
+                    + (["3", "3", "4"] if role == "ohlcv" else [])
+                    + ["1"]
+                )
+                selected[role] = grid[role][at] = row
+            item = dict(
+                recorded=ctx._iso(close + NS), responses={k: dict(attempts=[1]) for k in grid}
+            )
+            if i == 3:
+                item["responses"]["index"]["attempts"].append(2)
+            pins.append(s.dg(item))
+            data[phase, close] = item, selected
+        proof["tapes"][phase] = dict(tape=s.dg(pins))
+    other = deepcopy(grid)
+    guards = []
+
+    def run():
+        return subject.ready._overlap(
+            first,
+            second,
+            proof,
+            [grid, other],
+            lambda a, b: data[a, b],
+            lambda: guards.append(True),
+        )
+
+    result = run()
+    assert result["minutes"] == len(guards) == 720
+    assert all(
+        v["retries"] == 1 and v["minimum_reserve_ns"] == 59 * NS for v in result["phases"].values()
+    )
+    for role in ("ohlcv", "mark", "index"):
+        at = min(other[role])
+        other[role][at][4] = "1.00000000000000001"
+        with pytest.raises(ValueError, match="ORIGINAL_CANDLE"):
+            run()
+        other[role][at][4] = "1.0"
+    initial = other["funding"][min(other["funding"])]
+    initial["realizedRate"] = "0.001"
+    with pytest.raises(ValueError, match="ORIGINAL_SETTLEMENT"):
+        run()
+    initial["realizedRate"] = "-0.002"
+    other["funding"][min(other["funding"]) + 60000] = initial
+    with pytest.raises(ValueError, match="ORIGINAL_SETTLEMENT"):
+        run()
+    other["funding"].pop(min(other["funding"]) + 60000)
+    proof["tapes"]["B"]["tape"] = s.dg("changed")
+    with pytest.raises(ValueError, match="ORIGINAL_TAPE"):
+        run()
+    first["windows"]["B"] = first["windows"]["A"]
+    with pytest.raises(ValueError, match="ORIGINAL_DUPLICATE"):
+        run()
+
+
+def test_automatic_joint_readback_only_after_first_day(pair, monkeypatch):
+    t = pair
+    begin(t)
+    plan = deepcopy(t.host._plan())
+    day = int(t.key)
+    cls = type(t.host)
+    monkeypatch.setattr(cls, "_plan", lambda self: plan)
+    calls = []
+
+    def single(self, opening, current):
+        calls.append(opening)
+        return s.sealed(dict(status="READBACK_ONLY", authority="NONE", opening=opening))
+
+    def joint(self, opening, current, successor):
+        assert opening == day and current == plan and successor["body"]["opening"] == day + s.DAY
+        return s.sealed(dict(minutes=720))
+
+    monkeypatch.setattr(cls, "_single_readback", single)
+    monkeypatch.setattr(cls, "_originals", joint)
+    assert "originals" not in t.host.readback(day + s.DAY)["body"]
+    for entry in plan["days"]:
+        entry["proposal"]["body"]["study"]["preparation"]["freshness"] = dict(
+            xperp_source=subject.qualification.prep.fresh.BOOK_FIRST
+        )
+    assert "originals" not in t.host.readback(day)["body"]
+    packet = t.host.readback(day + s.DAY)
+    assert s.read(packet, packet["sha256"])["originals"]["body"]["minutes"] == 720
+    assert calls == [day + s.DAY, day, day + s.DAY]

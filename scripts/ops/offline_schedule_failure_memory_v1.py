@@ -48,9 +48,7 @@ def verify_gap(series, row):
     streaming = p.streams.enabled(native, policy)
     check(streaming == ("stream" in raw), "MEMORY_STREAM")
     stream = p.streams.Replay(native, raw["stream"]) if streaming else None
-    requests = list(p._requests(native, case["requested_ns"], policy["samples"]))
-    if streaming:
-        requests = [p.streams.route(req) for req in requests]
+    requests = p.requests_for(native, case["requested_ns"], policy)
     # Require the failure exactly at the tail, never inside an earlier accepted page.
     state = p.fresh.Capture(case, policy, raw["start"], prior)
     rejected = iter(raw["rejected"])
