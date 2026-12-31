@@ -1,0 +1,349 @@
+"""Read-only qualification of independently held 08c originals. Never issue approval."""
+
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+
+from scripts.ops import check_operating_boundaries_v1 as boundary
+from scripts.ops import check_n1_double_play_runtime_seal_v1 as n1
+from scripts.ops import offline_schedule_readiness_v1 as ready
+
+s, ctx, check = ready.s, ready.ctx, ready.check
+single = ready.study.protocol.single
+prep, trace = single.prep, single.trace
+VERSION = "s4.schedule.qualification.v1"
+
+
+def _release(revision, release):
+    """Check the target-side receipt, both Git parents and the effective checkout."""
+    root = Path(__file__).resolve().parents[2]
+    check(re.fullmatch("[0-9a-f]{40}", revision), "QUAL_REVISION")
+    ready.watch.intake.host.clean_revision(revision)
+    git = boundary._git
+    check(
+        git(root, "rev-parse", "refs/remotes/origin/main").decode().strip() == revision, "QUAL_MAIN"
+    )
+    _transition(root, revision, release)
+
+
+def _transition(root, revision, release):
+    git = boundary._git
+    check(git(root, "rev-parse", "HEAD").decode().strip() == revision, "QUAL_HEAD")
+    parents = git(root, "show", "-s", "--format=%P", revision).decode().split()
+    check(len(parents) == 2, "QUAL_MERGE")
+    base, head = parents
+    receipt = json.loads(git(root, "show", base + ":" + boundary.TRANSITION))
+    candidate = receipt["candidate_source_commit"]
+    check(
+        re.fullmatch("[0-9a-f]{40}", candidate)
+        and receipt["schema"] == "peaktrade.exact_source_transition.v1"
+        and receipt["runtime_authorization_effect"] == "NONE"
+        and s.stamp(receipt["pull_request"])
+        and boundary.MANIFEST in receipt["operating_paths"]
+        and git(root, "diff", "--name-only", base, revision, "--", boundary.MANIFEST)
+        .decode()
+        .splitlines()
+        == [boundary.MANIFEST]
+        and not receipt["n1_paths"]
+        and git(root, "merge-base", candidate, head).decode().strip() == candidate
+        and not git(root, "diff", "--name-only", base, revision, "--", boundary.TRANSITION)
+        and not boundary.verify_base(root, base)
+        and not n1.verify_base_policy(root, base),
+        "QUAL_TRANSITION",
+    )
+    receipt_parents = git(root, "show", "-s", "--format=%P", base).decode().split()
+    check(len(receipt_parents) == 2, "QUAL_TARGET")
+    approvals = [
+        dict(
+            head=commit,
+            environments=["learning-owner-go"],
+            reviewer="rauterfrank-ui",
+            state="approved",
+        )
+        for commit in (receipt_parents[1], head)
+    ]
+    check(
+        release
+        == dict(
+            main=revision,
+            signal=revision,
+            copy=revision,
+            reader=revision,
+            target=base,
+            head=head,
+            receipt=s.dg(receipt),
+            pull_request=receipt["pull_request"],
+            approvals=approvals,
+            authority="NONE",
+        ),
+        "QUAL_REVIEW",
+    )
+
+
+def _sample(sample, native, policy, lower, upper):
+    """Reconsume historical public pages, without calling the acquisition adapter."""
+    case, raw, known = sample["case"], sample["raw"], sample["known_ns"]
+    check(
+        s.stamp(known)
+        and case["day"]["window"]["native"] == native
+        and lower <= raw["start"] // s.MIN * s.MIN - 100 * s.MIN
+        and known <= upper,
+        "QUAL_SPLIT",
+    )
+    data, frames, close, period = prep._inputs(case, policy, raw, known)
+    detail = prep.regimes.classify(
+        policy, data["marks"], close, [x["book"] for x in frames], data["funding"], period
+    )
+    check(s.dg(detail) == sample["result"], "QUAL_REPLAY")
+    return known
+
+
+def _calibration(spec, report, options, known):
+    policy = spec["preparation"]
+    prior = policy["calibration"]
+    start, end, issued = (ctx._at(prior[k]) for k in ("start", "end", "known"))
+    check(
+        s.dg(report) == prior["source"]
+        and issued <= known
+        and s.dg(report["limits"]) == s.dg(policy["limits"])
+        and set(report["samples"]) == set(options)
+        and s.stamp(report["minimum"])
+        and report["method"].strip(),
+        "QUAL_CALIBRATION",
+    )
+    # Freeze all fitted terms before the first minute of any control input.
+    frozen = report["frozen_ns"]
+    check(s.stamp(frozen) and start < frozen < end, "QUAL_FREEZE")
+    for native, study in report["samples"].items():
+        check(set(study) == {"train", "control"}, "QUAL_GROUPS")
+        for group, lower, upper in (("train", start, frozen), ("control", frozen + 1, end)):
+            samples = study[group]
+            check(len(samples) >= report["minimum"], "QUAL_COVERAGE")
+            for sample in samples:
+                lower = _sample(sample, native, policy, lower, upper) + 1
+
+
+def _option(native, rule, journal, option, originals, risk, known):
+    funding, calendar = originals["funding"], originals["calendar"]
+    cal = rule["calendar"]
+    opening = ctx._at(journal["anchor"])
+    times = cal["events"]
+    first = option["points"][0]["at_ns"]
+    last = option["phases"][-1]["ticks"][-1]["at_ns"]
+    # Trials can span several periods. sample_case uses each trial's own due time.
+    earlier = [t for t in times if t * ctx.NS < opening]
+    check(
+        s.dg(funding) == journal["source"]
+        and s.dg(calendar) == cal["source"]
+        and funding["native"] == calendar["native"] == native
+        and funding["event"] == journal["event"]
+        and funding["known"] == journal["known"]
+        and calendar["known"] == cal["known"]
+        and ctx._at(calendar["event"]) <= ctx._at(cal["known"]) <= known
+        and ctx._at(journal["known"]) <= known
+        and funding["anchor"] == journal["anchor"]
+        and funding["method"] == "current_period"
+        and s.dg(calendar["events"]) == s.dg(times)
+        and s.stamp(funding["previous"])
+        and earlier
+        and earlier[0] * ctx.NS <= first
+        and earlier[-1] == funding["previous"]
+        and len([t for t in times if t * ctx.NS > last]) >= 2
+        and single.due(rule, opening // ctx.NS) == funding["following"]
+        and all(x["issuer"].strip() and x["reference"].strip() for x in (calendar, funding)),
+        "QUAL_CALENDAR",
+    )
+    p = rule["profile"]
+    terms = originals["terms"]
+    models = originals["models"]
+    check(
+        set(models) == {"pool", "funding_model", "slippage_model"}
+        and all(
+            s.dg(model) == p[key] and model["native"] == native for key, model in models.items()
+        )
+        and models["pool"]["allocation"] == p["allocation"]
+        and models["pool"]["currency"] == p["currency"]
+        and models["funding_model"]["unit"] == "fraction_per_event"
+        and models["slippage_model"]["basis"] == "observed_book_levels",
+        "QUAL_MODELS",
+    )
+    check(
+        set(p["contracts"]) == set(p["taker"]) == {native}
+        and 0 <= single.sync.number(p["taker"][native]) < 1
+        and s.dg(terms)
+        == s.dg(
+            dict(
+                native=native,
+                members=rule["members"],
+                minimum=rule["minimum"],
+                thresholds=rule["thresholds"],
+                profile=p,
+                stress_bps=rule["stress_bps"],
+                stress_size=rule["stress_size"],
+                risk=risk,
+                comparison=["all", *p["priority"]],
+                funding_unit="fraction_per_event",
+                fee_unit="fraction_of_notional",
+                slippage="observed_book_levels",
+            )
+        ),
+        "QUAL_TERMS",
+    )
+    rationale = originals["rationale"]
+    check(
+        s.dg(rationale) == rule["hypothesis"]
+        and rationale["terms"] == s.dg(terms)
+        and all(
+            rationale[k].strip()
+            for k in ("hypothesis", "coverage", "thresholds", "costs", "risk", "comparison")
+        ),
+        "QUAL_RATIONALE",
+    )
+
+
+def assignment(operator, preview, proposal, roles):
+    """Public payload for trace.message. No signature, authority or custody writes."""
+    p = s.read(preview, preview["sha256"])
+    keys = s.read(proposal, p["proposal"])["study"]["journal"]["keys"]
+    duty = {k: v for k, v in p.items() if k.endswith("_ns") and k != "checked_ns"}
+    duty.update(windows=p["windows"], options=s.dg(p["options"]))
+    check(
+        p["status"] == "PLAN_ONLY"
+        and p["authority"] == "NONE"
+        and set(roles) == {"supervisor", "author", "witness", "reader", "custodian"}
+        and roles["supervisor"] == operator
+        and all(type(v) is str and v.strip() == v and v for v in roles.values())
+        and len({roles[k].casefold() for k in ("author", "witness", "custodian")}) == 3
+        and roles["custodian"].casefold()
+        not in {roles[k].casefold() for k in ("reader", "supervisor")},
+        "QUAL_ROLES",
+    )
+    public = {role: sorted({v[role] for v in keys.values()}) for role in ("author", "witness")}
+    return dict(
+        schema=VERSION,
+        proposal=p["proposal"],
+        roles=roles,
+        keys=public,
+        revision=p["revision"],
+        day=p["open_ns"],
+        duty=duty,
+    )
+
+
+def _duties(case, body, lower):
+    public = case["keys"]
+    check(s.dg(body["duty"]) == s.dg(case["duty"]), "QUAL_DEADLINES")
+    check(set(body["proofs"]) == set(public), "QUAL_SIGNERS")
+    for role, expected in public.items():
+        proofs = body["proofs"][role]
+        check(sorted(proofs) == expected, "QUAL_SIGNERS")
+        for key in expected:
+            trace._verify(key, case, VERSION, role, key, proofs[key], lower, body["known_ns"])
+
+
+def anchors(p, body):
+    """Read-only namespaces. A day roster is independent of the chosen proposal."""
+    cal = body["calibration"]
+    training = {k: v["train"] for k, v in cal["samples"].items()}
+    frozen = dict(cal, samples=training)
+    day = str(p["open_ns"])
+    return {
+        "universe/" + p["revision"] + "/" + day: s.dg(body["universe"]),
+        "fit/" + day + "/" + str(cal["frozen_ns"]): s.dg(frozen),
+        "release/" + p["revision"]: s.dg(body["release"]),
+    }
+
+
+def address(plan, entry):
+    p = entry["preview"]["body"]
+    return "qualification/" + s.dg(
+        [VERSION, plan["operator"], p["revision"], p["root"], p["proposal"]]
+    )
+
+
+def _comparison(series, comparison):
+    engine = json.loads(s.CONFIG.read_bytes())["engine"]
+    terms = series["days"][0]
+    rules = comparison["criteria"]
+    edge = rules["minimum_edge"]
+    check(
+        s.dg(comparison["strategy"]) == s.dg(engine["economic_evaluation_v1"]["strategy_params"])
+        and s.dg(comparison["costs"]) == s.dg(engine["backtest"])
+        and s.dg(comparison["risk"]) == s.dg(engine["risk"])
+        and comparison["split"] == [720, 360, 360]
+        and s.dg(comparison["stress"]) == s.dg(terms["stress"])
+        and s.dg(comparison["baseline"]) == series["baseline"]
+        and {k: s.dg(v) for k, v in rules.items()} == terms["criteria"]
+        and rules["comparison"]["reference"] == s.dg(comparison["strategy"])
+        and rules["comparison"]["selection"] == "TRAIN_SHARPE_THEN_ID"
+        and all(rules[k]["method"].strip() for k in ("uncertainty", "replication"))
+        and edge["metric"].strip()
+        and edge["unit"].strip()
+        and type(edge["minimum"]) in (int, float)
+        and math.isfinite(edge["minimum"]),
+        "QUAL_COMPARISON",
+    )
+
+
+def verify(plan, entry, keeper, *, full):
+    """An external write-once address must already exist. Never infer it from local files."""
+    p = entry["preview"]["body"]
+    key = address(plan, entry)
+    pin = keeper.lookup(key)
+    check(s.pin(pin), "QUAL_MISSING")
+    if not full:
+        return pin
+    original = keeper.original(pin)
+    check(isinstance(original, dict), "QUAL_ORIGINAL")
+    body = s.read(original, pin)
+    known = body["known_ns"]
+    check(
+        body["schema"] == VERSION
+        and body["address"] == key
+        and s.stamp(known)
+        and known <= p["checked_ns"] < p["development_ns"]
+        and p["revision"] == plan["revision"]
+        and body["authority"] == "NONE",
+        "QUAL_BINDING",
+    )
+    proposal = s.read(entry["proposal"], p["proposal"])
+    spec = proposal["study"]
+    day = str(p["open_ns"])
+    options = spec["qualification"]["days"][day]
+    check(
+        body["universe"] == sorted(options)
+        and set(body["options"]) == set(options)
+        and set(p["options"]) == set(options),
+        "QUAL_UNIVERSE",
+    )
+    case = assignment(plan["operator"], entry["preview"], entry["proposal"], body["roles"])
+    lower = max(
+        ctx._at(spec["preparation"]["calibration"]["known"]),
+        *(ctx._at(r["calendar"]["known"]) for r in options.values()),
+        *(ctx._at(r["known"]) for r in spec["journal"]["funding"][day].values()),
+    )
+    _duties(case, body, lower)
+    _comparison(proposal["series"], body["comparison"])
+    for native, rule in options.items():
+        _option(
+            native,
+            rule,
+            spec["journal"]["funding"][day][native],
+            p["options"][native],
+            body["options"][native],
+            spec["observation"]["risk"],
+            known,
+        )
+    _calibration(spec, body["calibration"], options, known)
+    for location, expected in anchors(p, body).items():
+        check(
+            keeper.lookup(location) == expected, "QUAL_EXTERNAL_" + location.split("/")[0].upper()
+        )
+    try:
+        _release(plan["revision"], body["release"])
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("QUAL_GIT") from exc
+    check(keeper.lookup(key) == pin, "QUAL_CHANGED")
+    return pin

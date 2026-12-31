@@ -70,8 +70,10 @@ def due(rule, at):
 def check_calendar(rule, raw, opening_ns):
     [page] = [p for p in raw["pages"] if p["role"] == "funding"]
     [data] = prep.strict_json_v1(page["body"].encode())["data"]
+    previous = [t for t in rule["calendar"]["events"] if t * NS < opening_ns]
     check(
         int(data["fundingTime"]) * prep.MS == opening_ns
+        and (not previous or int(data["prevFundingTime"]) * prep.MS == previous[-1] * NS)
         and int(data["nextFundingTime"]) * prep.MS == due(rule, opening_ns // NS) * NS,
         "SINGLE_FUNDING",
     )

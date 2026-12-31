@@ -55,6 +55,13 @@ def later(t, offset):
 @pytest.fixture
 def pair(draft, monkeypatch):
     t = draft
+    # These synthetic days exercise coordination in isolation. They have no owner approval.
+    t.verify_originals = subject.qualification.verify
+    monkeypatch.setattr(
+        subject.qualification,
+        "verify",
+        lambda plan, entry, keeper, **kw: s.dg(entry["preview"]["sha256"]),
+    )
     t.office, t.vault = (t.folder.parent / name for name in ("office", "vault"))
     for path in t.office, t.vault:
         path.mkdir(mode=0o700)

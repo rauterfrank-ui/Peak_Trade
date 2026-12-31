@@ -8,6 +8,7 @@ import sqlite3
 from typing import Protocol
 
 from scripts.ops import offline_schedule_readiness_v1 as ready
+from scripts.ops import offline_schedule_qualification_v1 as qualification
 
 
 class PinKeeper(Protocol):
@@ -16,6 +17,8 @@ class PinKeeper(Protocol):
     def keep(self, address: str, digest: str) -> None: ...
 
     def lookup(self, address: str) -> str | None: ...
+
+    def original(self, digest: str) -> dict: ...
 
 
 s, h, watch, supply, study = ready.s, ready.h, ready.watch, ready.supply, ready.study
@@ -173,6 +176,38 @@ def _write(base, name, value, guard):
     check(read(base, name) == value, "DUTY_READBACK")
 
 
+def review(packet, *, trusted, keeper):
+    """Inspect every day without registration, capability issuance or custody writes."""
+    h.attribution._offline()
+    plan = s.read(packet, trusted)
+    check(
+        plan["schema"] == _VERSION and plan["authority"] == "NONE" and len(plan["days"]) >= 2,
+        "DUTY_BINDING",
+    )
+    office, vault = (Path(plan[k][0]) for k in ("office", "vault"))
+    check(_identity(office) == plan["office"] and _identity(vault) == plan["vault"], "DUTY_STORE")
+    _sequence(office, vault, plan["days"])
+    rows = []
+    for entry in plan["days"]:
+        _verify(entry, plan["revision"])
+        pin = qualification.verify(plan, entry, keeper, full=True)
+        rows.append(dict(preview=entry["preview"]["sha256"], qualification=pin))
+    return s.sealed(dict(status="REVIEW_ONLY", programme=trusted, days=rows, authority="NONE"))
+
+
+def _retain(keeper, entry, pin, guard):
+    guard()
+    key = "qualified/" + entry["preview"]["sha256"]
+    keeper.keep(key, pin)
+    guard()
+    check(keeper.lookup(key) == pin, "DUTY_QUALIFICATION")
+
+
+def _reopen(plan, entry, keeper, *, full=False):
+    pin = qualification.verify(plan, entry, keeper, full=full)
+    check(keeper.lookup("qualified/" + entry["preview"]["sha256"]) == pin, "DUTY_QUALIFICATION")
+
+
 def register(packet, *, trusted, revision, approval, veto, keeper):
     """Precommit all days before any selection. No poll, capture or implicit next day."""
     plan = s.read(packet, trusted)
@@ -184,8 +219,6 @@ def register(packet, *, trusted, revision, approval, veto, keeper):
         entries.append((Path(p["root"]), entry["proposal"], p["proposal"]))
     rebuilt = propose(office, vault, entries, revision=revision, operator=approval.operator)["body"]
     check(dict(rebuilt, days=plan["days"]) == plan, "DUTY_BINDING")
-    for entry in plan["days"]:
-        _verify(entry, revision)
 
     def guard():
         for entry in plan["days"]:
@@ -195,6 +228,8 @@ def register(packet, *, trusted, revision, approval, veto, keeper):
 
     guard()
     watch.intake.host.clean_revision(revision)
+    verified = review(packet, trusted=trusted, keeper=keeper)
+    pins = [row["qualification"] for row in verified["body"]["days"]]
     with watch.intake.exclusive_v1(h._safe(vault, "register.lock")):
         check(
             not os.path.lexists(office / "programme.json")
@@ -202,6 +237,9 @@ def register(packet, *, trusted, revision, approval, veto, keeper):
             "DUTY_REUSE",
         )
         guard()
+        for entry, pin in zip(plan["days"], pins, strict=True):
+            _retain(keeper, entry, pin, guard)
+            _reopen(plan, entry, keeper)
         keeper.keep("programme", trusted)
         check(keeper.lookup("programme") == trusted, "DUTY_CUSTODY")
         _write(vault, "programme.json", plan, guard)
@@ -282,6 +320,8 @@ class Programme:
                 "DUTY_SEQUENCE",
             )
             plan["days"].append(entry)
+        for entry in plan["days"]:
+            _reopen(plan, entry, self.keeper)
         return plan
 
     def follow(self, offer, *, approval):
@@ -317,9 +357,12 @@ class Programme:
         q = preview["body"]
         entry = dict(preview=preview, proposal=proposal, previous=last["sha256"], offer=trusted)
         _sequence(self.office, self.vault, [*plan["days"], entry])
+        pin = qualification.verify(plan, entry, self.keeper, full=True)
         with watch.intake.exclusive_v1(h._safe(self.vault, "register.lock")):
             check(self._plan()["days"][-1]["preview"] == last, "DUTY_COMPETING")
             _guard(plan, self.veto, q)
+            _retain(self.keeper, entry, pin, guard)
+            _reopen(plan, entry, self.keeper)
             self._put(str(day) + "/successor", entry, guard)
         return True
 
@@ -532,6 +575,7 @@ class Programme:
         if pin is None:
             if role != "supervisor":
                 return dict(status="WAIT_MANIFEST", wake_ns=p["development_ns"])
+            _reopen(plan, entry, self.keeper, full=True)
             error = self._prepare(entry, guard, stop)
             if error:
                 result = dict(status=error, wake_ns=None)
@@ -757,6 +801,7 @@ class Programme:
         [entry] = [e for e in plan["days"] if e["preview"]["body"]["open_ns"] == opening]
         p = entry["preview"]["body"]
         _guard(plan, self.veto, p)
+        _reopen(plan, entry, self.keeper, full=True)
         key = str(opening)
         end = self._get(key + "/end")
         pin = self._get(key + "/manifest")
