@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "acbcd147af1d40fde5a8334a2998af92d89a127b0f7e6d8b666ff621380951fc"
+      "sha256": "117b2b822c7f38bf7be54c6a5b48e12c59bfbf079d56536ea6c3fa1d89a3759a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "5913c3d4c38d9ad0802bfe0c0fb29e37c037cf50f1653f52b7d5f82a8c2f5089"
+      "sha256": "0025947a52034bd20bb4522c6cb82d891c074f7f9b8d5b32c9cbed19cce5b4d0"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -3274,7 +3274,7 @@
     {
       "path": "scripts/ops/offline_schedule_continuity_v1.py",
       "before_sha256": null,
-      "sha256": "affe6cbbdd4f86f5085a8f6b12064fcfed57d8ebcc63c8f3c53064150ecdc814"
+      "sha256": "082b9172b5dbb708f3162f68ff182c68b2bfdfa65e68963c6ef5d298e633cdec"
     },
     {
       "path": "scripts/ops/offline_schedule_cycle_v1.py",
@@ -3324,7 +3324,7 @@
     {
       "path": "scripts/ops/offline_schedule_history_v1.py",
       "before_sha256": null,
-      "sha256": "c38bf2d8c9a910abb5cd3617579e18c32af5e51573216908db84346e06d2b5ab"
+      "sha256": "719a0ef193217c985eb42ef98c9e12108f92f7bd808134163d70a026d4be74ec"
     },
     {
       "path": "scripts/ops/offline_schedule_market_v1.py",
@@ -5440,6 +5440,11 @@
       "path": "src/experiments/learning_research_chain_readback_v1.py",
       "before_sha256": null,
       "sha256": "ddc5088b79dd3919c4acc1194003b83f89c0bc05df7bcecc56e351b11aefb745"
+    },
+    {
+      "path": "src/experiments/monte_carlo.py",
+      "before_sha256": "c80cfd22a997e7b79660ee7ef89461fce2b05609a850bb2410abaf9c37c0936e",
+      "sha256": "135385a2ed04a78099e505ff3b1aa97289c5fd81ce778a985067d938c9f3049e"
     },
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
@@ -8762,6 +8767,16 @@
       "sha256": "795c8cf112ff2b5382d039e8e497709a5a03a6084b6abfb3f36392a24f8cc1c2"
     },
     {
+      "path": "src/research/linear_evidence/factor_exposure.py",
+      "before_sha256": "f73655b34a60d9acd45b1a33b5b07df43efa13ea1075dbb76369a6a2f11c7c11",
+      "sha256": "4165c0c47002ac2eca4e556ae974498d4fabc08650ace2903c2418307a2b0331"
+    },
+    {
+      "path": "src/research/linear_evidence/signal_orthogonality.py",
+      "before_sha256": "498febabecfb679afb67197b6ac8a03e9e65b92da372bf417ac43bc01e7844dc",
+      "sha256": "046e68dce79ab5814a8f49a3f470b986e9259d0553e63f1212f701c1b4d62d07"
+    },
+    {
       "path": "src/research/offline_recorded_mark_horizon_source_v1.py",
       "before_sha256": "a15b17f3f53f75d51c567e5cc6bf35560a2a8cdf473904c534abf9e7ed2773b9",
       "sha256": "d67a111c1d7003eb6eb11eac2ffa378f15af21d8d5110e15c2bdd71e02b801bd"
@@ -9030,6 +9045,11 @@
       "path": "tests/experiments/test_advanced_search_i28_v1.py",
       "before_sha256": null,
       "sha256": "a7d7e557d57900f977ab678599ea291de1dd0fd5543cd2dd76b7f1055e8c7ee7"
+    },
+    {
+      "path": "tests/experiments/test_block_bootstrap_replay.py",
+      "before_sha256": null,
+      "sha256": "2d515ec5da7bd466dfff9b0242a610ad9516e009eae140e252bf5e8495379cad"
     },
     {
       "path": "tests/experiments/test_canonical_advanced_search_v1.py",
@@ -10029,7 +10049,7 @@
     {
       "path": "tests/learning/test_stunde_null_schedule_continuity_v1.py",
       "before_sha256": null,
-      "sha256": "24da21e2b2a7420baf48e609450a7c51bbb61144b571ba098265cf854af5cc7d"
+      "sha256": "e924e4de111f3ce9d55975091c12c1dd6be4d43002088463d59422acdee59dae"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_cycle_v1.py",
@@ -12995,6 +13015,11 @@
       "path": "tests/research/test_offline_recorded_mark_horizon_source_v1.py",
       "before_sha256": "a6f459e2f83ed33fd6973f28f4913c00c5bbedf67310e47413b84175bf939543",
       "sha256": "0d0df1b609b5c479b01819461657f38ec7cf901d8cea88cd91b7380369339c73"
+    },
+    {
+      "path": "tests/research/test_signal_correlation_replay.py",
+      "before_sha256": null,
+      "sha256": "c441e2ecd1761802b20d5cb4a07a46899dd827eed8ef9037c236f913ca6ff2e0"
     },
     {
       "path": "tests/scripts/test_generate_demo_patches_for_promotion.py",

@@ -627,6 +627,14 @@ def test_preflight_timings_conflict(pair):
 
 
 def test_four_roles_three_separate_days(tmp_path, monkeypatch):
+    _role_days(tmp_path, monkeypatch, [103, 98, 102])
+
+
+def test_two_successive_effects_cold_replay(tmp_path, monkeypatch):
+    _role_days(tmp_path, monkeypatch, [103, 98, 102, 98])
+
+
+def _role_days(tmp_path, monkeypatch, prices):
     from tests.learning import test_stunde_null_session_v1 as fixture
     from tests.learning import test_stunde_null_attribution_v1 as original
     from scripts.ops import offline_schedule_history_v1 as memory
@@ -642,7 +650,7 @@ def test_four_roles_three_separate_days(tmp_path, monkeypatch):
     monkeypatch.setattr(memory, "_clock", lambda: time)
     plan = dict(days=[])
     prior = None
-    for i, price in enumerate([103, 98, 102]):
+    for i, price in enumerate(prices):
         d = fixture.day(i, monkeypatch)
         run = d.run
         time = fixture.s.ns(d.clock(15))
@@ -665,8 +673,13 @@ def test_four_roles_three_separate_days(tmp_path, monkeypatch):
             selection=s.dg(i),
             authority="NONE",
         )
-        folder = root / str(i) / "responses"
-        folder.mkdir()
+        folder = (
+            memory.signals._layout(root / str(i) / "copy")[0]
+            / "receiver"
+            / "s4-roles"
+            / str(run.id)
+        )
+        folder.mkdir(parents=True)
         s.publish_v1(folder / "execution.json", case)
 
         def guard():
@@ -717,8 +730,11 @@ def test_four_roles_three_separate_days(tmp_path, monkeypatch):
             prior = today.returned(store, run, folder, receipt)
             assert today.returned(store, run, folder, receipt) == prior
             for role in prior["roles"].values():
-                assert role["evaluation"]["full"]["probability"] == [None, 1.0, 0.5][i]
-                assert role["evaluation"]["improvement"] == [None, None, -0.25][i]
+                assert role["evaluation"]["full"]["probability"] == [None, 1.0, 0.5, 2 / 3][i]
+                assert (
+                    role["evaluation"]["improvement"]
+                    == [None, None, -0.25, pytest.approx(0.25 - 4 / 9)][i]
+                )
                 assert role["model_after"]["n"] == i + 1
             for name in ("chain.json", "completion-clock.json"):
                 s.publish_v1(work / name, dict(test=True))
@@ -753,9 +769,77 @@ def test_four_roles_three_separate_days(tmp_path, monkeypatch):
                 assert repeated["change"] == 1.0 and repeated["authority"] == "NONE"
             else:
                 assert repeated is None
-            memory.Day(owner, plan, day, guard).readback()
+            proof = memory.Day(replace(owner), plan, day, guard).readback()
+            assert proof["authority"] == "NONE" and proof["repeated"] == repeated
+            assert len(proof["forward"]["previous"]) == i
+            assert proof["forward"]["evaluation"] == prior["roles"]["1"]["evaluation"]
+            assert proof["forward"]["plan"] == s.dg(forward)
+            assert proof["forward"]["measurement"] == forward["measurement"]
+            assert set(proof["roles"]) == {"1", "2", "4", "5"}
+            dates = [str(x["preview"]["body"]["open_ns"]) for x in plan["days"]]
+            for k, role in proof["roles"].items():
+                assert role["scope"]["slot"] == int(k)
+                log = role["history"]
+                assert [v["day"] for v in log] == dates
+                assert [v["status"] for v in log] == ["NO_PAIRED_FORECAST"] * min(i + 1, 2) + [
+                    "CHANGED"
+                ] * max(i - 1, 0)
+                assert role["successive_changes"] == ([dates[-2:]] if i == 3 else [])
+                for parent, child in zip(log, log[1:]):
+                    assert child["parent"]["case"] == parent["case"]
+                    assert (
+                        child["parent"]["receipt"]["at_ns"]
+                        == parent["confirmed_ns"]
+                        < child["forecast_ns"]
+                    )
+                    assert child["evaluation"]["full"]["model"] == parent["model_after"]
+                if i >= 2:
+                    assert log[-1]["evaluation"]["improvement"] < 0
+    assert memory.Day(owner, plan, day, guard).readback() == proof
+
+    for attack in ("role", "time", "model", "score", "parent", "comparison", "label"):
+        with monkeypatch.context() as mp:
+            clone = SimpleNamespace(_get=owner._get, vault=owner.vault, keeper=keeper)
+            reader = memory.Day(clone, plan, day, guard)
+            normal = clone._get
+
+            def altered(key):
+                v = deepcopy(normal(key))
+                if key == dates[-1] + "/outcomes":
+                    if attack == "role":
+                        del v["roles"]["5"]
+                    if attack == "model":
+                        v["roles"]["1"]["model_after"]["n"] += 1
+                    if attack == "score":
+                        v["roles"]["4"]["evaluation"]["improvement"] = 1.0
+                    if attack == "label":
+                        v["roles"]["2"]["sample"]["value"] ^= 1
+                if key == dates[-1] + "/comparison" and attack == "comparison":
+                    v["result"]["difference"] += 1
+                return v
+
+            mp.setattr(clone, "_get", altered)
+
+            def retimed(key, kind):
+                stamp = today._load(key, kind)
+                if attack == "time" and key == dates[-1] and kind == "forecast":
+                    stamp["at_ns"] = fixture.s.ns(d.clock(16))
+                if attack == "parent" and key == dates[-2] and kind == "outcomes":
+                    stamp["at_ns"] = int(dates[-1])
+                return stamp
+
+            mp.setattr(reader, "_load", retimed)
+            with pytest.raises(ValueError, match="S4_HISTORY"):
+                reader.readback()
     with pytest.raises(ValueError, match="PARENT"):
         today.resolve(store, "scheduled-8888-s1/" + s.dg("not admitted"))
+    first = memory.signals._layout(root / "0" / "copy")[0]
+    receipt = next(first.glob("receiver/s4-roles/*/complete.json"))
+    raw = receipt.read_bytes()
+    receipt.write_bytes((folder / "complete.json").read_bytes())
+    with pytest.raises(ValueError, match="EXECUTION"):
+        memory.Day(owner, plan, day, guard).readback()
+    receipt.write_bytes(raw)
     prior_root = memory._store(plan["days"][0]["preview"]["body"])
     chain = next(prior_root.glob("*-s1/*/research/chain.json"))
     chain.write_bytes(b"{}")
@@ -880,3 +964,88 @@ def test_automatic_joint_readback_only_after_first_day(pair, monkeypatch):
     packet = t.host.readback(day + s.DAY)
     assert s.read(packet, packet["sha256"])["originals"]["body"]["minutes"] == 720
     assert calls == [day + s.DAY, day, day + s.DAY]
+
+
+def test_effect_needs_an_observed_target_and_a_changed_probability():
+    m = subject.history
+    context = dict(stage="open")
+    positive = dict(context=context, value=1)
+    sample = dict(positive, case="case", decision="decision", decision_at="then", known_at="later")
+
+    def classify(sample, history):
+        outcome = dict(
+            sample=sample,
+            evaluation=m._compare(m._readers(history), sample),
+            model_after=m.follow._fit([*history, sample]),
+        )
+        return m._effect("day", outcome, dict(day="parent", contributes=True), 10, 20)
+
+    assert classify(sample, [positive, positive])["status"] == "UNCHANGED"
+    assert classify(dict(sample, value=None), [positive, positive])["status"] == "NO_TARGET"
+    assert (
+        classify(dict(sample, context=dict(stage="other")), [positive, positive])["status"]
+        == "NO_PAIRED_FORECAST"
+    )
+    assert classify(sample, [positive, dict(positive, context=None)])["status"] == "UNCHANGED"
+    effect = classify(sample, [dict(positive, value=0), positive])
+    assert effect["status"] == "CHANGED" and effect["evaluation"]["improvement"] == 0.75
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_meta_priority_is_not_experiment_selection(changed):
+    m = subject.history
+    candidate = dict(
+        status="PROPOSED",
+        experiment_id="p",
+        parameter_region=dict(fast=5),
+        search_priority_score=7,
+        matched_meta_learning_proposal_ids=["idea"],
+    )
+    search = dict(candidates=[candidate], input_lineage=dict(meta_learning_identity="meta"))
+    choice = m.follow._proposal(search)
+    control = dict(choice, priority=4, experiment_id="q" if changed else "p", matching_proposals=[])
+    bindings = [
+        dict(
+            meta_learning_identity="meta",
+            experiment_ids=["earlier"],
+            research_proposal_ids=["idea"],
+        )
+    ]
+    meta = dict(meta_learning_identity="meta", research_proposals=[dict(proposal_id="idea")])
+    feedback = dict(
+        meta_input_binding=dict(
+            meta_learning_record=meta, source_bindings=[dict(experiment_id="earlier")]
+        ),
+        next_search_record=deepcopy(search),
+        productive_apply_authorized=False,
+        experiment_execution_performed=False,
+    )
+    result = dict(
+        first_search=search, first_artifact_id="measurement", campaign_meta_feedback=feedback
+    )
+    row = dict(
+        stage="FIRST",
+        actual=choice,
+        without_meta=control,
+        measured_artifact="measurement",
+        selection_changed_by_meta=changed,
+        meta_id="meta",
+        proposals=["idea"],
+    )
+    review = dict(searches=[row])
+    proof = m._searches(review, result, bindings)["FIRST"]
+    assert proof["selection_changed"] is changed
+    assert proof["priority_changed"] is (None if changed else True)
+    with pytest.raises(ValueError, match="BINDINGS"):
+        m._searches(review, result, [])
+    with pytest.raises(ValueError, match="STAGES"):
+        m._searches(dict(searches=[row, row]), result, bindings)
+    with pytest.raises(ValueError, match="CHOICE"):
+        m._searches(review, dict(result, first_artifact_id="another"), bindings)
+    with pytest.raises(ValueError, match="CONSUMPTION"):
+        m._searches(
+            dict(searches=[dict(row, selection_changed_by_meta=not changed)]), result, bindings
+        )
+    feedback["next_search_record"]["input_lineage"]["meta_learning_identity"] = "other"
+    with pytest.raises(ValueError, match="CONSUMPTION"):
+        m._searches(review, result, bindings)

@@ -929,8 +929,8 @@ class Programme:
             check(s.dg(manifest) == pin, "DUTY_ORIGINAL")
             calendar = ready.funding.advance(self, entry, manifest, "reader", None, stop, now)
             check(calendar["proof"] == end["funding"], "FUNDING_READBACK")
-        history.Day(self, plan, p, stop).readback()
-        return ready.readback(
+        learning = history.Day(self, plan, p, stop).readback(campaign=_original_contract(entry))
+        packet = ready.readback(
             Path(p["root"]),
             entry["preview"],
             preview_pin=entry["preview"]["sha256"],
@@ -939,6 +939,18 @@ class Programme:
             **({"programme": self} if calendar is not None else {}),
             veto=stop,
         )
+
+        if _original_contract(entry):
+            body = s.read(packet, packet["sha256"])
+            check(
+                learning["run_id"] == body["day"]["run"]
+                and learning["comparison"]["slot"] == body["day"]["slot"]
+                and learning["authority"] == "NONE"
+                and learning["forward"]["campaign"],
+                "DUTY_LEARNING",
+            )
+            return s.sealed(dict(body, learning=learning))
+        return packet
 
     def originals(self, opening):
         """Cold cross-check of one measured A/B pair against the next complete 08c grid."""
