@@ -127,6 +127,11 @@ def _waves(plan, series):
                 yield stage, size, waiting
 
 
+def first_history(plan):
+    questions = plan.get("followup", {}).get("questions", {})
+    return max([plan["issued_ns"], *(after_history(f["known_ns"]) for f in questions.values())])
+
+
 def estimate(plan, now, *, series=None, count=0):
     """Price a serial envelope, including minute boundaries, full rereads and custody."""
     limits = plan["resources"] if "resources" in plan else resources([], 0, 0)
@@ -134,7 +139,7 @@ def estimate(plan, now, *, series=None, count=0):
     check(span_ns < plan["budget_ns"] <= MIN, "BOOT_BUDGET")
     overhead, replay = limits["overhead_ns"], limits["replay_ns"]
     budget = plan["budget_ns"]
-    cursor = max(now, plan["issued_ns"])
+    cursor = max(now, first_history(plan))
     first = freeze = control = previous = None
     compact = archive.compact(plan)
     attempts = index = rereads = 0

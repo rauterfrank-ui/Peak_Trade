@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import os
+import json
 from pathlib import Path
 
 from scripts.ops.autonomy_control_v1 import ressourcen as ledger
@@ -110,6 +111,9 @@ def project(entries, timing, profile):
         # One table at freeze. Packet includes references, calibration the compact close.
         tables = 1 if layout.compact(timing) else entry["constraints"]["minimum"] * options + 3
         archive = packets * b["packet"] + tables * options * b["fit_row"] + b["calibration"]
+        if "followup" in row:
+            # One bound question set in the private plan. No duplicate public payloads.
+            archive += len(json.dumps({"followup": row["followup"]}, sort_keys=True).encode())
         work = profile["days"][day]
         add(entry["root"], archive + scratch, future=True)
         add(

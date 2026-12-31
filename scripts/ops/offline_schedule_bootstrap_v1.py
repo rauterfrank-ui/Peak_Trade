@@ -4,6 +4,7 @@ from copy import deepcopy
 import os
 from pathlib import Path
 
+from scripts.ops import offline_schedule_failure_memory_v1 as memory
 from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_archive_v1 as archive
 from scripts.ops import offline_schedule_capacity_v1 as capacity
@@ -99,6 +100,7 @@ def _plan(
     floor_ns,
     step_ns,
     windowed=False,
+    followup=None,
 ):
     if windowed:
         check(
@@ -123,6 +125,9 @@ def _plan(
     )
     if windowed:
         plan["window_method"] = p.fresh.WINDOWS
+    if followup is not None:
+        check(windowed, "MEMORY_WINDOWS")
+        plan["followup"] = deepcopy(followup)
     return plan
 
 
@@ -139,6 +144,7 @@ def initialize(
     floor_ns,
     step_ns,
     draft_pin=None,
+    _followup=None,
     _resources=None,
     guard,
 ):
@@ -165,6 +171,7 @@ def initialize(
         floor_ns=floor_ns,
         step_ns=step_ns,
         windowed=windowed,
+        followup=_followup,
     )
     if type(guard) is storage.Guard and not archive.compact(guard.body):
         del plan["archive"]
@@ -205,7 +212,12 @@ def _capture(native, policy, start, stop, guard):
     seed = dict(start_ns=start, stop_ns=stop, venue=venue, current=current)
     case, prior = q.seed_case(native, policy, seed)
     guard()
-    raw = p._capture(case, policy, guard, previous=prior, limiter=limiter)
+    try:
+        raw = p._capture(case, policy, guard, previous=prior, limiter=limiter)
+    except p.fresh.Gap as exc:
+        if exc.partial is not None:
+            exc.partial.update(seed=seed, case=case)
+        raise
     known = p.clock()
     sample = dict(seed=seed, case=case, raw=raw, known_ns=known)
     q.verify_seed(sample, native, policy)
@@ -231,10 +243,12 @@ class _Series:
         self.samples = {n: dict(train=[], control=[]) for n in plan["universe"]}
         self.options = {}
         self.tries = {n: 0 for n in self.samples}
-        self.ready = dict.fromkeys(self.samples, plan["issued_ns"])
+        self.ready = dict.fromkeys(self.samples, capacity.first_history(plan))
         self.last = plan["issued_ns"]
         self.stage = "train"
         self.failures = []
+        self.gaps = {}
+        self.baseline = None
         self.listings = {}
         self.observed = False
         self.fit = None
@@ -301,6 +315,9 @@ class _Series:
         self.tries[native] += 1
         if "failure" in row:
             check("sample" not in row and type(row["failure"]) is str, "BOOT_FAILURE")
+            if "partial" in row:
+                # Replay at the failing step, before retry deadlines or the frozen policy change.
+                self.gaps[s.dg(row)] = memory.verify_gap(self, row)
             self.failures.append(row)
             if (
                 self.stage == "control"
@@ -348,7 +365,14 @@ class _Series:
                 step_ns=plan["step_ns"],
                 windowed=_windows(plan),
             )
+            if plan.get("followup", {}).get("questions"):
+                self.baseline = memory.first_window(plan, trains, done)
             self.fit["frozen_ns"] = self._known(row, record)
+            if self.baseline is not None:
+                self.baseline["frozen_ns"] = self.fit["frozen_ns"]
+                if record:
+                    row["baseline_pin"] = s.dg(self.baseline)
+                check(row["baseline_pin"] == s.dg(self.baseline), "MEMORY_BASELINE")
             self.fit_pin = s.dg(self.fit)
             self.policy = dict(
                 self.policy, freshness=dict(self.policy["freshness"], gap_fit=self.fit)
@@ -370,6 +394,9 @@ class _Series:
             limits=self.policy["limits"],
             training_failures=self.failures,
         )
+        comparison = None
+        if "followup" in plan:
+            comparison = memory.compare(plan, self.samples, self.fit, self.baseline)
         digest = s.dg(report)
         known = self._known(row, record)
         prior = dict(
@@ -384,14 +411,32 @@ class _Series:
         self.result = dict(
             preparation=policy, calibration=report, options=self.options, authority="NONE"
         )
+        if comparison is not None:
+            self.result["followup"] = comparison
         self.stage = "PROPOSAL_ONLY"
 
 
-def _read(root, trusted, *, prefix=None):
+def _resolve(sources, names, cutoff, ancestors=()):
+    def prior(root, head):
+        check(root not in ancestors, "MEMORY_CYCLE")
+        return _read(root, head, ancestors=ancestors)
+
+    return memory.resolve(sources, names, min(cutoff, p.clock()), prior)
+
+
+def _read(root, trusted, *, prefix=None, ancestors=()):
     q.ready.signals._layout(root)
     read = prefix.read if prefix is not None else s.read_v1
     plan = read(root / "plan.json")
     check(plan["root"] == str(root) and plan["issued_ns"] <= p.clock(), "BOOT_LOCATION")
+    if "followup" in plan:
+        task = plan["followup"]
+        check(
+            _windows(plan)
+            and task
+            == _resolve(task["sources"], plan["universe"], plan["issued_ns"], (*ancestors, root)),
+            "MEMORY_CHANGED",
+        )
     series = _Series(plan)
     head = s.dg(plan)
     count = 0
@@ -440,8 +485,12 @@ def _status(series, count, head):
         fit=series.fit,
         result=series.result,
     )
+    if "followup" in series.plan:
+        state["followup"] = deepcopy(series.plan["followup"])
     pending = series.next()
     if pending is None:
+        if any("partial" in r for r in series.failures) or "followup" in series.plan:
+            state["failure_memory"] = [dict(kind="archive", root=series.plan["root"], head=head)]
         return state
     earliest, _, native = pending
     now = p.clock()
@@ -528,6 +577,10 @@ def _step(root, series, count, trusted, guard, prefix):
 
     try:
         row["sample"] = _capture(native, series.policy, start, stop, observe_guard)
+    except p.fresh.Gap as exc:
+        row["failure"] = str(exc)
+        if exc.partial is not None:
+            row["partial"] = exc.partial
     except _HistoryPending as exc:
         row["listing"] = exc.venue
     except TimeoutError:
@@ -611,12 +664,25 @@ def _terms(study, constraints):
 
 
 def provision_study(
-    root, draft, *, constraints, trusted, guard, wait_until, checkpoint, _resources=None
+    root,
+    draft,
+    *,
+    constraints,
+    trusted,
+    guard,
+    wait_until,
+    checkpoint,
+    _resources=None,
+    failure_memory=None,
 ):
     """Supply one new day draft. Never change the caller's draft or a signed proposal."""
     study = deepcopy(draft)
     options, lead, period = _terms(study, constraints)
+    guard()
+    followup = _resolve(failure_memory, list(options), p.clock())
     anchor = s.dg([study, constraints])
+    if followup is not None:
+        anchor = s.dg([anchor, followup])
     if _resources is not None:
         anchor = s.dg([anchor, _resources])
     if trusted is None:
@@ -627,6 +693,7 @@ def provision_study(
             guard=guard,
             lead_ns=lead,
             draft_pin=anchor,
+            _followup=followup,
             _resources=_resources,
             **constraints,
         )
@@ -665,6 +732,7 @@ def plan_studies(
     overhead_ns,
     replay_ns,
     storage_profile=None,
+    failure_memory=None,
     _legacy=False,
     _compact_v2=False,
 ):
@@ -729,6 +797,7 @@ def plan_studies(
                     start_ns // MIN * MIN - 100 * MIN,
                     ctx._at(period["end"]),
                 )
+        followup = _resolve(failure_memory, list(options), start_ns)
         plan = _plan(
             list(options),
             study["preparation"],
@@ -736,6 +805,7 @@ def plan_studies(
             limits,
             lead_ns=lead,
             windowed=windowed,
+            followup=followup,
             **constraints,
         )
         if _legacy:
@@ -774,6 +844,9 @@ def plan_studies(
         for row, (_, plan) in zip(rows, days, strict=True):
             row["windows_per_group"] = plan["minimum"]
             row["retry_reserve"] = plan["attempts"] - plan["minimum"]
+            if failure_memory is not None:
+                row["followup"] = plan["followup"]
+                timing["failure_memory"] = deepcopy(failure_memory)
     if _legacy:
         del timing["archive"]
     if storage_profile is not None:
@@ -792,6 +865,7 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
     check("storage" in body, "STORAGE_REQUIRED")
     ticket = body["storage"]
     timing["storage_profile"] = ticket["body"]["profile"]
+    timing["failure_memory"] = body.get("failure_memory")
     timing["_legacy"] = not archive.compact(body)
     timing["_compact_v2"] = archive.compact(body) and not _windows(body)
     check(plan_studies(entries, **timing)["sha256"] == trusted, "BOOT_PROGRAMME")
@@ -799,6 +873,7 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
     limits["programme"] = trusted
     check(set(heads) == {r["day"] for r in body["days"]}, "BOOT_HEADS")
     results = []
+    references = []
     # Validate all archived predecessors before any new claim. No missing middle day.
     pending = False
     work = []
@@ -813,8 +888,12 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
         else:
             check(not pending, "BOOT_HEADS")
             series, _ = _read(root, head)
+            anchor = s.dg([entry["draft"], constraints])
+            if "followup" in row:
+                check(series.plan.get("followup") == row["followup"], "MEMORY_CHANGED")
+                anchor = s.dg([anchor, row["followup"]])
             check(
-                series.plan["draft_pin"] == s.dg([s.dg([entry["draft"], constraints]), limits]),
+                series.plan["draft_pin"] == s.dg([anchor, limits]),
                 "BOOT_DRAFT",
             )
             check(_windows(series.plan) == _windows(body), "BOOT_WINDOWS")
@@ -848,13 +927,27 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
             wait_until=wait_until,
             checkpoint=lambda pin, day=key: checkpoint(day, pin),
             _resources=limits,
+            failure_memory=body.get("failure_memory"),
         )
         guard()
+        references.extend(result.get("failure_memory", []))
         if result["status"] != "PROPOSAL_ONLY":
-            return dict(authority="NONE", status=result["status"], day=key)
+            return dict(
+                authority="NONE",
+                status=result["status"],
+                day=key,
+                **({"failure_memory": references} if references else {}),
+                **({"followup": result["followup"]} if "followup" in result else {}),
+            )
         result["study"]["storage"] = deepcopy(ticket)
         results.append(result)
         earliest = (
             ctx._at(result["result"]["preparation"]["calibration"]["end"]) + capacity.INTERVAL
         )
-    return dict(authority="NONE", status="PROPOSAL_ONLY", programme=trusted, days=results)
+    return dict(
+        authority="NONE",
+        status="PROPOSAL_ONLY",
+        programme=trusted,
+        days=results,
+        **({"failure_memory": references} if references else {}),
+    )

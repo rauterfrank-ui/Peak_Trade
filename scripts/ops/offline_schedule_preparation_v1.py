@@ -184,6 +184,9 @@ def _capture(case, policy, guard, *, previous=None, limiter=None):
                     pages.append(page)
                     break
                 raw["rejected"].append(dict(position=len(pages), page=page))
+    except fresh.Gap as exc:
+        exc.partial = dict(raw=raw, failed_page=exc.page)
+        raise
     finally:
         if reader is not None:
             reader.close()

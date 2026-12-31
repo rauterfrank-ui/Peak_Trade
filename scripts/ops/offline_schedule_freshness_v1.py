@@ -183,6 +183,17 @@ def _stamp(value):
     return int(value) * MS
 
 
+class Gap(ValueError):
+    """Preserve the first disqualifying public page without accepting it."""
+
+    def __init__(self, reason, page, distance, limit):
+        super().__init__("S4_SCHEDULE_FRESH_" + reason)
+        self.page = page
+        self.distance = distance
+        self.limit = limit
+        self.partial = None
+
+
 class Capture:
     """Same first-usable-page rule at acquisition and replay. No sample restarts."""
 
@@ -299,12 +310,14 @@ class Capture:
                     pending = event < when
             prior = self.events.get(role)
             if prior is not None:
-                require(event <= prior + self.gaps[role], "GAP")
+                if event > prior + self.gaps[role]:
+                    raise Gap("GAP", page, event - prior, self.gaps[role])
                 pending |= event <= prior
             if role == "mark":
                 pending |= event < self.close
                 if self.last_mark is not None:
-                    require(received - self.last_mark <= self.gaps[role], "MARK_GAP")
+                    if received - self.last_mark > self.gaps[role]:
+                        raise Gap("MARK_GAP", page, received - self.last_mark, self.gaps[role])
             pending |= received - event > age(self.policy, role)
             if not pending:
                 self.events[role] = event
