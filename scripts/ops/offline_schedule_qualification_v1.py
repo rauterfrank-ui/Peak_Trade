@@ -10,6 +10,10 @@ from scripts.ops import check_operating_boundaries_v1 as boundary
 from scripts.ops import check_n1_double_play_runtime_seal_v1 as n1
 from scripts.ops import offline_schedule_readiness_v1 as ready
 
+from src.ops.full_core_live_path_composition_root_v1 import (
+    current_productive_canonical_price_provenance_v1 as price,
+)
+
 s, ctx, check = ready.s, ready.ctx, ready.check
 single = ready.study.protocol.single
 prep, trace = single.prep, single.trace
@@ -82,7 +86,151 @@ def _transition(root, revision, release):
     )
 
 
-def _sample(sample, native, policy, lower, upper):
+def seed_venue(native, policy, venue, start, stop):
+    product = prep.products.slot(native)
+    close = start // s.MIN * s.MIN
+    request = next(prep._requests(native, close, policy["samples"]))
+    check(
+        s.stamp(start)
+        and s.stamp(stop)
+        and stop % ctx.NS == 0
+        and set(venue) == {"role", "path", "query", "sent", "received", "body"}
+        and (venue["role"], venue["path"], venue["query"]) == request
+        and s.stamp(venue["sent"])
+        and s.stamp(venue["received"])
+        and start <= venue["sent"] <= venue["received"] < stop <= close + s.MIN,
+        "SEED_SOURCE",
+    )
+    [terms] = prep.fresh.rows(venue["body"])
+    check(
+        terms["instId"] == native
+        and terms["instType"] == product.instrument_type
+        and terms["state"] == "live"
+        and terms["uly"] == product.index_id
+        and terms["ctType"] == "linear"
+        and terms["ctValCcy"] == product.base_currency
+        and terms["settleCcy"] == product.settlement_currency
+        and re.fullmatch(r"[0-9]{1,13}", terms["listTime"])
+        and 0 < int(terms["listTime"]) * prep.MS <= venue["received"]
+        and all(
+            prep.regimes.number(terms[k]) > 0
+            for k in ("ctVal", "ctMult", "minSz", "lotSz", "tickSz")
+        ),
+        "SEED_VENUE",
+    )
+    return terms
+
+
+def seed_case(native, policy, seed):
+    """Resolve the actual contract and due time before the first prefix page."""
+    funding = ready.funding
+    venue, current = seed["venue"], seed["current"]
+    start, stop = seed["start_ns"], seed["stop_ns"]
+    product = prep.products.slot(native)
+    close = start // s.MIN * s.MIN
+    terms = seed_venue(native, policy, venue, start, stop)
+    check(
+        set(seed) == {"venue", "current", "start_ns", "stop_ns"}
+        and int(terms["listTime"]) * prep.MS <= close - 100 * s.MIN
+        and current["request"] == funding.request(native, 0, False),
+        "SEED_SOURCE",
+    )
+    funding._verify_attempts(
+        current,
+        native,
+        False,
+        policy["freshness"],
+        stop,
+        prep.fresh.age(policy, "funding"),
+        start=venue["received"],
+    )
+    notice = funding.parse(native, current["raw"], history=False)
+    due = notice["at_ns"]
+    check(
+        notice["previous_ns"] <= current["sent_ns"]
+        and all(notice[k] % s.MIN == 0 for k in ("previous_ns", "at_ns", "forecast_ns")),
+        "SEED_GRID",
+    )
+    window = dict(native=native)
+    if product.instrument_type == "FUTURES":
+        window["xperp"] = prep.products.projection(product, terms, close - 100 * s.MIN, due)
+    case = dict(day=dict(window=window, opening_ns=due), requested_ns=close, at=stop // ctx.NS)
+    return case, prep.fresh.funding_point(dict(body=current["raw"]))
+
+
+def verify_seed(sample, native, policy):
+    seed, raw = sample["seed"], sample["raw"]
+    case, prior = seed_case(native, policy, seed)
+    check(
+        sample["case"] == case
+        and raw["previous"] == prior
+        and seed["current"]["received_ns"] <= raw["start"] <= sample["known_ns"] < seed["stop_ns"],
+        "SEED_LINK",
+    )
+    [first] = prep.fresh.rows(seed["venue"]["body"])
+    [actual] = prep.fresh.rows(raw["pages"][0]["body"])
+    check(
+        all(
+            first[k] == actual[k]
+            for k in ("ctVal", "ctMult", "minSz", "lotSz", "tickSz", "listTime")
+        ),
+        "SEED_TERMS",
+    )
+    settled = ready.funding.parse(native, raw["pages"][3]["body"], history=True)
+    latest = ready.funding.parse(native, raw["pages"][4]["body"], history=False)
+    check(
+        settled["at_ns"] == latest["previous_ns"] == int(prior[1]["prevFundingTime"]) * prep.MS
+        and latest["at_ns"] == case["day"]["opening_ns"]
+        and latest["forecast_ns"] == int(prior[1]["nextFundingTime"]) * prep.MS,
+        "SEED_FUNDING",
+    )
+
+    for i in range(7, len(raw["pages"]), 3):
+        book, index, mark = raw["pages"][i : i + 3]
+        check(
+            int(prep.fresh.rows(book["body"])[0]["ts"]) * prep.MS >= case["requested_ns"],
+            "SEED_BOOK",
+        )
+        provenance = price.build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
+            mark_price_payload=json.loads(mark["body"]),
+            venue_native_id=native,
+            index_from_index_tickers=json.loads(index["body"]),
+            index_acquired_at_utc=ctx._iso(index["received"]),
+            mark_acquired_at_utc=ctx._iso(mark["received"]),
+        )
+        check(
+            provenance.require_current_mark_clock_v1(observed_unix=mark["received"] / ctx.NS)
+            >= case["requested_ns"] / ctx.NS,
+            "SEED_PRICE",
+        )
+
+
+def seed_continuity(previous, sample):
+    if previous is None:
+        return
+    old = previous["raw"]
+    first, latest = [prep.fresh.rows(x["seed"]["venue"]["body"])[0] for x in (previous, sample)]
+    check(
+        all(
+            first[k] == latest[k]
+            for k in ("instId", "ctVal", "ctMult", "minSz", "lotSz", "tickSz", "listTime")
+        ),
+        "SEED_CHANGED",
+    )
+    at, row = prep.fresh.prior_funding(old)
+    when, current = sample["raw"]["previous"]
+    check(
+        (when > at or (when == at and row == current))
+        and int(current["fundingTime"]) >= int(row["fundingTime"])
+        and (
+            current["fundingTime"] == row["fundingTime"]
+            or int(current["prevFundingTime"]) >= int(row["fundingTime"])
+        ),
+        "SEED_ROLLBACK",
+    )
+
+
+def _sample(sample, native, policy, lower, upper, *, training=False):
     """Reconsume historical public pages, without calling the acquisition adapter."""
     case, raw, known = sample["case"], sample["raw"], sample["known_ns"]
     check(
@@ -92,12 +240,28 @@ def _sample(sample, native, policy, lower, upper):
         and known <= upper,
         "QUAL_SPLIT",
     )
-    data, frames, close, period = prep._inputs(case, policy, raw, known)
+    data, frames, close, period = prep._inputs(case, policy, raw, known, training=training)
     detail = prep.regimes.classify(
         policy, data["marks"], close, [x["book"] for x in frames], data["funding"], period
     )
     check(s.dg(detail) == sample["result"], "QUAL_REPLAY")
     return known
+
+
+def propose_gaps(policy, options, training, *, frozen_ns, minimum, floor_ns, step_ns):
+    """Fit the entire declared universe before control. Do not select or substitute a slot."""
+    check(set(options) == set(training) and options, "QUAL_FIT_UNIVERSE")
+    for native, samples in training.items():
+        check(
+            all(
+                x["case"]["day"]["window"].get("xperp") == options[native].get("xperp")
+                for x in samples
+            ),
+            "QUAL_PRODUCT",
+        )
+    return prep.fit_gaps(
+        policy, training, frozen_ns=frozen_ns, minimum=minimum, floor_ns=floor_ns, step_ns=step_ns
+    )
 
 
 def _calibration(spec, report, options, known):
@@ -116,7 +280,23 @@ def _calibration(spec, report, options, known):
     # Freeze all fitted terms before the first minute of any control input.
     frozen = report["frozen_ns"]
     check(s.stamp(frozen) and start < frozen < end, "QUAL_FREEZE")
+    fit = policy.get("freshness", {}).get("gap_fit")
+    check(report.get("gap_fit") == fit, "QUAL_FIT_ANCHOR")
+    if fit is not None:
+        rule = policy["freshness"].copy()
+        del rule["gap_fit"]
+        derived = propose_gaps(
+            dict(policy, freshness=rule),
+            options,
+            {native: group["train"] for native, group in report["samples"].items()},
+            frozen_ns=frozen,
+            minimum=report["minimum"],
+            floor_ns=fit["floor_ns"],
+            step_ns=fit["step_ns"],
+        )
+        check(derived == fit, "QUAL_FIT")
     for native, study in report["samples"].items():
+        previous = None
         check(set(study) == {"train", "control"}, "QUAL_GROUPS")
         for group, lower, upper in (("train", start, frozen), ("control", frozen + 1, end)):
             samples = study[group]
@@ -126,7 +306,12 @@ def _calibration(spec, report, options, known):
                     sample["case"]["day"]["window"].get("xperp") == options[native].get("xperp"),
                     "QUAL_PRODUCT",
                 )
-                lower = _sample(sample, native, policy, lower, upper) + 1
+                if "seed" in sample or "bootstrap" in report:
+                    check(lower <= sample["seed"]["start_ns"], "QUAL_SEED_SPLIT")
+                    verify_seed(sample, native, policy)
+                    seed_continuity(previous, sample)
+                    previous = sample
+                lower = _sample(sample, native, policy, lower, upper, training=group == "train") + 1
 
 
 def _option(native, rule, journal, option, originals, risk, known, limits=None):

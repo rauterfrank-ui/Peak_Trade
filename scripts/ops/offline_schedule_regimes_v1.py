@@ -31,15 +31,28 @@ LIMITS = {
 
 
 def validate(policy, channels, lead):
+    prior = policy["calibration"]
+    check(
+        set(prior) == {"start", "end", "known", "source"}
+        and s.pin(prior["source"])
+        and ctx._at(prior["start"])
+        < ctx._at(prior["end"])
+        <= ctx._at(prior["known"])
+        <= trace.roles._clock(),
+        "PREFIX_POLICY",
+    )
+    validate_design({k: v for k, v in policy.items() if k != "calibration"}, channels, lead)
+
+
+def validate_design(policy, channels, lead):
+    """Validate a prospective design before any calibration evidence exists."""
     fresh.validate(policy)
     limits = policy["limits"]
-    prior = policy["calibration"]
     check(
         set(policy) - {"freshness"}
         == {
             "schema",
             "limits",
-            "calibration",
             "samples",
             "spacing_ns",
             "max_age_ns",
@@ -48,12 +61,6 @@ def validate(policy, channels, lead):
         }
         and policy["schema"] == SCHEMA
         and all(channels[k] == v for k, v in ORIGINS.items())
-        and set(prior) == {"start", "end", "known", "source"}
-        and s.pin(prior["source"])
-        and ctx._at(prior["start"])
-        < ctx._at(prior["end"])
-        <= ctx._at(prior["known"])
-        <= trace.roles._clock()
         and s.stamp(policy["samples"])
         and 2 <= policy["samples"] <= 64
         and s.stamp(policy["max_gap_ns"])

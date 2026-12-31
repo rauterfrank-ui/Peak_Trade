@@ -6,7 +6,7 @@ import time
 from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.integration_contracts_v1 import (
     strict_json_v1,
 )
-from src.experiments.double_play_comparison_lock_v1 import stamp
+from src.experiments.double_play_comparison_lock_v1 import pin, stamp
 from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
     PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
 )
@@ -14,6 +14,7 @@ from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
 MS = 1_000_000
 PRICE_NS = PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS * 1_000_000_000
 MIN = 60_000 * MS
+STREAM = "books-index-v1"
 SERIES = {"book", "index", "mark"}
 CURRENT = SERIES | {"ticker", "oi", "funding"}
 # Source names describe the requested observation, never a field of an answer.
@@ -49,7 +50,8 @@ def validate(policy):
     rule = policy["freshness"]
     require(
         type(rule) is dict
-        and set(rule) == {"age_ns", "gap_ns", "retry_ns", "attempts"}
+        and set(rule) - {"xperp_source", "gap_fit"} == {"age_ns", "gap_ns", "retry_ns", "attempts"}
+        and rule.get("xperp_source", STREAM) == STREAM
         and type(rule["age_ns"]) is dict
         and set(rule["age_ns"]) == CURRENT
         and type(rule["gap_ns"]) is dict
@@ -69,6 +71,34 @@ def validate(policy):
             "GAP",
         )
     require(policy["spacing_ns"] < rule["gap_ns"]["book"], "BOOK")
+    if "gap_fit" in rule:
+        fit = rule["gap_fit"]
+        require(
+            type(fit) is dict
+            and set(fit) == {"floor_ns", "step_ns", "by_native", "frozen_ns", "training"}
+            and stamp(fit["frozen_ns"])
+            and pin(fit["training"])
+            and stamp(fit["floor_ns"])
+            and stamp(fit["step_ns"])
+            and fit["step_ns"] <= min(rule["gap_ns"].values())
+            and type(fit["by_native"]) is dict
+            and fit["by_native"],
+            "FIT",
+        )
+        for native, values in fit["by_native"].items():
+            require(
+                type(native) is str
+                and native
+                and native.strip() == native
+                and type(values) is dict
+                and values.keys() == SERIES
+                and all(
+                    stamp(v) and fit["floor_ns"] <= v <= rule["gap_ns"][k]
+                    for k, v in values.items()
+                )
+                and policy["spacing_ns"] < values["book"],
+                "FIT",
+            )
     return intervals
 
 
@@ -76,8 +106,15 @@ def age(policy, role):
     return policy["freshness"]["age_ns"][role] if "freshness" in policy else policy["max_age_ns"]
 
 
-def gap(policy, role):
-    return policy["freshness"]["gap_ns"][role] if "freshness" in policy else policy["max_gap_ns"]
+def gap(policy, role, native=None):
+    if "freshness" not in policy:
+        return policy["max_gap_ns"]
+    rule = policy["freshness"]
+    if "gap_fit" not in rule:
+        return rule["gap_ns"][role]
+    table = rule["gap_fit"]["by_native"]
+    require(type(native) is str and native in table, "FIT_NATIVE")
+    return table[native][role]
 
 
 def pause(until, stop, guard, clock):
@@ -140,6 +177,8 @@ class Capture:
         self.intervals = validate(policy)
         self.policy = policy
         self.rule = policy["freshness"]
+        native = case["day"].get("window", {}).get("native")
+        self.gaps = {key: gap(policy, key, native) for key in SERIES}
         self.close = start // MIN * MIN
         self.due = case["day"]["opening_ns"]
         self.stop = min(self.close + MIN, self.due)
@@ -159,7 +198,7 @@ class Capture:
     def deadline(self, role):
         stop = self.stop
         if self.last_mark is not None:
-            stop = min(stop, self.last_mark + gap(self.policy, "mark") + 1)
+            stop = min(stop, self.last_mark + self.gaps["mark"] + 1)
         if role == "mark":
             stop = min(stop, self.events["index"] + PRICE_NS + 1)
         return stop
@@ -247,12 +286,12 @@ class Capture:
                     pending = event < when
             prior = self.events.get(role)
             if prior is not None:
-                require(event <= prior + gap(self.policy, role), "GAP")
+                require(event <= prior + self.gaps[role], "GAP")
                 pending |= event <= prior
             if role == "mark":
                 pending |= event < self.close
                 if self.last_mark is not None:
-                    require(received - self.last_mark <= gap(self.policy, role), "MARK_GAP")
+                    require(received - self.last_mark <= self.gaps[role], "MARK_GAP")
             pending |= received - event > age(self.policy, role)
             if not pending:
                 self.events[role] = event
@@ -269,7 +308,7 @@ class Capture:
         return not pending
 
 
-def replay(case, policy, raw, requests, previous=None):
+def replay(case, policy, raw, requests, previous=None, *, stream=None):
     state = Capture(case, policy, raw["start"], previous)
     rejected = raw["rejected"]
     require(type(rejected) is list, "TRACE")
@@ -277,6 +316,8 @@ def replay(case, policy, raw, requests, previous=None):
     for pos, (page, request) in enumerate(zip(raw["pages"], requests, strict=True)):
         while i < len(rejected) and rejected[i]["position"] == pos:
             entry = rejected[i]
+            if stream is not None:
+                stream.verify(entry["page"], request, state.deadline(request[0]))
             require(
                 set(entry) == {"position", "page"}
                 and type(entry["position"]) is int
@@ -284,5 +325,7 @@ def replay(case, policy, raw, requests, previous=None):
                 "FIRST",
             )
             i += 1
+        if stream is not None:
+            stream.verify(page, request, state.deadline(request[0]))
         require(state.inspect(page, request), "PENDING")
-    require(i == len(rejected), "TRACE")
+    require(i == len(rejected) and (stream is None or not stream.tape), "TRACE")
