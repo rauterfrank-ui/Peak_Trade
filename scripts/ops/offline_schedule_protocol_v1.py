@@ -24,6 +24,13 @@ def _event(scope, rule, point):
     return case, ["point", s.dg(case)]
 
 
+def last_funding(binding, day, source):
+    rule = binding["qualification"]["days"][day["day"]]
+    scope = _scope(binding, day)
+    _, topic = _event(scope, rule, list(single.schedule(rule))[-1])
+    return prep.fresh.prior_funding(prep.read(source, _name(scope, topic))["body"]["raw"])
+
+
 class Studies:
     def __init__(self, binding, day, guard, role=None, sign=None):
         self.scope = _scope(binding, day)
@@ -93,18 +100,32 @@ class Studies:
     def point(self, point, *, write=False):
         case, topic = _event(self.scope, self.rule, point)
         start = case["requested_ns"]
+        previous = None
+        if "freshness" in self.policy:
+            points = list(single.schedule(self.rule))
+            index = points.index(point)
+            if index:
+                _, prior = _event(self.scope, self.rule, points[index - 1])
+                original = prep.read(self.source, _name(self.scope, prior))
+                previous = prep.fresh.prior_funding(original["body"]["raw"])
 
         def compute(saved):
             if saved is None:
                 claim = _name(self.scope, ["start", topic])
                 check(not self.exists(self.source, claim), "SINGLE_INTERRUPTED")
                 self.save(claim, dict(case=s.dg(case), started=prep.clock()))
-                raw = prep._capture(case, self.policy, self.guard)
+                raw = (
+                    prep._capture(case, self.policy, self.guard, previous=previous)
+                    if "freshness" in self.policy
+                    else prep._capture(case, self.policy, self.guard)
+                )
                 # A known timestamp is sampled after the actual local computation.
                 single.observe(case, self.rule, self.policy, raw, prep.clock())
                 known = prep.clock()
             else:
                 raw, known = saved["raw"], saved["known_ns"]
+            if "freshness" in self.policy:
+                check(raw["previous"] == previous, "SINGLE_PREVIOUS")
             value = single.observe(case, self.rule, self.policy, raw, known)
             return dict(case=s.dg(case), raw=raw, value=value, known_ns=known)
 

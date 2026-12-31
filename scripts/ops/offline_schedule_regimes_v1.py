@@ -6,6 +6,7 @@ from statistics import correlation, fmean
 
 import pandas as pd
 
+from scripts.ops import offline_schedule_freshness_v1 as fresh
 from scripts.ops import offline_schedule_provenance_v1 as trace
 from trading.master_v2 import canonical_volatility_estimate_materializer_v1 as volatility
 
@@ -30,10 +31,11 @@ LIMITS = {
 
 
 def validate(policy, channels, lead):
+    fresh.validate(policy)
     limits = policy["limits"]
     prior = policy["calibration"]
     check(
-        set(policy)
+        set(policy) - {"freshness"}
         == {
             "schema",
             "limits",

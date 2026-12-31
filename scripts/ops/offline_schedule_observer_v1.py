@@ -195,6 +195,19 @@ class Observer:
     def path(self, scope):
         return self.base + "/" + s.dg(scope)
 
+    def _previous(self, scope):
+        if "freshness" not in self.policy:
+            return None
+        index = scope["index"]
+        pos = next(i for i, plan in enumerate(self.plans) if s.dg(plan) == scope["plan"])
+        if index or pos:
+            plan = self.plans[pos if index else pos - 1]
+            prior = self.scope(plan, index - 1 if index else plan["count"] - 1)
+            path = self.path(prior) + "/raw.json"
+        else:
+            path = prep._paths(self.case)[0]
+        return prep.fresh.prior_funding(read(self.source, path))
+
     def capture(self, scope, start, stop):
         path = self.path(scope)
         if self.exists(self.source, path + "/raw.json"):
@@ -213,7 +226,11 @@ class Observer:
             check(clock() < stop, "OBS_LATE_CAPTURE")
 
         check(clock() < stop - self.span, "OBS_LATE_CAPTURE")
-        raw = prep._capture(scope, self.policy, bounded)
+        raw = (
+            prep._capture(scope, self.policy, bounded, previous=self._previous(scope))
+            if "freshness" in self.policy
+            else prep._capture(scope, self.policy, bounded)
+        )
         self.save(path + "/raw.json", raw)
         check(clock() <= scope["at"] * NS, "OBS_LATE_CAPTURE")
 
@@ -242,6 +259,8 @@ class Observer:
         else:
             prior_tick = read(self.source, path)
         raw = read(self.source, base + "/raw.json")
+        if "freshness" in self.policy:
+            check(raw["previous"] == self._previous(scope), "OBS_PREVIOUS")
         if history is not None:
             ticks.compare_history(raw, history)
         claim = read(self.source, base + "/claim.json")

@@ -72,9 +72,9 @@ def _choose(spec, key, search, policy):
     return {"08c": opening, "A": a, "B": b}
 
 
-def declaration(native, events, policy, opening, pair):
+def declaration(native, events, policy, opening, pair, limits=None):
     """Conditional timetable only. None of these dates is a venue receipt."""
-    check(events == _events(native, pair, policy), "FUNDING_CANDIDATES")
+    check(events == _events(native, pair, policy, limits), "FUNDING_CANDIDATES")
     before = [t for t in events if t * NS < opening]
     after = [t for t in events if t * NS > opening]
     check(before and after, "FUNDING_PERIOD")
@@ -98,11 +98,23 @@ def declaration(native, events, policy, opening, pair):
     )
 
 
-def _events(native, pair, policy):
+def _events(native, pair, policy, limits=None):
     """Produce search candidates only, with the current notice and its history kept intact."""
     check(set(pair) == {"current", "previous"}, "FUNDING_PAIR")
     cutoff = ctx._at(policy["known"])
     page = pair["current"]
+    if limits:
+        _verify_attempts(page, native, False, limits, cutoff, policy["max_age_ns"])
+        _verify_attempts(
+            pair["previous"],
+            native,
+            True,
+            limits,
+            cutoff,
+            policy["max_age_ns"],
+            expected=parse(native, page["raw"], history=False)["previous_ns"],
+            start=page["received_ns"],
+        )
     current = parse(native, page["raw"], history=False)
     previous = pair["previous"]
     prior = parse(native, previous["raw"], history=True)
@@ -169,6 +181,7 @@ def _preflight(value):
         opening - spec["journal"]["lead_ns"] - policy["lead_ns"] > role_floor(date)[2],
         "FUNDING_TIMING_CONFLICT",
     )
+    prep.fresh.validate(spec["preparation"])
     deadline = ctx._at(policy["known"])
     options = spec["qualification"]["days"][key]
     check(
@@ -199,16 +212,36 @@ def acquire(template, *, trusted, veto, limiter):
         check(veto() is False and prep.clock() < deadline, "FUNDING_STOP")
 
     guard()
+    limits = value["plan"]["study"]["preparation"].get("freshness")
     pages = {}
     for native in sorted(options):
         pair = {}
         for name in ("current", "previous"):
             guard()
-            limiter.wait()
-            pair[name] = _capture(
-                request(native, 0, name == "previous"), guard, prep.clock, deadline
-            )
-        _events(native, pair, value["policy"])
+            history = name == "previous"
+            query = request(native, 0, history)
+            if limits:
+                expected = (
+                    parse(native, pair["current"]["raw"], history=False)["previous_ns"]
+                    if history
+                    else None
+                )
+                pair[name] = _fresh_page(
+                    query,
+                    guard,
+                    prep.clock,
+                    deadline,
+                    limits,
+                    value["policy"]["max_age_ns"],
+                    history,
+                    expected,
+                    limiter.wait,
+                    snapshot=True,
+                )
+            else:
+                limiter.wait()
+                pair[name] = _capture(query, guard, prep.clock, deadline)
+        _events(native, pair, value["policy"], limits)
         pages[native] = pair
     guard()
     return s.sealed(dict(template=trusted, pages=pages, authority="NONE"))
@@ -232,7 +265,9 @@ def compile_day(template, snapshot, *, trusted, snapshot_pin):
     for native, rule in options.items():
         check(rule["calendar"] is None, "FUNDING_REBOOK")
         pair = material["pages"][native]
-        rule["calendar"] = dict(events=_events(native, pair, policy), pair=pair)
+        rule["calendar"] = dict(
+            events=_events(native, pair, policy, spec["preparation"].get("freshness")), pair=pair
+        )
     chosen = _choose(spec, key, ctx._at(terms["search_at"]), policy)
     terms.update(first_close=ctx._iso(chosen["A"] + MIN), second_close=ctx._iso(chosen["B"] + MIN))
     duties = {}
@@ -242,7 +277,14 @@ def compile_day(template, snapshot, *, trusted, snapshot_pin):
             set(cal) == {"events", "pair"} and spec["journal"]["funding"][key][native] is None,
             "FUNDING_REBOOK",
         )
-        docs = declaration(native, cal["events"], policy, chosen["08c"], cal["pair"])
+        docs = declaration(
+            native,
+            cal["events"],
+            policy,
+            chosen["08c"],
+            cal["pair"],
+            spec["preparation"].get("freshness"),
+        )
         duties[native] = docs
         cal.update(source=s.dg(docs["calendar"]), known=policy["known"], policy=policy)
         row = docs["funding"]
@@ -276,7 +318,14 @@ def preview(spec, key, terms, schedules, prefix, shadow):
             basis="CONDITIONAL" if policy is not None else "DECLARED",
         )
         if policy is not None:
-            docs = declaration(native, cal["events"], policy, dates["08c"], cal["pair"])
+            docs = declaration(
+                native,
+                cal["events"],
+                policy,
+                dates["08c"],
+                cal["pair"],
+                spec["preparation"].get("freshness"),
+            )
             journal = spec["journal"]["funding"][key][native]
             check(
                 s.dg(docs["calendar"]) == cal["source"]
@@ -355,7 +404,77 @@ def _capture(query, guard, now, deadline):
     )
 
 
-def _signed(host, name, case, role, key, parent, sign, guard, now):
+def _pending(page, native, history, at, age, expected, earliest):
+    if history:
+        if not prep.fresh.rows(page["raw"]):
+            return True
+        row = parse(native, page["raw"], history=True)
+        check(row["at_ns"] <= expected, "FUNDING_CHANGED")
+        return row["at_ns"] < expected
+    row = parse(native, page["raw"], history=False)
+    check(row["event_ns"] <= page["received_ns"], "FUNDING_AGE")
+    # Never discard a conflicting anchor to obtain a better announcement.
+    if expected is not None:
+        check(row["at_ns"] == expected, "FUNDING_CHANGED")
+    else:
+        check(at < row["at_ns"], "FUNDING_SNAPSHOT")
+    return row["event_ns"] < earliest or at - row["event_ns"] > age
+
+
+def _fresh_page(
+    query, guard, now, stop, limits, age, history, expected, wait, *, snapshot=False, earliest=0
+):
+    rejected = []
+    while True:
+        guard()
+        wait()
+        guard()
+        check(now() < stop, "FUNDING_LATE")
+        page = _capture(query, guard, now, stop)
+        check(page["received_ns"] < stop, "FUNDING_LATE")
+        at = stop if snapshot else page["received_ns"]
+        try:
+            pending = _pending(page, query["query"]["instId"], history, at, age, expected, earliest)
+        except ValueError:
+            if snapshot:
+                raise
+            # Keep the contrary first response for signed readback. Verification
+            # below rejects it, even on restart. Never ask for a different answer.
+            pending = False
+        if not pending:
+            return dict(page, rejected=rejected)
+        rejected.append(page)
+        check(len(rejected) < limits["attempts"], "FUNDING_EXHAUSTED")
+        prep.fresh.pause(page["received_ns"] + limits["retry_ns"], stop, guard, now)
+
+
+def _verify_attempts(
+    page, native, history, limits, stop, age, *, expected=None, start=0, earliest=0, anchor=False
+):
+    skipped = page["rejected"]
+    check(type(skipped) is list and len(skipped) < limits["attempts"], "FUNDING_ATTEMPTS")
+    after = start
+    for i, part in enumerate([*skipped, page]):
+        final = i == len(skipped)
+        check(
+            set(part)
+            == {"request", "status", "sent_ns", "received_ns", "raw"}
+            | ({"rejected"} if final else set())
+            and part["request"] == page["request"]
+            and part["status"] == 200
+            and s.stamp(part["sent_ns"])
+            and s.stamp(part["received_ns"])
+            and after <= part["sent_ns"] <= part["received_ns"] < stop,
+            "FUNDING_ATTEMPT_CLOCK",
+        )
+        at = part["received_ns"] if anchor else stop
+        check(
+            _pending(part, native, history, at, age, expected, earliest) != final, "FUNDING_FIRST"
+        )
+        after = part["received_ns"] + limits["retry_ns"]
+
+
+def _signed(host, name, case, role, key, parent, sign, guard, now, limits=None, prior=None):
     """No overwrites. Even a contrary first announcement remains in the audit trail."""
     start, stop = case["start_ns"], case["before_ns"]
     history = case["kind"] == "settled"
@@ -365,7 +484,25 @@ def _signed(host, name, case, role, key, parent, sign, guard, now):
         check(now() < stop, "FUNDING_MISSED")
         if sign is None:
             return None
-        page = _capture(query, guard, now, stop)
+        if limits:
+            claim = name + "-capture"
+            check(host._get(claim) is None, "FUNDING_INTERRUPTED")
+            host._put(claim, dict(case=s.dg(case), parent=parent, started=now()), guard)
+            limiter = prep.trace.public._Limiter(guard)
+            page = _fresh_page(
+                query,
+                guard,
+                now,
+                stop,
+                limits,
+                case["max_age_ns"],
+                history,
+                case["anchor_ns"],
+                limiter.wait,
+                earliest=prior["event_ns"] if prior and not history else 0,
+            )
+        else:
+            page = _capture(query, guard, now, stop)
         if history:
             # Publication may lag. A prior rate cannot satisfy this obligation.
             result = prep.strict_json_v1(page["raw"].encode())
@@ -404,6 +541,27 @@ def _signed(host, name, case, role, key, parent, sign, guard, now):
         page["received_ns"],
         min(now(), stop - 1),
     )
+    if limits:
+        claim = host._get(name + "-capture")
+        check(
+            claim is not None
+            and claim["case"] == s.dg(case)
+            and claim["parent"] == parent
+            and start <= claim["started"] <= page["sent_ns"],
+            "FUNDING_CLAIM",
+        )
+        _verify_attempts(
+            page,
+            case["native"],
+            history,
+            limits,
+            stop,
+            case["max_age_ns"],
+            expected=case["anchor_ns"],
+            start=claim["started"],
+            earliest=prior["event_ns"] if prior and not history else 0,
+            anchor=True,
+        )
     row = parse(case["native"], page["raw"], history=history)
     check(row["at_ns"] == case["anchor_ns"], "FUNDING_CHANGED")
     if not history:
@@ -476,6 +634,8 @@ def advance(host, entry, manifest, role, sign, guard, now):
                     sign if role == actor else None,
                     guard,
                     now,
+                    limits=spec["preparation"].get("freshness"),
+                    prior=initial if prior is not None and kind == "current" else None,
                 )
                 if answer is None:
                     check(now() < stop, "FUNDING_MISSED")
@@ -489,7 +649,12 @@ def advance(host, entry, manifest, role, sign, guard, now):
                     else:
                         check(
                             row["previous_ns"] == initial["previous_ns"]
-                            and row["event_ns"] >= initial["event_ns"],
+                            and row["event_ns"] >= initial["event_ns"]
+                            and (
+                                not spec["preparation"].get("freshness")
+                                or row["event_ns"] != initial["event_ns"]
+                                or row == initial
+                            ),
                             "FUNDING_REVISION",
                         )
                 if kind == "current":

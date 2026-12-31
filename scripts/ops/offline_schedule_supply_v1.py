@@ -342,6 +342,7 @@ def _context(root, veto, sources=None):
 
     if sources and "journal" in sources:
         receive.study_deadlines = deadlines
+        receive.freshness = sources.get("preparation", {}).get("freshness")
     return receive
 
 
