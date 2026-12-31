@@ -318,6 +318,45 @@ def model_snapshot(base, store, model, created, *, quotes=None):
     return files
 
 
+def reversal_activity(rows):
+    """Describe booked Paper turns from verified study rows, never horizon labels."""
+    minutes = {}
+    stamps = []
+    left = peak = 0
+    seen = set()
+    for row in rows:
+        if row["features"]["action"] != "TURN":
+            continue
+        stamp = D(str(row["stamp"]))
+        old, target = D(row["old"]), D(row["target"])
+        require(
+            row["decision"] not in seen
+            and stamp.is_finite()
+            and 0 < D(str(row["observed"])) <= stamp
+            and (not stamps or stamps[-1] < stamp)
+            and old.is_finite()
+            and target.is_finite()
+            and old * target < 0,
+            "TURN_ACTIVITY",
+        )
+        seen.add(row["decision"])
+        stamps.append(stamp)
+        # Exclude an event exactly 60 seconds earlier. The peak can span a UTC boundary.
+        while stamp - stamps[left] >= 60:
+            left += 1
+        peak = max(peak, len(stamps) - left)
+        start = int(stamp // 60) * 60
+        bucket = minutes.setdefault(start, dict(start_unix=start, count=0, to_long=0, to_short=0))
+        bucket["count"] += 1
+        bucket["to_long" if target > 0 else "to_short"] += 1
+    return dict(
+        booked_turns=len(stamps),
+        minutes_with_multiple_turns=sum(m["count"] > 1 for m in minutes.values()),
+        max_turns_in_60s=peak,
+        utc_minutes_with_turns=list(minutes.values()),
+    )
+
+
 def supplement(base, store, approval, run, slot, admission=None, completion=None):
     bridge._paths(base, store, approval)
     require(slot in (2, 5), "TURN_PAPER_ONLY")
@@ -409,6 +448,7 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
         status=record["result"]["status"],
         digest=digest_v1(record),
         counts=record["summary"],
+        reversal_activity=reversal_activity(record["batch"]["rows"]),
         turn_decision=decision,
         open_tail_excluded=batch["open_tail_excluded"],
         authority="NONE",

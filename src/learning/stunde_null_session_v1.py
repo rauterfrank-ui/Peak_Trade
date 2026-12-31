@@ -135,7 +135,17 @@ class Sessions:
                 "ORDER",
             )
             previous = dg(item)
-            _check(_read(self.witness / f"{i}.json") == dict(tip=previous), "WITNESS")
+            witness = _read(self.witness / f"{i}.json")
+            if item["kind"] == "RESERVED":
+                confirmed = witness["confirmed_ns"]
+                _check(
+                    item["at"] <= confirmed < item["term"]["due"] * 10**9
+                    and confirmed <= dual.time_ns(),
+                    "RESERVATION_TIME",
+                )
+                _check(witness == dict(tip=previous, confirmed_ns=confirmed), "WITNESS")
+            else:
+                _check(witness == dict(tip=previous), "WITNESS")
             events.append(item)
         _check(not events or events[-1]["at"] <= dual.time_ns(), "CLOCK")
         return events
@@ -171,7 +181,14 @@ class Sessions:
         draft = self.witness / "inflight.json"
         _check(_read(draft) == event, "DRAFT")
         dual._save(a.core._safe(self.root, "journal/" + name), event)
-        dual._save(self.witness / name, dict(tip=dg(event)))
+        tip = dict(tip=dg(event))
+        if event["kind"] == "RESERVED":
+            path = self.witness / name
+            confirmed = _read(path)["confirmed_ns"] if path.exists() else dual.time_ns()
+            _check(event["at"] <= confirmed <= dual.time_ns(), "CLOCK")
+            _check(confirmed < event["term"]["due"] * 10**9, "RESERVATION_TIME")
+            tip["confirmed_ns"] = confirmed
+        dual._save(self.witness / name, tip)
         _check(_read(draft) == event, "DRAFT")
         draft.unlink()
         dual.store._sync_dir(self.witness)
@@ -227,10 +244,84 @@ class Sessions:
                 "INCOMPLETE",
             )
 
+    def reserve_term(self, previous, receiver, term, *, calendar_pin, veto):
+        """Seal forecasts against an independently booked day, before its signal exists."""
+        with self._locked(veto) as (origin, events):
+            active = self._current(events, previous)
+            _check(
+                {e["slot"] for e in active if e["kind"] in ("CLOSED", "EXPIRED")} == set(SLOTS),
+                "INCOMPLETE",
+            )
+            booked = dual.scheduled_term(receiver, term, calendar_pin)
+            scope = origin["scope"]
+            _check(
+                booked["revision"] == scope["git_sha"]
+                and all(booked[k] == scope[k] for k in ("native", "instrument"))
+                and dual._run(previous) < booked["due"] * 10**9,
+                "SELECTION",
+            )
+            if events[-1]["kind"] == "RESERVED":
+                saved = events[-1]
+                _check(saved["term"] == booked and saved["receiver"] == str(receiver), "REBIND")
+                return saved
+            issued = dual.time_ns()
+            _check(booked["booked_ns"] <= issued < booked["due"] * 10**9, "RESERVATION_TIME")
+            forecasts = {}
+            for ref in dual.PAIRS.values():
+                prefix = self._history(events, ref)
+                if len(prefix) >= 2:
+                    rows = dual._history(prefix, ref)
+                    forecasts[str(ref)] = dual._projection(ref, prefix, rows, issued)
+            _check(forecasts, "NO_REFERENCE")
+            dual.unclaimed_term(receiver, booked)
+            _check(dual.time_ns() < booked["due"] * 10**9, "RESERVATION_TIME")
+            return self._append(
+                events,
+                previous,
+                "RESERVED",
+                3,
+                term=booked,
+                receiver=str(receiver),
+                forecasts=forecasts,
+                issued_ns=issued,
+            )
+
+    def _scheduled(self, events, run, *, write=False, veto=False):
+        if not events or events[-1]["kind"] != "RESERVED":
+            return None
+        order = events[-1]
+        receipt = dual.delivered_term(Path(order["receiver"]), order["term"], run, dual.time_ns())
+        root = self._workspace(run)
+        _check(not (root / "reservation.json").exists(), "CONFLICT")
+        plans = dict.fromkeys(("1", "2"))
+        for ref in dual.PAIRS.values():
+            path = root / f"plan-{ref}.json"
+            projection = order["forecasts"].get(str(ref))
+            if projection is None:
+                _check(not path.exists(), "UNREGISTERED")
+                continue
+            _check(
+                projection["reference"] == ref
+                and projection["issued_ns"]
+                == order["issued_ns"]
+                <= order["at"]
+                < order["term"]["due"] * 10**9,
+                "FORECAST",
+            )
+            packet = dual._address(run, projection)
+            if write:
+                with dual._write(root, veto):
+                    dual._save(path, packet)
+            else:
+                _check(_read(path) == packet, "FORECAST")
+            plans[str(ref)] = packet["sha256"]
+        return dict(order=dg(order), delivery=receipt, plans=plans)
+
     def reserve(self, run, *, veto):
         """Optional independent comparisons. They must be fixed before run creation."""
         with self._locked(veto) as (origin, events):
             self._next(events, run)
+            _check(not events or events[-1]["kind"] != "RESERVED", "CONFLICT")
             _check(
                 run.sha == origin["scope"]["git_sha"] and dual.time_ns() < dual._run(run),
                 "RESERVATION",
@@ -266,7 +357,8 @@ class Sessions:
             if events and events[-1]["run"] == run.identity():
                 first = self._current(events, run)[0]
                 _check(first["bundle"] == bundle_pin and first["deadline"] == deadline, "RETRY")
-                dual._bound(root, run, bundle, first["binding"])
+                bound = dual._bound(root, run, bundle, first["binding"])
+                self._check_schedule(events, run, first, bound)
                 return first
             self._next(events, run)
             now = dual.time_ns()
@@ -274,6 +366,7 @@ class Sessions:
             root.mkdir(parents=True, exist_ok=True)
             existing = root / "case.json"
             saved = _read(existing)["body"] if existing.exists() else None
+            scheduled = self._scheduled(events, run, write=saved is None, veto=veto)
             plans, locks, readers, cohorts = {}, {}, {}, {}
             for slot in SLOTS:
                 prefix = self._history(events, slot)
@@ -315,7 +408,7 @@ class Sessions:
                     if len(prefix) >= 2
                     else None
                 )
-                if slot in (1, 2):
+                if slot in (1, 2) and scheduled is None:
                     file = root / f"plan-{slot}.json"
                     plans[str(slot)] = (
                         dual.freeze(root, run, slot, prefix, veto=veto)["sha256"]
@@ -323,7 +416,9 @@ class Sessions:
                         else None
                     )
             reservation = root / "reservation.json"
-            if reservation.exists() or any(plans.values()):
+            if scheduled is not None:
+                plans = scheduled["plans"]
+            elif reservation.exists() or any(plans.values()):
                 _check(
                     _read(reservation)
                     == dict(
@@ -352,7 +447,15 @@ class Sessions:
                 deadline=deadline,
                 readers=readers,
                 cohorts={k: dg(v) for k, v in cohorts.items()},
+                **({"scheduled": scheduled} if scheduled is not None else {}),
             )
+
+    def _check_schedule(self, events, run, first, bound):
+        saved = self._scheduled(events[: first["ordinal"]], run)
+        _check(
+            first.get("scheduled") == saved and (saved is None or saved["plans"] == bound["plans"]),
+            "RESERVATION",
+        )
 
     def _role(self, events, run, bundle, slot):
         _check(type(slot) is int and slot in SLOTS, "SLOT")
@@ -360,6 +463,7 @@ class Sessions:
         first = active[0]
         bound = dual._bound(self._workspace(run), run, bundle, first["binding"])
         _check(bound["bundle"] == first["bundle"], "BUNDLE")
+        self._check_schedule(events, run, first, bound)
         prefix = self._history(events[: first["ordinal"]], slot)
         cohort = _read(self.root / "prefix" / (run.session(slot) + ".json"))
         _check(dg(cohort) == first["cohorts"][str(slot)], "COHORT")

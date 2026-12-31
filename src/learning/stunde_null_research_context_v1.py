@@ -135,6 +135,14 @@ def forward_args(lock, bars, cfg, instrument):
     return {**base, **sources, "dataset_digest": raw["dataset_sha256"]}
 
 
+def _gross_turnover(full, bars):
+    gross = 0.0
+    for trade in full["closed_trade_intervals"]:
+        for field in ("entry_time", "exit_time"):
+            gross += abs(trade["quantity"]) * float(bars.close.loc[panel.core._utc(trade[field])])
+    return gross
+
+
 def _regime(lock, data, bars, cfg, cutoff):
     d = lock["design"]
     _check(
@@ -188,12 +196,8 @@ def _regime(lock, data, bars, cfg, cutoff):
     )
     full = panel._splits(row)[0]["full"]
     values = [v["value"] for v in full["equity"]]
-    gross = 0.0
-    for t in full["closed_trade_intervals"]:
-        q = t["quantity"]
-        _check(type(q) in (float, int) and math.isfinite(q) and q > 0, "SIZE")
-        for field in ("entry_time", "exit_time"):
-            gross += q * float(bars.close.loc[panel.core._utc(t[field])])
+    # _receipt binds both signed quantity records and the exact split clocks.
+    gross = _gross_turnover(full, bars)
     _check(
         type(data["failures"]) is list
         and len(data["failures"]) == len(expected)

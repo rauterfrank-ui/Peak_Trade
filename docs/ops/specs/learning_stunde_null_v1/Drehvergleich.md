@@ -19,3 +19,13 @@ Die bestehenden Owner erzeugen Studien, Modell, Bindungen und den passiven Leseb
 Paper 2 liefert die Entwicklung. Für das Nettomodell zählen je Zielseite die ersten nicht überlappenden direkten Messungen bei 60 Sekunden. Paper 5 prüft den ersten gemeinsamen Ausstieg mit und ohne jüngstes Lernbeispiel. Lesezeit und Dateizeuge müssen vor dem Fill liegen. Ein verspäteter Wiederholungsversuch ersetzt keinen direkten Fall. Fehlende Messung, fehlende Historie und fehlender Lesebeleg ergeben keine Verbesserung. Die weiteren Horizonte prüfen die Empfindlichkeit. Paper 5 trainiert nicht. Weder ein Score noch eine einzelne günstigere Beobachtung ändert eine Regel.
 
 `project` prüft das vollständige Wegeregister und ordnet ausschließlich den Erstfällen 05b den extern fixierten Prüfbezug zu. Alle drei neuen Dateien gehören zum bestehenden LEARNING-Schutz. Änderungen erfordern das reguläre Übergangsverfahren. Die Kontorechnung und der vollständige Abgleich des Lernwegs B folgen in 05c.
+
+## Gebuchte Drehungen innerhalb einer Minute
+
+Nach erfolgreicher Prüfung liefert die Paper-Rückgabe unter `double_play_study.reversal_activity` die tatsächlich gebuchten simulierten Umkehrungen der jeweiligen Sitzung. Der unabhängige Leser `replay` berechnet die Statistik getrennt für 2 und 5 aus den wiederhergestellten Studien. Der Digest der Studie bindet die Eingangszeilen. Die neue Ansicht verändert weder gespeicherte Studien noch Modelle oder Trainingsmerkmale.
+
+- `booked_turns` zählt jede bestätigte Drehung einmal anhand des Fill-Zeitpunkts. Beobachtungszeit, Scopewechsel, Signal, erneuter Leseversuch und die drei Bewertungshorizonte liefern keine weiteren Buchungen.
+- `utc_minutes_with_turns` nennt nur Minuten mit Drehung. `start_unix` ist der UTC-Minutenbeginn in Unix-Sekunden einschließlich. Die folgende volle Minute gehört zum nächsten Intervall. `count`, `to_long` und `to_short` zählen alle Drehungen und die jeweiligen Zielseiten. `minutes_with_multiple_turns` zählt Minuten mit mindestens zwei Drehungen.
+- `max_turns_in_60s` ist die größte Anzahl in einem gleitenden Zeitfenster von 60 Sekunden. Zwei Fills mit genau 60 Sekunden Abstand zählen nie zum selben Fenster. Uhrzeiten und Einzelentscheidungen stehen in den zugrunde liegenden Studienzeilen.
+
+Eine fehlende Minute belegt keine vollständige Marktbeobachtung. Die Statistik beschreibt die geprüften Buchungen geschlossener Elternfälle. Aussagen über mögliche verpasste Wechsel erfordern zeitlich geordnete Marktdaten, damalige Entscheidungsgrundlagen, Vetos und Ausführungskosten. Die Auswertung läuft nachgelagert. N1, Dynamic Scope, Kill-Switch, die Minutenstrategie und die Zehn-Minuten-Regel bleiben unverändert.
