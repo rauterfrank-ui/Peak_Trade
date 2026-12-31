@@ -14,23 +14,43 @@ from src.experiments import scheduled_research_evaluation_v1 as panel
 from src.experiments.scheduled_core_learning_v1 import _require, _utc
 
 
+def _trade_intervals(run, index):
+    """Bind signed base quantities to non-overlapping intervals on this split's clock."""
+    intervals = run["closed_trade_intervals"]
+    quantities = run["closed_trade_quantities"]
+    _require(len(intervals) == len(quantities), "SIZE")
+    trades = []
+    last = -1
+    for row, recorded in zip(intervals, quantities, strict=True):
+        q = row["quantity"]
+        _require(
+            type(q) in (float, int)
+            and type(recorded) in (float, int)
+            and math.isfinite(q)
+            and q != 0
+            and q == recorded,
+            "SIZE",
+        )
+        entry, exit_time = (_utc(row[k]) for k in ("entry_time", "exit_time"))
+        _require(entry in index and exit_time in index, "TRADE")
+        a, b = index.get_loc(entry), index.get_loc(exit_time)
+        _require(last <= a <= b, "TRADE")
+        trades.append((a, b, q))
+        last = b
+    return trades
+
+
 def _positions(run, bars):
     index = panel._returns(run).index
     close = bars.close.loc[index]
     gross = pd.Series(0.0, index=index)
     size = gross.copy()
     delay = gross.copy()
-    intervals = run["closed_trade_intervals"]
-    _require([r["quantity"] for r in intervals] == list(run["closed_trade_quantities"]), "SIZE")
-    last = -1
-    for row in intervals:
-        a, b = (index.get_loc(_utc(row[k])) for k in ("entry_time", "exit_time"))
-        q = row["quantity"]
-        _require(last <= a <= b and math.isfinite(q) and q > 0, "TRADE")
-        last = b
+    for a, b, q in _trade_intervals(run, index):
+        # Post-trade inventory is signed. Both legs of a reversal incur costs.
         size.iloc[a:b] = q
         for i in (a, b):
-            gross.iloc[i] += q * close.iloc[i]
+            gross.iloc[i] += abs(q) * close.iloc[i]
             # One-minute adverse move. At the terminal liquidation use the
             # observed range as an envelope, never a price from a later split.
             move = (
@@ -38,7 +58,7 @@ def _positions(run, bars):
                 if i + 1 < len(index)
                 else (bars.high.loc[index[i]] - bars.low.loc[index[i]])
             )
-            delay.iloc[i] += q * move
+            delay.iloc[i] += abs(q) * move
     return gross, size, delay
 
 
@@ -166,7 +186,7 @@ def observations(measured, grid, bars, cfg, policy):
         "funding_minutes"
     ] == 0
     funding = (
-        size.shift(1, fill_value=0)
+        size.shift(1, fill_value=0).abs()
         * bars.mark_price
         * (bars.funding_rate.abs() + policy["funding_shock"])
         * settlement
@@ -203,7 +223,7 @@ def observations(measured, grid, bars, cfg, policy):
         slippage_sensitivity=score - costs["slippage"]["sharpe"],
         funding_sensitivity=score - costs["funding"]["sharpe"],
         tail_risk=max(0.0, -float(r.nsmallest(math.ceil(0.05 * len(r))).mean())),
-        exposure=float((size * bars.mark_price / equity).mean()),
+        exposure=float((size.abs() * bars.mark_price / equity).mean()),
         parameter_stability=max(abs(score - p["sharpe"]) for p in points),
         oos_stability=abs(train["sharpe"] - test["sharpe"]),
         regime_concentration=max(regimes.values()) / len(r),

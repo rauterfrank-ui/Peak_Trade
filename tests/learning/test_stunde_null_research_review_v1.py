@@ -375,3 +375,111 @@ def test_training_tie_does_not_depend_on_test_data(monkeypatch):
     for invalid in [True, None, float("inf"), float("nan")]:
         with pytest.raises(ValueError, match="TRAIN_RANK"):
             choose("abc", [invalid, 1.0, 2.0])
+
+
+def _round_trips(index, *trades):
+    return dict(
+        period_start=str(index[0]),
+        period_end=str(index[-1]),
+        return_observations=len(index),
+        equity=[dict(timestamp=str(t), value=1000.0) for t in (index[0], *index)],
+        closed_trade_quantities=[q for _, _, q in trades],
+        closed_trade_intervals=[
+            dict(entry_time=str(index[a]), exit_time=str(index[b]), quantity=q)
+            for a, b, q in trades
+        ],
+    )
+
+
+@pytest.mark.parametrize("side, probability", [(-1, 5 / 16), (1, 1.0)])
+def test_reversal_and_terminal_costs(side, probability):
+    clock = pd.date_range("2023-11-13", periods=4, freq="min", tz="UTC")
+    bars = pd.DataFrame(dict(close=[100, 90, 80, 85]), index=clock)
+    bars = bars.assign(mark_price=bars.close, high=bars.close + 1, low=bars.close - 1)
+    run = _round_trips(clock, (0, 2, 2 * side), (2, 3, -3 * side))
+    gross, size, delay = x.evidence._positions(run, bars)
+    assert gross.tolist() == [200, 0, 400, 255]
+    assert size.tolist() == [2 * side, 2 * side, -3 * side, 0]
+    assert delay.tolist() == [20, 0, 25, 6]
+    # First minute pays entry only. The reversal minute still earns the old side's move.
+    assert x.evidence._sign_test(run, bars, 1, 0.001) == probability
+    bars["mark_price"] = 100
+    assert x.evidence._sign_test(run, bars, 1, 0.001) == 1.0
+
+
+def test_invalid_signed_intervals():
+    clock = pd.date_range("2023-11-13", periods=4, freq="min", tz="UTC")
+    for q, other in [
+        (0, 0),
+        (True, 1),
+        (1, True),
+        (-1, 1),
+        (math.nan, math.nan),
+        (math.inf, math.inf),
+        (-math.inf, -math.inf),
+        ("1", 1),
+    ]:
+        run = _round_trips(clock, (0, 1, q))
+        run["closed_trade_quantities"] = [other]
+        with pytest.raises(ValueError, match="SIZE"):
+            x.evidence._trade_intervals(run, clock)
+    for trades in [((0, 2, 1), (1, 3, -1)), ((2, 1, -1),)]:
+        with pytest.raises(ValueError, match="TRADE"):
+            x.evidence._trade_intervals(_round_trips(clock, *trades), clock)
+    run = _round_trips(clock, (0, 3, -1))
+    with pytest.raises(ValueError, match="TRADE"):
+        x.evidence._trade_intervals(run, clock[:-1])
+    run["closed_trade_quantities"] = []
+    with pytest.raises(ValueError, match="SIZE"):
+        x.evidence._trade_intervals(run, clock)
+
+
+def test_directional_holdout_and_gross_stress(family):
+    # Isolate the calculators on identical balances. No modified receipt is admitted.
+    c = family
+    grid = deepcopy(c.packet["body"]["grid"])
+    row = grid[0]
+    runs = {run["split"]: run for run in row["runs"]}
+    results = []
+    for side in (1, -1):
+        for name in ("full", "holdout"):
+            run = runs[name]
+            clock = x.panel._returns(run).index
+            trades = [(0, len(clock) - 1, side)]
+            if name == "full":
+                trades = [(0, 60, side), (60, len(clock) - 1, -2 * side)]
+            sample = _round_trips(clock, *trades)
+            for key in ("closed_trade_quantities", "closed_trade_intervals"):
+                run[key] = sample[key]
+        args = row, grid, c.bars, c.cfg, offline.POLICY
+        obs = x.evidence.observations(*args)
+        audit = x._audit(*args, obs)
+        assert not set(audit["uncertain"]) & {"turnover", "fee_drag", "exposure"}
+        assert audit["metrics"]["fee_drag"] > 0
+        equity = [point["value"] for point in runs["full"]["equity"][1:]]
+        assert obs["metrics"]["exposure"] == pytest.approx(
+            math.fsum(
+                (1 if i < 60 else 2) * price / equity[i]
+                for i, price in enumerate(c.bars.mark_price.iloc[:-1])
+            )
+            / len(equity)
+        )
+        # On minute 60 only the single unit held before the reversal is charged.
+        adjusted = [runs["full"]["equity"][0]["value"]]
+        debit = 0.0
+        for i, value in enumerate(equity):
+            if i and i % 60 == 0:
+                rate = abs(c.bars.funding_rate.iloc[i]) + offline.POLICY["funding_shock"]
+                debit += (1 if i == 60 else 2) * c.bars.mark_price.iloc[i] * rate
+            adjusted.append(value - debit)
+        returns = [b / a - 1 for a, b in zip(adjusted, adjusted[1:])]
+        assert audit["stress"]["funding"] == pytest.approx(x._score(returns))
+        results.append(audit)
+    long, short = results
+    assert long["stress"] == short["stress"]
+    assert long["metrics"] == short["metrics"]
+    assert long["wins"] > short["wins"]
+    assert long["p_value"] < short["p_value"]
+    obs["multiple_testing"]["p_value"] = long["p_value"]
+    with pytest.raises(ValueError, match="SIGN_TEST"):
+        x._audit(*args, obs)

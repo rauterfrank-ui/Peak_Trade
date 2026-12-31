@@ -421,3 +421,11 @@ def test_legacy_panel_is_readable_without_imputing_a_window(tmp_path):
             path.parent, kind="portfolio", data={}, source_digest=digest("x"), known_at=iso(0)
         )
     assert path.read_text() == original and list(path.parent.iterdir()) == [path]
+
+
+def test_forward_turnover_counts_both_sides_of_reversal():
+    clock = pd.date_range("2023-11-13", periods=3, freq="min", tz="UTC")
+    bars = pd.DataFrame(dict(close=[100, 80, 85]), index=clock)
+    for side in (1, -1):
+        run = prior._round_trips(clock, (0, 1, 2 * side), (1, 2, -3 * side))
+        assert x._gross_turnover(run, bars) == 2 * (100 + 80) + 3 * (80 + 85)

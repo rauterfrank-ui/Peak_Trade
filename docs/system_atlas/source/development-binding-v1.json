@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "52a4fe75a56b32092433bf96de0f79098ce85b69f73b697f2ff4cdbb78bdafaa"
+      "sha256": "9105e88e5de058d9c69a20383069d390e9ae0239621953e4062e35cc770c2fb7"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2289,12 +2289,12 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsumfeld.md",
       "before_sha256": null,
-      "sha256": "a5b521cdb09df699b7aed4304b43a7e5c971db19a17343c2ed8cf43ebf6bc66d"
+      "sha256": "159323089c85239d00d6d1f46453e49f46b4f975483693586a919c4b2345281e"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Forschungsvergleich.md",
       "before_sha256": null,
-      "sha256": "c738cf624db76673decac07144ce8f91098d22f5b2db25c2be140bae877083ac"
+      "sha256": "2cb6a7700aa8f654d67ea440924a313f41c15747279aabe43057fe6e9695921a"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Gefahrreferenz.md",
@@ -3454,7 +3454,7 @@
     {
       "path": "scripts/ops/offline_trial_evidence_v1.py",
       "before_sha256": null,
-      "sha256": "72803a36a45536ad52c475cd56a160f4c49de6fb1077134f6f83c011bd769848"
+      "sha256": "f24401031feab3648292516c17416fc66742d2627997c70c87228325e05116ad"
     },
     {
       "path": "scripts/ops/offline_trial_feedback_v1.py",
@@ -6149,7 +6149,7 @@
     {
       "path": "src/learning/stunde_null_research_context_v1.py",
       "before_sha256": null,
-      "sha256": "c9fe7782be9a3da88fd0753f73fc0fa77131109cc741e9c1169b4be8c93321df"
+      "sha256": "7a6f3e93e45737e5ee9ef746c6a173ca1999e3c2b570053ce920c54dc99e0d0f"
     },
     {
       "path": "src/learning/stunde_null_research_plan_v1.py",
@@ -6159,7 +6159,7 @@
     {
       "path": "src/learning/stunde_null_research_review_v1.py",
       "before_sha256": null,
-      "sha256": "740a4ffd65be55459de31f91eb1c3f930c18e393c1aeaf81abe4ec69ab061bd1"
+      "sha256": "45b347ea985a2feb4691e9488f07c290f676d8a3fac09e78bc94238f057d237f"
     },
     {
       "path": "src/learning/stunde_null_safety_v1.py",
@@ -10004,7 +10004,7 @@
     {
       "path": "tests/learning/test_stunde_null_research_context_v1.py",
       "before_sha256": null,
-      "sha256": "2c5232327bd6d54506d004dae54b19bbdb1d5214c9ce0e17a8232f5d763d49eb"
+      "sha256": "5e82332bb025d839a82ef42fc58128800234f0cd0ef8bdfc79e26b7ac430fe8f"
     },
     {
       "path": "tests/learning/test_stunde_null_research_plan_v1.py",
@@ -10014,7 +10014,7 @@
     {
       "path": "tests/learning/test_stunde_null_research_review_v1.py",
       "before_sha256": null,
-      "sha256": "5b41e76c52ae8b5692756fa19eac0e2588f6d810cbcf7fdc078947606b2e5c4d"
+      "sha256": "a9793617662f6ccd2bbb366895a83c90cffe871709c6c10e8a4bf1ada2a06515"
     },
     {
       "path": "tests/learning/test_stunde_null_safety_v1.py",

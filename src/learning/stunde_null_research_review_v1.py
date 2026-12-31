@@ -194,6 +194,7 @@ def _receipt(row, args, terms, bars, cfg):
             and run["equity"][0]["value"] == local["backtest"]["initial_cash"],
             "SPLIT",
         )
+        evidence._trade_intervals(run, frame.index)
     return native.native_comparison_score_v1(
         row,
         ident,
@@ -235,22 +236,22 @@ def _audit(row, grid, bars, cfg, policy, obs):
             "SHARPE",
         )
     n = len(r)
-    size = [0.0] * n
+    gross_size = [0.0] * n
     gross = [0.0] * n
     delay = [0.0] * n
     close = bars.close.tolist()
     mark = bars.mark_price.tolist()
     for t in full["closed_trade_intervals"]:
         i, j = (bars.index.get_loc(panel.core._utc(t[key])) for key in ("entry_time", "exit_time"))
-        q = t["quantity"]
-        size[i:j] = [q] * (j - i)
+        magnitude = abs(t["quantity"])
+        gross_size[i:j] = [magnitude] * (j - i)
         for k in (i, j):
-            gross[k] += q * close[k]
-            delay[k] += q * (
+            gross[k] += magnitude * close[k]
+            delay[k] += magnitude * (
                 abs(close[k + 1] - close[k]) if k + 1 < n else bars.high.iloc[k] - bars.low.iloc[k]
             )
     funding = [
-        size[k - 1] * mark[k] * (abs(bars.funding_rate.iloc[k]) + policy["funding_shock"])
+        gross_size[k - 1] * mark[k] * (abs(bars.funding_rate.iloc[k]) + policy["funding_shock"])
         if k and (t.value // 60_000_000_000) % policy["funding_minutes"] == 0
         else 0.0
         for k, t in enumerate(bars.index)
@@ -300,7 +301,7 @@ def _audit(row, grid, bars, cfg, policy, obs):
         slippage_sensitivity=score - stressed["slippage"],
         funding_sensitivity=score - stressed["funding"],
         tail_risk=max(0.0, -mean(sorted(r)[: math.ceil(n * 0.05)])),
-        exposure=mean(q * p / v for q, p, v in zip(size, mark, balances[1:])),
+        exposure=mean(q * p / v for q, p, v in zip(gross_size, mark, balances[1:])),
         parameter_stability=max(
             abs(score - _score(returns(next(t for t in m["runs"] if t["split"] == "full"))))
             for m in grid
@@ -347,7 +348,7 @@ def _audit(row, grid, bars, cfg, policy, obs):
         i, j = (clock.get_loc(panel.core._utc(t[key])) for key in ("entry_time", "exit_time"))
         q = t["quantity"]
         for pos in (i, j):
-            charges[pos] -= q * bars.close.loc[clock[pos]] * rate
+            charges[pos] -= abs(q) * bars.close.loc[clock[pos]] * rate
         for pos in range(i + 1, j + 1):
             charges[pos] += q * (
                 bars.mark_price.loc[clock[pos]] - bars.mark_price.loc[clock[pos - 1]]
