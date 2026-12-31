@@ -85,10 +85,10 @@ def test_plan_only_and_exact_volume_sum(cycle):
     assert not list(t.budget.iterdir())
     body = t.ticket["body"]
     assert body["authority"] == "NONE"
-    # Two options per day, six packets, two fit rows and one compact close.
-    assert [row["archive_bytes"] for row in body["days"]] == [9 * 2**20] * 2
+    # Two options per day, eight packets, two fit rows and one compact close.
+    assert [row["archive_bytes"] for row in body["days"]] == [11 * 2**20] * 2
     # 4 shared folders and 4 per day with 2 scratch charges each.
-    expected = 2 * (3 + len(space.LEARNING) + 9 + 2 + 5 + 2 + 2) + 12 * 2
+    expected = 2 * (3 + len(space.LEARNING) + 11 + 2 + 5 + 2 + 2) + 12 * 2
     assert body["volumes"] == {str(t.budget.stat().st_dev): expected * 2**20}
     assert not t.history
     with pytest.raises(ValueError, match="STORAGE_REQUIRED"):

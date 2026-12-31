@@ -343,9 +343,10 @@ def test_study_selects_all_options_and_preserves_input(lab):
     fit = receipt["study"]["preparation"]["freshness"]["gap_fit"]
     assert receipt["result"]["calibration"]["gap_fit"] == fit
     assert receipt["authority"] == "NONE" and set(fit["by_native"]) == set(options)
-    assert original == draft and len(pins) == 5
+    assert original == draft and len(pins) == 9
+    assert fit["windows"]["count"] == 2
     assert run(pins[-1]) == receipt
     draft["preparation"]["spacing_ns"] += 1
     with pytest.raises(ValueError, match="BOOT_DRAFT"):
         run(pins[-1])
-    assert len(history) == 4
+    assert len(history) == 8

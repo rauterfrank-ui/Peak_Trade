@@ -160,7 +160,7 @@ def test_all_days_checked_before_first_request(lab, bad):
 def test_joint_exhaustion_even_when_days_fit_alone(lab):
     items = entries(lab)
     for item in items:
-        item["constraints"]["before_ns"] = p.clock() + 170 * MIN
+        item["constraints"]["before_ns"] = p.clock() + 350 * MIN
         boot._validate(
             boot._plan(
                 item["universe"],
@@ -168,6 +168,7 @@ def test_joint_exhaustion_even_when_days_fit_alone(lab):
                 p.clock(),
                 cap.resources([], NS, NS),
                 lead_ns=40 * NS,
+                windowed=True,
                 **item["constraints"],
             )
         )
@@ -207,12 +208,12 @@ def test_two_days_bound_at_live_consumer_and_reopen(lab):
     )
     assert len(result["days"]) == 2 and all(heads.values())
     assert history[0][1] >= start + MIN + cap.INTERVAL
-    assert [n for n, _ in history] == [h.ADA, h.ETH] * 4
-    assert run() == result and len(history) == 8
+    assert [n for n, _ in history] == [h.ADA, h.ETH] * 8
+    assert run() == result and len(history) == 16
     heads[next(iter(heads))] = None
     with pytest.raises(ValueError, match="BOOT_ROOT"):
         run()
-    assert len(history) == 8
+    assert len(history) == 16
 
 
 def test_remaining_capacity_checked_before_claim(lab):
@@ -386,4 +387,4 @@ def test_resume_after_checkpoint_before_following_day(lab):
         run(interrupt)
     assert len(history) == 2 and not Path(items[1]["root"]).exists()
     assert run(heads.__setitem__)["status"] == "PROPOSAL_ONLY"
-    assert [n for n, _ in history] == [h.ADA, h.ETH] * 4
+    assert [n for n, _ in history] == [h.ADA, h.ETH] * 8

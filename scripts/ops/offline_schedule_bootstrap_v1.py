@@ -23,6 +23,11 @@ _TRANSIENT = {
 }
 
 
+def _windows(body):
+    check("window_method" not in body or body["window_method"] == p.fresh.WINDOWS, "BOOT_WINDOWS")
+    return "window_method" in body
+
+
 def _validate(plan, *, historical=False):
     policy = plan["design"]
     names = plan["universe"]
@@ -58,6 +63,10 @@ def _validate(plan, *, historical=False):
         and policy["config"] == p.config.canonical_decision_config_digest_v1(),
         "BOOT_DESIGN",
     )
+    if _windows(plan):
+        check(
+            plan["minimum"] >= 2 and archive.compact(plan) and "resources" in plan, "BOOT_WINDOWS"
+        )
     p.regimes.validate_design(policy, p.ORIGINS, plan["lead_ns"])
     check(
         max(plan["floor_ns"], plan["step_ns"]) <= min(policy["freshness"]["gap_ns"].values())
@@ -89,8 +98,14 @@ def _plan(
     lead_ns,
     floor_ns,
     step_ns,
+    windowed=False,
 ):
-    return dict(
+    if windowed:
+        check(
+            s.stamp(minimum) and s.stamp(attempts) and attempts >= max(2, minimum), "BOOT_WINDOWS"
+        )
+        minimum = max(2, minimum)
+    plan = dict(
         schema=VERSION,
         archive=archive.VERSION,
         authority="NONE",
@@ -106,6 +121,9 @@ def _plan(
         issued_ns=issued,
         resources=deepcopy(resources),
     )
+    if windowed:
+        plan["window_method"] = p.fresh.WINDOWS
+    return plan
 
 
 def initialize(
@@ -130,6 +148,10 @@ def initialize(
     q.ready.signals._layout(root)
     check(type(natives) is list and not os.path.lexists(root), "BOOT_ROOT")
     limits = capacity.resources([], 0, 0) if _resources is None else _resources
+    # Standalone one-point diagnostics retain their historical contract.
+    windowed = draft_pin is not None or (s.stamp(minimum) and minimum >= 2)
+    if type(guard) is storage.Guard:
+        windowed = _windows(guard.body)
     plan = _plan(
         natives,
         design,
@@ -142,6 +164,7 @@ def initialize(
         lead_ns=lead_ns,
         floor_ns=floor_ns,
         step_ns=step_ns,
+        windowed=windowed,
     )
     if type(guard) is storage.Guard and not archive.compact(guard.body):
         del plan["archive"]
@@ -323,6 +346,7 @@ class _Series:
                 minimum=plan["minimum"],
                 floor_ns=plan["floor_ns"],
                 step_ns=plan["step_ns"],
+                windowed=_windows(plan),
             )
             self.fit["frozen_ns"] = self._known(row, record)
             self.fit_pin = s.dg(self.fit)
@@ -337,7 +361,7 @@ class _Series:
     def finish(self, row, record):
         plan = self.plan
         report = dict(
-            method=VERSION,
+            method=plan.get("window_method", VERSION),
             bootstrap=s.dg(plan),
             samples=self.samples,
             minimum=plan["minimum"],
@@ -634,7 +658,15 @@ def provision_study(
 
 
 def plan_studies(
-    entries, *, start_ns, occupied, overhead_ns, replay_ns, storage_profile=None, _legacy=False
+    entries,
+    *,
+    start_ns,
+    occupied,
+    overhead_ns,
+    replay_ns,
+    storage_profile=None,
+    _legacy=False,
+    _compact_v2=False,
 ):
     """Seal consecutive day inputs and price the entire serial lane before any request."""
     check(
@@ -645,6 +677,7 @@ def plan_studies(
         and s.stamp(replay_ns),
         "BOOT_PROGRAMME",
     )
+    windowed = not (_legacy or _compact_v2)
     limits = capacity.resources(occupied, overhead_ns, replay_ns)
     days = []
     previous = None
@@ -697,7 +730,13 @@ def plan_studies(
                     ctx._at(period["end"]),
                 )
         plan = _plan(
-            list(options), study["preparation"], start_ns, limits, lead_ns=lead, **constraints
+            list(options),
+            study["preparation"],
+            start_ns,
+            limits,
+            lead_ns=lead,
+            windowed=windowed,
+            **constraints,
         )
         if _legacy:
             del plan["archive"]
@@ -730,6 +769,11 @@ def plan_studies(
         replay_ns=replay_ns,
         days=rows,
     )
+    if windowed:
+        timing["window_method"] = p.fresh.WINDOWS
+        for row, (_, plan) in zip(rows, days, strict=True):
+            row["windows_per_group"] = plan["minimum"]
+            row["retry_reserve"] = plan["attempts"] - plan["minimum"]
     if _legacy:
         del timing["archive"]
     if storage_profile is not None:
@@ -749,6 +793,7 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
     ticket = body["storage"]
     timing["storage_profile"] = ticket["body"]["profile"]
     timing["_legacy"] = not archive.compact(body)
+    timing["_compact_v2"] = archive.compact(body) and not _windows(body)
     check(plan_studies(entries, **timing)["sha256"] == trusted, "BOOT_PROGRAMME")
     limits = capacity.resources(body["occupied"], body["overhead_ns"], body["replay_ns"])
     limits["programme"] = trusted
@@ -772,6 +817,9 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
                 series.plan["draft_pin"] == s.dg([s.dg([entry["draft"], constraints]), limits]),
                 "BOOT_DRAFT",
             )
+            check(_windows(series.plan) == _windows(body), "BOOT_WINDOWS")
+            if _windows(body):
+                check(series.plan["minimum"] == row["windows_per_group"], "BOOT_WINDOWS")
             pending = series.stage != "PROPOSAL_ONLY"
             del series
         work.append((root, key, entry["draft"], constraints, head))

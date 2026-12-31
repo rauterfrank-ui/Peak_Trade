@@ -15,6 +15,7 @@ MS = 1_000_000
 PRICE_NS = PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS * 1_000_000_000
 MIN = 60_000 * MS
 STREAM = "books-index-v1"
+WINDOWS = "s4.schedule.gaps.windows.v1"
 SERIES = {"book", "index", "mark"}
 CURRENT = SERIES | {"ticker", "oi", "funding"}
 # Source names describe the requested observation, never a field of an answer.
@@ -75,7 +76,8 @@ def validate(policy):
         fit = rule["gap_fit"]
         require(
             type(fit) is dict
-            and set(fit) == {"floor_ns", "step_ns", "by_native", "frozen_ns", "training"}
+            and set(fit) - {"windows"}
+            == {"floor_ns", "step_ns", "by_native", "frozen_ns", "training"}
             and stamp(fit["frozen_ns"])
             and pin(fit["training"])
             and stamp(fit["floor_ns"])
@@ -85,6 +87,17 @@ def validate(policy):
             and fit["by_native"],
             "FIT",
         )
+        if "windows" in fit:
+            windows = fit["windows"]
+            require(
+                type(windows) is dict
+                and set(windows) == {"method", "count", "evidence"}
+                and windows["method"] == WINDOWS
+                and stamp(windows["count"])
+                and windows["count"] >= 2
+                and pin(windows["evidence"]),
+                "FIT_WINDOWS",
+            )
         for native, values in fit["by_native"].items():
             require(
                 type(native) is str
