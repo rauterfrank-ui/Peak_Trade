@@ -437,6 +437,9 @@ _ZERO = {
 _VOLUME = {"SCHEDULED_FAMILY_VOLUME" + suffix for suffix in ("", "_CANDLE", "_MISSING", "_UNITS")}
 
 
+_EARLY_FUNDING = {"SCHEDULED_FAMILY_FUNDING_ANCHOR", "SCHEDULED_FAMILY_FUNDING_CALENDAR"}
+
+
 def _disposition(detail, d):
     reason, source = detail["reason"], detail["source"]
     close, variant = detail["close_ns"], detail["variant"]
@@ -470,6 +473,9 @@ def _disposition(detail, d):
         and source == "funding"
         and detail["request"] is None
     ):
+        return "RESEARCH_INVALID"
+    if reason in _EARLY_FUNDING:
+        _check(source == "funding" and pin(detail["request"]), "ISSUE_FUNDING")
         return "RESEARCH_INVALID"
     if reason in _VOLUME and detail["request"] is None:
         return "RESEARCH_INVALID"
@@ -508,19 +514,10 @@ def _obstruction(work, design, trusted, detail, known, deadline):
     if status in ("RESEARCH_UNMEASURABLE", "RESEARCH_INVALID"):
         market = bridge._safe(work, "market")
         manifest = read_v1(bridge._safe(market, "source.json"))
-        job = read_v1(
-            bridge._safe(work, "jobs/" + packet["learning_evidence"]["content_hash"] + ".json")
-        )
         _check(
             manifest["venue"]["instId"] == d["native"]
             and manifest["run"] == b["run"]
-            and master.candidate._ns(manifest["known"])
-            <= master.candidate._ns(job["started_utc"])
-            <= known
-            and job["family_design"] == trusted
-            and job["code_sha"] == d["revision"]
-            and job["research_config"] == d["config"]
-            and pin(job["input_digest"])
+            and master.candidate._ns(manifest["known"]) <= known
             and set(manifest["pages"]) | {"source.json"} == {f.name for f in market.iterdir()}
             and not bridge._safe(work, "chain.json").exists(),
             "ISSUE_INPUT",
@@ -531,7 +528,35 @@ def _obstruction(work, design, trusted, detail, known, deadline):
                 file.parent == market and sha256(file.read_bytes()).hexdigest() == page["sha256"],
                 "ISSUE_PAGE",
             )
-        inputs.update(market=dg(manifest), job=dg(job), measurement=job["input_digest"])
+        inputs.update(market=dg(manifest))
+        job_path = bridge._safe(
+            work, "jobs/" + packet["learning_evidence"]["content_hash"] + ".json"
+        )
+        if detail["reason"] in _EARLY_FUNDING:
+            reason, calendar = family.early_funding_issue(
+                market, d["native"], d["open_ns"], d["end_ns"]
+            )
+            _check(
+                not job_path.exists()
+                and reason == detail["reason"]
+                and d["funding_model"] == family.FUNDING_MODEL
+                and calendar["manifest"] == detail["request"] == dg(manifest),
+                "ISSUE_FUNDING",
+            )
+            inputs.update(calendar=calendar["reconciliation"])
+        else:
+            job = read_v1(job_path)
+            _check(
+                master.candidate._ns(manifest["known"])
+                <= master.candidate._ns(job["started_utc"])
+                <= known
+                and job["family_design"] == trusted
+                and job["code_sha"] == d["revision"]
+                and job["research_config"] == d["config"]
+                and pin(job["input_digest"]),
+                "ISSUE_INPUT",
+            )
+            inputs.update(job=dg(job), measurement=job["input_digest"])
     if status == "EXPIRED":
         _check(
             deadline is not None

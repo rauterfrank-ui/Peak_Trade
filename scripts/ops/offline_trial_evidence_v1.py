@@ -7,6 +7,7 @@ funding. The sign test concerns disjoint blocks of marked exposure, not account 
 import math
 from collections import Counter
 from copy import deepcopy
+from decimal import Decimal
 
 import pandas as pd
 
@@ -140,6 +141,41 @@ def _check_endpoints(runs, volume):
                     raise ZeroExecution(name, index[i].value)
 
 
+def funding_status(calendar):
+    """Do not allow a matching label to override unequal records in a replay."""
+    if "model" not in calendar and "reconciliation" not in calendar:
+        # Unbound mechanical calculations do not supply a scheduled source contract.
+        return None
+    comparison = calendar["reconciliation"]
+    status = comparison["status"]
+    if status == "MATCHED":
+        _require(
+            calendar["includes_end"]
+            and not any(comparison[k] for k in ("missing_ns", "unexpected_ns", "conflicting_ns")),
+            "FUNDING_CALENDAR",
+        )
+        observed = comparison["observations"]
+        events = calendar["events"]
+        _require(len(observed) == len(events) > 0, "FUNDING_CALENDAR")
+        for a, b in zip(observed, events, strict=True):
+            _require(
+                a["at_ns"] == b["at_ns"]
+                and Decimal(a["rate"]) == Decimal(b["rate"])
+                and (
+                    (a["realized"] is None and b["realized"] is None)
+                    or (
+                        a["realized"] is not None
+                        and b["realized"] is not None
+                        and Decimal(a["realized"]) == Decimal(b["realized"])
+                    )
+                ),
+                "FUNDING_CALENDAR",
+            )
+    else:
+        _require(status in ("CALENDAR_MISMATCH", "CALENDAR_UNVERIFIED"), "FUNDING_CALENDAR")
+    return status
+
+
 def _funding(size, bars, policy, calendar):
     """Build adverse debits. History is ex post, never an input to a trading decision."""
     minute = 60_000_000_000
@@ -163,6 +199,18 @@ def _funding(size, bars, policy, calendar):
     events = calendar["events"]
     _require(events and events[0]["at_ns"] == bars.index[0].value - minute, "FUNDING_ANCHOR")
     rows = []
+    reconciliation = funding_status(calendar)
+    if reconciliation not in (None, "MATCHED"):
+        return charges, dict(
+            status=reconciliation,
+            calendar=deepcopy(calendar),
+            reference_minutes=policy["funding_minutes"],
+            reference_count=int(grid.sum()),
+            shock=shock,
+            events=[],
+            basis="RETROSPECTIVE_SCENARIO",
+            account_booking=False,
+        )
     for previous, event in zip(events, events[1:]):
         at = event["at_ns"]
         delta = at - previous["at_ns"]

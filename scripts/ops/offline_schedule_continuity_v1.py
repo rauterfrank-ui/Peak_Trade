@@ -616,8 +616,12 @@ class Programme:
                     manifest["series"], manifest["series"]["sha256"], manifest["copy"]
                 )
                 final = history.load(full=True, repair=False)
-                if "obstruction" in end or "obstruction" in final["days"][0]:
-                    row = final["days"][0]
+                row = final["days"][0]
+                if row["status"] == "HOLD_RESEARCH" and (row.get("reason") or "").startswith(
+                    "FUNDING_"
+                ):
+                    watch._verify_files(worker, supervisor.windows.handoff.read_pin, row)
+                if "obstruction" in end or "obstruction" in row:
                     check(
                         all(
                             row[k] == end[k]

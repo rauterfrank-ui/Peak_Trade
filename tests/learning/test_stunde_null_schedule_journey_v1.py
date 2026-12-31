@@ -303,7 +303,7 @@ def study(t, mp):
     origin = s.read_v1(t.private / "research.json")
     assert origin["decision"]["status"] == s.master.candidate.decisions.AWAITING
     assert origin["replay"]["mechanism"]["body"]["economics"]["status"] == "BLOCKED"
-    assert len(t.pages) == 46
+    assert len(t.pages) == 50
     assert t.clock.now < t.opening - 30
     prior.prefix(t, mp)
     assert poll(t)["status"] == "WAIT_REVIEW"
@@ -615,3 +615,41 @@ def test_obstruction(pair, monkeypatch, defect):
         path.unlink()
     [bad] = replace(t.host).poll("reader", opening=int(t.key))["body"]["days"]
     assert bad["status"] == "FAULT" and len(attempts) == count
+
+
+def test_calendar_hold_checks_archives_without_fetch(pair, monkeypatch):
+    import json
+
+    t = pair
+    prepare(t, monkeypatch)
+    t.funding_minutes = [1440, 1200, 960, 720, 480, 240, 0]
+    reader = research.research.public
+    original = reader.read_page
+
+    def missing(endpoint, params, limiter):
+        raw, meta = original(endpoint, params, limiter)
+        if "funding-rate-history" in endpoint and params["limit"] == "100":
+            body = json.loads(raw)
+            body["data"].pop(-3)
+            raw = json.dumps(body).encode()
+        return raw, meta
+
+    monkeypatch.setattr(reader, "read_page", missing)
+    row = poll(t)
+    assert row["status"] == "WAIT_READBACK", row
+    t.clock.now = row["wake_ns"] / NS + 1
+    row = poll(t)
+    assert row["status"] == "HOLD_RESEARCH" and row["reason"] == "FUNDING_CALENDAR_MISMATCH", row
+    assert poll(t, "reader")["status"] == "HOLD_RESEARCH"
+    count = len(t.pages)
+    for name in ("settlement_0001.json", "funding_p0000.json"):
+        path = next(t.store.rglob("market/" + name))
+        raw = path.read_bytes()
+        path.write_bytes(raw + b" ")
+        [bad] = replace(t.host).poll("reader", opening=int(t.key))["body"]["days"]
+        assert bad["status"] == "FAULT" and bad["reason"] == "S4_SCHEDULE_WATCH_FUNDING_ARCHIVE", (
+            bad
+        )
+        path.write_bytes(raw)
+        assert poll(t, "reader")["status"] == "HOLD_RESEARCH"
+    assert len(t.pages) == count

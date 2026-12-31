@@ -75,6 +75,7 @@ def pages(t, monkeypatch):
     )
     t.bars = lab.market()
     t.pages = []
+    t.funding_minutes = [1440, 960, 480, 0]
     start = pd.Timestamp(t.run.created, unit="s", tz="UTC").normalize().value // 1000000 - 86400000
 
     def page(endpoint, params, limiter):
@@ -84,12 +85,13 @@ def pages(t, monkeypatch):
                 dict(
                     instId=native,
                     instType="SWAP",
-                    fundingTime=str(start + 28800000 * i),
+                    fundingTime=str(start + 60000 * i),
                     fundingRate="0.00001",
                     realizedRate="0.00001",
                 )
-                for i in [2, 1, 0]
-            ]
+                for i in t.funding_minutes
+                if start + 60000 * i < int(params["after"])
+            ][: int(params["limit"])]
         else:
             n = (int(params["after"]) - start) // 60000
             data = []
@@ -144,12 +146,17 @@ def test_hold(prepared):
     assert doc["decision"]["status"] == "HOLD_RESEARCH"
     assert doc["replay"]["mechanism"]["body"]["economics"]["status"] == "BLOCKED"
     assert set(doc["replay"]["mechanism"]["body"]["domains"]) == {"self_learning"}
-    assert len(t.pages) == 46 and len(t.starts) == 4
+    assert len(t.pages) == 50 and len(t.starts) == 4
     assert t.step() == res
     assert not list(t.store.rglob("candidate-shadow/plan.json"))
     assert not (t.private / "context.json").exists()
     work = next(t.store.rglob("chain.json")).parent
-    for name in ("chain.json", "market/mark_p0004.json", "s4-schedule/review-input.json"):
+    for name in (
+        "chain.json",
+        "market/mark_p0004.json",
+        "market/settlement_0001.json",
+        "s4-schedule/review-input.json",
+    ):
         path = work / name
         data = path.read_bytes()
         path.write_bytes(b"{}")
@@ -159,7 +166,7 @@ def test_hold(prepared):
     (t.private / "verdict.json").unlink()
     with pytest.raises(ValueError, match="VERDICT_LOST"):
         t.step()
-    assert len(t.pages) == 46 and len(t.starts) == 4
+    assert len(t.pages) == 50 and len(t.starts) == 4
 
 
 @pytest.fixture
@@ -202,7 +209,7 @@ def test_review(possible, monkeypatch):
     assert approved["mandate"]["body"]["slot"] == 5
     assert subject.intake.gate._scheduled_case.get() is None
     assert subject.original._scheduled_research_binding.get() is None
-    assert len(t.pages) == 46 and len(t.starts) == 4
+    assert len(t.pages) == 50 and len(t.starts) == 4
     t.clock.now += 1800
     assert t.step() == result
     t.clock.now = pd.Timestamp("2030-01-01T00:00:00Z").timestamp()
@@ -340,20 +347,7 @@ def test_no_funding_exposure_keeps_other_results(prepared, monkeypatch):
     t = prepared
     # Synthetic change in cadence. The final short exits at 16:01, not 16:00.
     # Require flat positions at 08:00, 15:30 and 23:30, never patch fills.
-    original = research.public.read_page
-
-    def page(endpoint, params, limiter):
-        payload, meta = original(endpoint, params, limiter)
-        if "funding-rate-history" in endpoint:
-            anchor = json.loads(payload)["data"][-1]
-            data = [
-                dict(anchor, fundingTime=str(int(anchor["fundingTime"]) + i * 60000))
-                for i in (1410, 930, 480, 0)
-            ]
-            return json.dumps(dict(code="0", data=data)).encode(), meta
-        return payload, meta
-
-    monkeypatch.setattr(research.public, "read_page", page)
+    t.funding_minutes = [1410, 930, 480, 0]
     for stop, span, step in ((480, 30, 0.125), (960, 90, 0.625)):
         anchor = round(t.bars.close.iloc[stop - 100])
         for i in range(stop - 100, stop):
@@ -378,3 +372,78 @@ def test_no_funding_exposure_keeps_other_results(prepared, monkeypatch):
         assert "FUNDING_STRESS" in trial["unresolved"]
         assert "fee_drag" in trial["supplemental"]["observations"]["metrics"]
     assert not list(t.store.rglob("candidate-shadow/plan.json"))
+
+
+def test_equal_rate_gap_blocks_review_and_survives_replay(possible, monkeypatch):
+    t = possible
+    t.funding_minutes = [1440, 1200, 960, 720, 480, 240, 0]
+    original = research.public.read_page
+    removed = []
+
+    def page(endpoint, params, limiter):
+        raw, meta = original(endpoint, params, limiter)
+        if "funding-rate-history" in endpoint and params["limit"] == "100":
+            data = json.loads(raw)["data"]
+            removed.append(int(data.pop(-3)["fundingTime"]) * 1_000_000)
+            raw = json.dumps(dict(code="0", data=data)).encode()
+        return raw, meta
+
+    monkeypatch.setattr(research.public, "read_page", page)
+    waiting = t.step()
+    assert waiting["status"] == "WAIT_READBACK", waiting
+    t.clock.now = (
+        pd.Timestamp(waiting["wake"]).timestamp()
+        if "wake" in waiting
+        else waiting["wake_ns"] / 1e9 + 1
+    )
+    held = t.step()
+    assert held["status"] == "HOLD_RESEARCH" and held["reason"] == "FUNDING_CALENDAR_MISMATCH", held
+    assert t.step() == held and len(removed) == 1
+    assert len(t.pages) == 53
+    assert [p["limit"] for p in t.pages[-8:]] == ["1"] * 7 + ["100"]
+    study = s.read_v1(t.private / "research.json")
+    assert set(study["replay"]["funding"].values()) == {"CALENDAR_MISMATCH"}
+    assert s.read_v1(t.private / "verdict.json")["approval"] is None
+    chain = s.read_v1(next(t.store.rglob("chain.json")))
+    for trial in chain["research_panel"]["trials"]:
+        obs = trial["supplemental"]["observations"]
+        comparison = obs["funding_evidence"]["calendar"]["reconciliation"]
+        assert comparison["missing_ns"] == removed
+        assert comparison["unexpected_ns"] == comparison["conflicting_ns"] == []
+        assert "funding_sensitivity" in trial["missing_metrics"]
+        assert "FUNDING_STRESS" in trial["unresolved"]
+        assert "funding" not in obs["cost_stress"] and "fee_drag" in obs["metrics"]
+    assert not list(t.store.rglob("candidate-shadow/plan.json"))
+
+
+@pytest.mark.parametrize("index, suffix", [(-1, "ANCHOR"), (-2, "CALENDAR")])
+def test_funding_gap_before_minute_join(prepared, monkeypatch, index, suffix):
+    t = prepared
+    original = research.public.read_page
+    removed = []
+
+    def page(endpoint, params, limiter):
+        raw, meta = original(endpoint, params, limiter)
+        if "funding-rate-history" in endpoint and params["limit"] == "100":
+            data = json.loads(raw)["data"]
+            row = data.pop(index)
+            removed.append(int(row["fundingTime"]) * 1_000_000)
+            if index == -1:
+                data.append(dict(row, fundingTime=str(int(row["fundingTime"]) - 60000)))
+            raw = json.dumps(dict(code="0", data=data)).encode()
+        return raw, meta
+
+    monkeypatch.setattr(research.public, "read_page", page)
+    result = t.step()
+    if result["status"] == "WAIT_READBACK":
+        t.clock.now = result["wake_ns"] / 1e9 + 1
+        result = t.step()
+    assert result["status"] == "RESEARCH_INVALID", result
+    assert result["reason"] == "SCHEDULED_FAMILY_FUNDING_" + suffix
+    assert t.step() == result and len(removed) == 1
+    item = s.read_v1(next(t.store.rglob("s4-schedule/obstruction.json")))
+    assert item["inputs"]["calendar"]["missing_ns"] == removed
+    assert item["inputs"]["market"] == item["detail"]["request"]
+    assert item["detail"]["source"] == "funding" and "job" not in item["inputs"]
+    assert not list(t.store.rglob("chain.json"))
+    assert not (t.private / "verdict.json").exists()

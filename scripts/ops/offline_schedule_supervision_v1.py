@@ -346,7 +346,25 @@ def _verify_files(worker, owner, row):
             "WATCH_OBSTRUCTION",
         )
     if "verdict" in row:
-        _check(s.dg(_read(vault, "verdict.json")) == row["verdict"], "WATCH_VERDICT")
+        verdict = _read(vault, "verdict.json")
+        _check(s.dg(verdict) == row["verdict"], "WATCH_VERDICT")
+        if verdict["status"] == "HOLD_RESEARCH" and (verdict.get("reason") or "").startswith(
+            "FUNDING_"
+        ):
+            complete = _read(worker.receiver, f"receiver/s4-roles/{row['run']}/complete.json")
+            entry = complete["returns"][str(row["slot"])]
+            run = _run(folder, row)
+            work = h._safe(
+                worker.learning, f"{run.session(row['slot'])}/{entry['selected']}/research"
+            )
+            request = _read(vault, "research.json")
+            _check(
+                s.dg(complete) == _read(vault, "closed.json")["complete"]
+                and verdict["request"] == s.dg(request)
+                and verdict["approval"] is None
+                and request["archive"] == research._archive(work),
+                "WATCH_FUNDING_ARCHIVE",
+            )
     if "windows" in row:
         final = _read(vault, "windows.json")
         _check(s.dg(final) == row["windows"] and final["cycle"] == row["cycle"], "WATCH_WINDOWS")
