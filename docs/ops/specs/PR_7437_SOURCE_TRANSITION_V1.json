@@ -1,22 +1,18 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7878,
-  "candidate_source_commit": "e3d867843ce239701dad1c06c72166d72142bf4d",
+  "pull_request": 7880,
+  "candidate_source_commit": "fdb74bbcc357f3cba5afedb2be9a35f01d5db22e",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "a87cdbd8a0e9d4d7e9115669161748b6b2c72d63a47e0a52937cd58b56abb14e",
+  "operating_delta_sha256": "8d5ba74b041f8c2e64c5d4b5445528402e6c4e50949e72a96a3318f72c5f1136",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
-    "scripts/ops/offline_schedule_funding_v2.py",
-    "scripts/ops/offline_schedule_observer_v1.py",
+    "scripts/ops/offline_schedule_freshness_v1.py",
     "scripts/ops/offline_schedule_preparation_v1.py",
-    "scripts/ops/offline_schedule_protocol_v1.py",
     "scripts/ops/offline_schedule_qualification_v1.py",
-    "scripts/ops/offline_schedule_readiness_v1.py",
     "scripts/ops/offline_schedule_regimes_v1.py",
-    "scripts/ops/offline_schedule_supply_v1.py",
-    "scripts/ops/offline_schedule_ticks_v1.py",
-    "scripts/ops/offline_schedule_windows_v1.py"
+    "scripts/ops/offline_schedule_singles_v1.py",
+    "tests/learning/test_stunde_null_schedule_freshness_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
