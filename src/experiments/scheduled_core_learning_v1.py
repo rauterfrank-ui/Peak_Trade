@@ -556,6 +556,35 @@ def _prior_trial(store_root, relative, current, identity):
     )
 
 
+def _session_cases(work, slot):
+    """In the dedicated offline copy, late files cannot add unregistered observations."""
+    root = work.parents[2]
+    if root.name != "originals" or root.parent.name != "stunde-null-session-a":
+        return None
+    session = work.parent.parent.name
+    _require(re.fullmatch(rf"scheduled-[0-9]+-s{slot}", session), "SESSION_PATH")
+    frozen = read_v1(_safe(root.parent, f"prefix/{session}.json"))
+    _require(
+        frozen["session"] == session
+        and frozen["authority"] == "NONE"
+        and frozen["schema"] == "stunde_null_session.v1",
+        "SESSION_SCOPE",
+    )
+    paths = []
+    for row in frozen["previous"]:
+        case = row["case"]
+        _require(
+            re.fullmatch(rf"scheduled-[0-9]+-s{slot}/[0-9a-f]{{64}}", case)
+            and case.split("/")[0] != session
+            and case not in paths,
+            "SESSION_CASE",
+        )
+        plan = read_v1(_safe(root, case + "/research/core/forward.json"))
+        _require(row["plan"] == digest_v1(plan) and plan["sample"]["case"] == case, "SESSION_PLAN")
+        paths.append(case)
+    return paths
+
+
 def _direction_history(work, data, identity, pinned=None):
     """Descriptive counts only. No ranking or parameter update from this statistic."""
     b = data["binding"]
@@ -573,11 +602,13 @@ def _direction_history(work, data, identity, pinned=None):
     if pinned is None:
         # Discovery only on the first attempt. Never silently replace the
         # cohort when a late measurement becomes available.
-        candidates = sorted(
-            p.parents[2].relative_to(store_root).as_posix()
-            for p in store_root.glob(f"scheduled-*-s{b['slot']}/*/research/core/intake.json")
-            if p.parents[3].name != b["session"]
-        )
+        candidates = _session_cases(work, b["slot"])
+        if candidates is None:
+            candidates = sorted(
+                p.parents[2].relative_to(store_root).as_posix()
+                for p in store_root.glob(f"scheduled-*-s{b['slot']}/*/research/core/intake.json")
+                if p.parents[3].name != b["session"]
+            )
     else:
         candidates = [r["case"] for r in pinned["previous"]]
     rows = []

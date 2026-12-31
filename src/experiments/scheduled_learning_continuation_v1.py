@@ -196,6 +196,9 @@ def _prior(work, current, relative):
 def _candidates(work, sample, file):
     slot = sample["scope"]["slot"]
     root = work.parents[2]
+    registered = core._session_cases(work, slot)
+    if registered is not None:
+        return registered
     return sorted(
         p.parents[2].relative_to(root).as_posix()
         for p in root.glob(f"scheduled-*-s{slot}/*/research/{file}")
