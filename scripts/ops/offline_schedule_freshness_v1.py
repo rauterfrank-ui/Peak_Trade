@@ -15,6 +15,7 @@ MS = 1_000_000
 PRICE_NS = PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS * 1_000_000_000
 MIN = 60_000 * MS
 STREAM = "books-index-v1"
+INDEPENDENT_STREAM = "books-index-v2"
 WINDOWS = "s4.schedule.gaps.windows.v1"
 SERIES = {"book", "index", "mark"}
 CURRENT = SERIES | {"ticker", "oi", "funding"}
@@ -52,7 +53,7 @@ def validate(policy):
     require(
         type(rule) is dict
         and set(rule) - {"xperp_source", "gap_fit"} == {"age_ns", "gap_ns", "retry_ns", "attempts"}
-        and rule.get("xperp_source", STREAM) == STREAM
+        and rule.get("xperp_source", STREAM) in (STREAM, INDEPENDENT_STREAM)
         and type(rule["age_ns"]) is dict
         and set(rule["age_ns"]) == CURRENT
         and type(rule["gap_ns"]) is dict
@@ -194,6 +195,17 @@ class Gap(ValueError):
         self.partial = None
 
 
+def page_fields(policy, role, query):
+    fields = {"role", "path", "query", "sent", "received", "body"}
+    if (
+        role == "index"
+        and query.get("channel") == "index-tickers"
+        and policy.get("freshness", {}).get("xperp_source") == INDEPENDENT_STREAM
+    ):
+        fields.add("wire_ns")
+    return fields
+
+
 class Capture:
     """Same first-usable-page rule at acquisition and replay. No sample restarts."""
 
@@ -219,6 +231,10 @@ class Capture:
         self.last_mark = None
         self.count = 0
 
+    @property
+    def independent_stream(self):
+        return self.rule.get("xperp_source") == INDEPENDENT_STREAM
+
     def deadline(self, role):
         stop = self.stop
         if self.last_mark is not None:
@@ -236,8 +252,9 @@ class Capture:
     def inspect(self, page, request):
         role, path, query = request
         sent, received = page["sent"], page["received"]
+        fields = page_fields(self.policy, role, query)
         require(
-            set(page) == {"role", "path", "query", "sent", "received", "body"}
+            set(page) == fields
             and (page["role"], page["path"], page["query"]) == request
             and stamp(sent)
             and stamp(received)
@@ -291,6 +308,11 @@ class Capture:
                 _identity(row, query["instId"], self.kind)
             event = _stamp(row["ts"])
             require(event <= received, "FUTURE")
+            if "wire_ns" in fields:
+                known = page["wire_ns"]
+                require(
+                    stamp(known) and event <= known <= received == max(sent, known), "INDEX_WIRE"
+                )
             if role in ("index", "mark"):
                 pending |= received - event > PRICE_NS
             if role == "funding":
@@ -343,7 +365,7 @@ def replay(case, policy, raw, requests, previous=None, *, stream=None):
         while i < len(rejected) and rejected[i]["position"] == pos:
             entry = rejected[i]
             if stream is not None:
-                stream.verify(entry["page"], request, state.deadline(request[0]))
+                stream.verify(entry["page"], request, state.deadline(request[0]), state)
             require(
                 set(entry) == {"position", "page"}
                 and type(entry["position"]) is int
@@ -352,6 +374,6 @@ def replay(case, policy, raw, requests, previous=None, *, stream=None):
             )
             i += 1
         if stream is not None:
-            stream.verify(page, request, state.deadline(request[0]))
+            stream.verify(page, request, state.deadline(request[0]), state)
         require(state.inspect(page, request), "PENDING")
     require(i == len(rejected) and (stream is None or not stream.tape), "TRACE")

@@ -21,7 +21,7 @@ def require(ok):
 
 def enabled(native, policy):
     return (
-        policy.get("freshness", {}).get("xperp_source") == fresh.STREAM
+        policy.get("freshness", {}).get("xperp_source") in (fresh.STREAM, fresh.INDEPENDENT_STREAM)
         and products.slot(native).instrument_type == "FUTURES"
     )
 
@@ -52,6 +52,8 @@ class Projection:
         self.seq = None
         self.events = {}
         self.pending = {}
+        # A book delta must not overwrite an index sample or move its time boundary.
+        self.indices = deque()
         self.last = 0
 
     def _book(self, action, row):
@@ -90,7 +92,7 @@ class Projection:
         self.seq = seq
         return out
 
-    def ingest(self, record):
+    def ingest(self, record, *, independent=False):
         require(type(record) is dict and set(record) == {"received", "body"})
         at, text = record["received"], record["body"]
         require(
@@ -127,21 +129,41 @@ class Projection:
         else:
             require(msg.get("action", "snapshot") == "snapshot")
             require(row.get("instId") == self.args[role]["instId"] and number(row.get("idxPx")) > 0)
+            if independent:
+                require(len(self.indices) < 2048)
+                self.indices.append((event, at, row))
+                return
         self.pending[role] = (at, row)
 
-    def page(self, request, sent, until, take):
+    def _index(self, state):
+        """Close the next independent event window, retaining later events for the next one."""
+        prior = state.events.get("index")
+        limit = None if prior is None else prior + state.gaps["index"]
+        # The candidate is the latest already received in this window. If the
+        # first event itself crosses the limit, surface it to the normal Gap
+        # check. Never search by price, skip a gap or reuse a rejected sample.
+        sample = self.indices.popleft()
+        while self.indices and (limit is None or self.indices[0][0] <= limit):
+            sample = self.indices.popleft()
+        return sample[1:]
+
+    def page(self, request, sent, until, take, state=None):
         role, path, query = request
         require(path == PATH and query == self.args[role] and fresh.stamp(sent) and sent < until)
-        # At the logical read use the latest state already available. If absent,
-        # wait only until the first matching notification. Never search ahead.
+        independent = state is not None and state.independent_stream
+        indexed = independent and role == "index"
+        # Drain only the received prefix. If the channel is empty, stop at
+        # its first notification, even if another one is already queued.
         while True:
-            record = take(sent if role in self.pending else until - 1, role not in self.pending)
+            ready = bool(self.indices) if indexed else role in self.pending
+            record = take(sent if ready else until - 1, not ready)
             if record is None:
                 break
-            self.ingest(record)
-        require(role in self.pending)
-        at, row = self.pending.pop(role)
+            self.ingest(record, independent=independent)
+        require(ready)
+        at, row = self._index(state) if indexed else self.pending.pop(role)
         return dict(
+            **({"wire_ns": at} if indexed else {}),
             role=role,
             path=path,
             query=query,
@@ -163,17 +185,18 @@ class Replay:
             return self.tape.popleft()
         require(not needed)
 
-    def verify(self, page, request, until):
+    def verify(self, page, request, until, state=None):
         if request[0] in CHANNEL:
             require(type(page) is dict and fresh.stamp(page.get("sent")))
             if not self.projection.last:
                 require(self.tape and self.tape[0]["received"] >= page["sent"])
-            expected = self.projection.page(request, page["sent"], until, self.take)
+            expected = self.projection.page(request, page["sent"], until, self.take, state)
             require(expected == page)
 
 
 class Reader:
-    def __init__(self, native, tape, clock, guard):
+    def __init__(self, native, tape, clock, guard, state=None):
+        self.state = state
         self.projection = Projection(native)
         self.tape, self.clock, self.guard = tape, clock, guard
         self.lock = Condition()
@@ -227,7 +250,7 @@ class Reader:
             self.ws.send(json.dumps(dict(op="subscribe", args=list(self.projection.args.values()))))
             self.worker = Thread(target=self._read)
             self.worker.start()
-        page = self.projection.page(request, sent, until, self.take)
+        page = self.projection.page(request, sent, until, self.take, self.state)
         fresh.require(self.clock() < until, "DEADLINE")
         return page
 

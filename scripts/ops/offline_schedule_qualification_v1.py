@@ -195,7 +195,7 @@ def verify_seed(sample, native, policy):
             mark_price_payload=json.loads(mark["body"]),
             venue_native_id=native,
             index_from_index_tickers=json.loads(index["body"]),
-            index_acquired_at_utc=ctx._iso(index["received"]),
+            index_acquired_at_utc=ctx._iso(index.get("wire_ns", index["received"])),
             mark_acquired_at_utc=ctx._iso(mark["received"]),
         )
         check(

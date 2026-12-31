@@ -154,7 +154,7 @@ def _capture(case, policy, guard, *, previous=None, limiter=None):
     reader = None
     if streams.enabled(native, policy):
         raw["stream"] = []
-        reader = streams.Reader(native, raw["stream"], clock, guard)
+        reader = streams.Reader(native, raw["stream"], clock, guard, state)
     try:
         previous_book = None
         for request in _requests(
@@ -171,12 +171,13 @@ def _capture(case, policy, guard, *, previous=None, limiter=None):
                     delay = previous_book + policy["spacing_ns"] - clock()
                     if delay > 0:
                         time.sleep(delay / ctx.NS)
-                limiter.wait()
+                stream = reader is not None and role in streams.CHANNEL
+                if not (stream and state is not None and state.independent_stream):
+                    limiter.wait()
                 guard()
                 until = state.deadline(role) if state else case["day"]["opening_ns"]
                 if state is None and "at" in case:
                     until = min(until, case["at"] * ctx.NS, (start // s.MIN + 1) * s.MIN)
-                stream = reader is not None and role in streams.CHANNEL
                 if not stream:
                     dispatch.wait(until, guard, clock, channel=role)
                 sent = clock()
@@ -244,7 +245,7 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
         )
     for page, (role, path, query) in zip(raw["pages"], requests(), strict=True):
         check(
-            set(page) == {"role", "path", "query", "sent", "received", "body"}
+            set(page) == fresh.page_fields(policy, role, query)
             and (role, path, query) == (page["role"], page["path"], page["query"])
             and s.stamp(page["sent"])
             and s.stamp(page["received"])
@@ -312,7 +313,7 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
             frames.append(dict(book=dict(**depth, seq=row["seqId"], event=at, sent=page["sent"])))
         elif role == "index":
             regimes.number(row["idxPx"])
-            frames[-1].update(index=payload, index_known=last)
+            frames[-1].update(index=payload, index_known=page.get("wire_ns", last))
         elif role == "mark":
             regimes.number(row["markPx"])
             check(

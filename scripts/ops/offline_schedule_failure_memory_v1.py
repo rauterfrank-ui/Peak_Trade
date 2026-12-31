@@ -59,11 +59,11 @@ def verify_gap(series, row):
         req = requests[i]
         while pending is not None and pending["position"] == i:
             if stream:
-                stream.verify(pending["page"], req, state.deadline(req[0]))
+                stream.verify(pending["page"], req, state.deadline(req[0]), state)
             check(not state.inspect(pending["page"], req), "MEMORY_RETRY")
             pending = next(rejected, None)
         if stream:
-            stream.verify(accepted, req, state.deadline(req[0]))
+            stream.verify(accepted, req, state.deadline(req[0]), state)
         if i < len(raw["pages"]):
             check(state.inspect(accepted, req), "MEMORY_PENDING")
     check(pending is None and (not stream or not stream.tape), "MEMORY_TAIL")
