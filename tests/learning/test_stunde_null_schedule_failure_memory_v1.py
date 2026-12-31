@@ -5,6 +5,11 @@ from copy import deepcopy
 import pytest
 
 from tests.experiments import test_canonical_automated_offline_research_loop_v1 as trial
+from tests.experiments import test_canonical_native_research_session_v1 as native
+from tests.experiments.test_canonical_native_research_session_v1 import (
+    measured_session as measured_session,
+    offline_meta_session as offline_meta_session,
+)
 from tests.learning import test_stunde_null_schedule_measurement_windows_v1 as windows
 from tests.learning.test_stunde_null_schedule_bootstrap_v1 import (
     lab as lab,
@@ -267,3 +272,14 @@ def test_source_loss_prevents_initial_booking(lab, tmp_path, bad):
     with pytest.raises((ValueError, OSError)):
         cap.plan(items, storage_profile=profile, failure_memory=[ref])
     assert not list(Path(profile["budget"]).iterdir()) and not lab[2]
+
+
+def test_native_archive_and_resumed_feedback_share_validated_loop(offline_meta_session, lab):
+    # Both archive entries use a separate test market. Neither may target ADA.
+    native.test_resume_reads_archived_numerical_evidence(offline_meta_session)
+    _, _, archive, _, _, _, root = offline_meta_session
+    paths = list(archive.root.glob("*.json"))
+    assert len(paths) == 2
+    for path in paths:
+        ref = dict(kind="research", root=str(root), head=path.stem)
+        assert not b._resolve([ref], [h.ADA], p.clock())["questions"]

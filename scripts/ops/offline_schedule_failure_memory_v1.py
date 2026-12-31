@@ -93,7 +93,7 @@ def _research(ref, names, cutoff):
     else:
         _file(root / "archive" / (ref["head"] + ".json"))
         execution = session.NativeResearchExecutionArchiveV1(root / "archive").get(ref["head"])
-        trial = loop.canonical_record_payload_v1(execution.evidence["research_loop_record"])
+        trial = loop.canonical_record_payload_v1(execution.next_meta_input.research_loop_record)
     loop.validate_canonical_automated_offline_research_loop_v1(trial)
     check(q.ctx._at(trial["created_at"]) <= cutoff, "MEMORY_FUTURE")
     eid = trial["selected_experiment_id"]
