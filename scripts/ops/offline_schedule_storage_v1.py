@@ -1,0 +1,303 @@
+"""Finite offline cycle storage. No service, market I/O, selection or activation."""
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+
+from scripts.ops.autonomy_control_v1 import ressourcen as ledger
+from scripts.ops import offline_schedule_signal_v1 as signals
+from src.learning import stunde_null_schedule_v1 as s
+
+check = s._check
+VERSION = "s4.schedule.storage.v1"
+# Upper bounds for one entire day including extensions, not average observed sizes.
+ROLES = ("shadow1", "paper2", "slot3", "shadow4", "paper5")
+LEARNING = (
+    "learning_a",
+    "learning_b",
+    "meta",
+    "gvef",
+    "models",
+    "followup",
+    *(f"universe{i}" for i in range(1, 7)),
+    *(f"ring{i}" for i in range(1, 9)),
+)
+BOUNDS = (
+    "packet",
+    "fit_row",
+    "calibration",
+    "qualification",
+    "records",
+    "register",
+    "originals",
+    "witness",
+    "office",
+    "vault",
+    "ledger",
+    "staging",
+    "recovery",
+    *ROLES,
+    *LEARNING,
+)
+
+
+def _identity(name):
+    path = Path(name)
+    check(path.is_absolute() and path.resolve() == path, "STORAGE_PATH")
+    st = path.stat()
+    check(
+        str(path) == name
+        and path.is_dir()
+        and st.st_uid == os.getuid()
+        and not st.st_mode & 0o077
+        and not os.path.lexists(path / "PAUSE"),
+        "STORAGE_PATH",
+    )
+    return [name, st.st_dev, st.st_ino]
+
+
+def _future(name):
+    path = Path(name)
+    check(path.is_absolute() and path.resolve() == path, "STORAGE_PATH")
+    check(str(path) == name and not path.is_symlink(), "STORAGE_PATH")
+    if path.exists():
+        check(_identity(name)[1] == path.parent.stat().st_dev, "STORAGE_MOUNT")
+    return _identity(str(path.parent))
+
+
+def project(entries, timing, profile):
+    """Price all options before choice, then one set of five roles for each scheduled day."""
+    check(
+        set(profile) == {"cycle", "basis", "budget", "office", "vault", "effects", "days", "bytes"}
+        and s.pin(profile["cycle"])
+        and s.pin(profile["basis"])
+        and set(profile["days"]) == {r["day"] for r in timing["days"]},
+        "STORAGE_PROFILE",
+    )
+    b = profile["bytes"]
+    check(set(b) == set(BOUNDS) and all(s.stamp(x) for x in b.values()), "STORAGE_BOUNDS")
+    locations = {}
+    amounts = {}
+    detail = []
+    roots = []
+
+    def add(name, n, *, future=False):
+        # Run the complete non-live path check on actual destinations at admission.
+        # Subsequent telemetry must never recursively scan every archive per request.
+        signals._layout(Path(name))
+        identity = _future(name) if future else _identity(name)
+        locations[name] = [future, identity]
+        dev = str(identity[1])
+        amounts[dev] = amounts.get(dev, 0) + n
+        roots.append(s._identity(Path(name)))
+
+    # Scratch/rollback peaks coexist with retained data. No compression credit.
+    scratch = b["staging"] + b["recovery"]
+    n = len(entries)
+    for k, cost in (
+        ("budget", b["ledger"]),
+        ("office", b["office"]),
+        ("vault", b["vault"]),
+        ("effects", sum(b[k] for k in LEARNING)),
+    ):
+        add(profile[k], n * cost + scratch)
+    for entry, row in zip(entries, timing["days"], strict=True):
+        day = row["day"]
+        spec = entry["draft"]
+        options = len(entry["universe"])
+        packets = row["estimate"]["packets"]
+        control = entry["constraints"]["minimum"] * options
+        # The table recurs at freeze, in each control and twice in the final result.
+        archive = packets * b["packet"] + (control + 3) * options * b["fit_row"] + b["calibration"]
+        work = profile["days"][day]
+        add(entry["root"], archive + scratch, future=True)
+        add(
+            work,
+            options * b["qualification"]
+            + sum(b[k] for k in ROLES)
+            + b["originals"]
+            + b["witness"]
+            + scratch,
+            future=True,
+        )
+        for k in ("records", "register"):
+            check(k in spec, "STORAGE_TARGET")
+            add(spec[k], b[k] + scratch)
+        detail.append(
+            dict(
+                day=day,
+                work=work,
+                archive=entry["root"],
+                records=spec["records"],
+                register=spec["register"],
+                universe=s.dg(entry["universe"]),
+                packets=packets,
+                archive_bytes=archive,
+                options=options,
+            )
+        )
+    for i, root in enumerate(roots):
+        check(
+            all(not root.is_relative_to(r) and not r.is_relative_to(root) for r in roots[:i]),
+            "STORAGE_OVERLAP",
+        )
+    return s.sealed(
+        dict(
+            schema=VERSION,
+            authority="NONE",
+            profile=profile,
+            timing=s.dg(timing),
+            locations=locations,
+            volumes=amounts,
+            days=detail,
+        )
+    )
+
+
+def _access(
+    ticket, *, create=False, preview=False, terminal=None, terminal_pin=None, telemetry=None
+):
+    """Never recreate a lost reservation on readback. A stopped cycle stays charged."""
+    body = s.read(ticket, ticket["sha256"])
+    check(body["schema"] == VERSION and body["authority"] == "NONE", "STORAGE_TICKET")
+    volumes = {}
+    for name, (future, identity) in body["locations"].items():
+        current = _future(name) if future else _identity(name)
+        check(current == identity, "STORAGE_IDENTITY")
+        volumes[str(current[1])] = Path(current[0])
+    profile = body["profile"]
+    key = s.dg([VERSION, profile["cycle"]])
+    claim = dict(binding=ticket["sha256"], bytes=body["volumes"])
+    state = ledger._inspect(
+        Path(profile["budget"]),
+        volumes,
+        key,
+        claim,
+        extra={},
+        commit=create or terminal is not None,
+        require_existing=not (create or preview),
+        release=terminal is not None,
+        terminal=terminal,
+        cycle=True,
+        terminal_pin=terminal_pin,
+        telemetry=telemetry,
+    )
+    if telemetry is not None:
+        return state
+    check(state == ("RELEASED" if terminal else "OK"), "STORAGE_" + state.removeprefix("STORAGE_"))
+    return state
+
+
+def snapshot(ticket):
+    """Report actual host telemetry including other studies under the shared read lock."""
+    telemetry = {}
+    state = _access(ticket, telemetry=telemetry)
+    return dict(authority="NONE", status=state, volumes=telemetry, ticket=ticket["sha256"])
+
+
+@dataclass(frozen=True)
+class Guard:
+    veto: object
+    programme: str
+    body: dict
+
+    def __post_init__(self):
+        check(s.dg(self.body) == self.programme, "STORAGE_GUARD")
+
+    @property
+    def ticket(self):
+        return self.body["storage"]
+
+    def __call__(self):
+        self.veto()
+        monitor(self.ticket)
+
+
+def monitor(ticket):
+    """Read the actual shared reservations and capacity of every target volume."""
+    return _access(ticket)
+
+
+def bind(ticket, root, spec):
+    (day,) = spec["windows"]
+    rows = [row for row in ticket["body"]["days"] if row["day"] == day]
+    check(
+        len(rows) == 1
+        and rows[0]["work"] == str(root)
+        and all(rows[0][k] == spec[k] for k in ("records", "register"))
+        and rows[0]["universe"] == s.dg(sorted(spec["qualification"]["days"][day])),
+        "STORAGE_DAY",
+    )
+    monitor(ticket)
+
+
+def check_programme(plan):
+    """A ticketed programme cannot silently add an unpriced successor or change volumes."""
+    days = plan["days"]
+    tickets = [e["proposal"]["body"]["study"].get("storage") for e in days]
+    if all(t is None for t in tickets):
+        return None
+    ticket = tickets[0]
+    check(ticket and all(t == ticket for t in tickets), "STORAGE_MIXED")
+    body = ticket["body"]
+    check(
+        [r["day"] for r in body["days"]] == [str(e["preview"]["body"]["open_ns"]) for e in days]
+        and all(plan[k][0] == body["profile"][k] for k in ("office", "vault")),
+        "STORAGE_SCOPE",
+    )
+    monitor(ticket)
+    return ticket
+
+
+def complete(ticket, *, keeper, trusted, programme=None):
+    """Release only after independent, immutable terminal custody and a full cold read."""
+    body = s.read(ticket, ticket["sha256"])
+    address = VERSION + "/" + body["profile"]["cycle"] + "/terminal"
+    check(s.pin(trusted) and keeper.lookup(address) == trusted, "STORAGE_TERMINAL")
+    record = s.read(keeper.original(trusted), trusted)
+    check(
+        record["ticket"] == ticket["sha256"]
+        and record["authority"] == "NONE"
+        and s.pin(record["evidence"])
+        and record["quiescent"] is True,
+        "STORAGE_TERMINAL",
+    )
+    # A previous attempt can have committed its closure before the ledger mirror.
+    # Only the very same externally held terminal receipt may finish that transition.
+    root = Path(body["profile"]["budget"])
+    closed = root / ("closed-" + s.dg([VERSION, body["profile"]["cycle"]]) + ".json")
+    if record["status"] == "DONE":
+        from scripts.ops import offline_schedule_continuity_v1 as continuity
+
+        receipts = record["readbacks"]
+        check(
+            s.pin(record["programme"])
+            and s.pin(record["next_effect"])
+            and type(receipts) is list
+            and len(receipts) == len(body["days"])
+            and all(s.pin(pin) for pin in receipts),
+            "STORAGE_EFFECT",
+        )
+        if not os.path.lexists(closed):
+            check(
+                type(programme) is continuity.Programme
+                and programme.keeper is keeper
+                and record["programme"] == programme.trusted
+                and check_programme(programme._plan()) == ticket,
+                "STORAGE_PROGRAMME",
+            )
+            actual = [programme.readback(int(row["day"]))["sha256"] for row in body["days"]]
+            check(receipts == actual, "STORAGE_EFFECT")
+        effect = s.read(keeper.original(record["next_effect"]), record["next_effect"])
+        check(
+            effect["ticket"] == ticket["sha256"]
+            and effect["programme"] == record["programme"]
+            and effect["readbacks"] == receipts
+            and effect["authority"] == "NONE"
+            and s.pin(effect["evidence"])
+            and effect["evidence"] == record["evidence"],
+            "STORAGE_EFFECT",
+        )
+    else:
+        check(record["status"] == "STOP" and record["abandoned"] is True, "STORAGE_TERMINAL")
+    return _access(ticket, terminal=lambda: keeper.lookup(address) == trusted, terminal_pin=trusted)

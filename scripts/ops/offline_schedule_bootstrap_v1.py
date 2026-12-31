@@ -4,6 +4,7 @@ from copy import deepcopy
 import os
 from pathlib import Path
 
+from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_capacity_v1 as capacity
 from scripts.ops import offline_schedule_qualification_v1 as q
 
@@ -436,6 +437,13 @@ def advance(root, *, trusted, guard):
     if "wake_ns" not in status:
         return status
     check("resources" in series.plan, "BOOT_LEGACY_READ_ONLY")
+    if "programme" in series.plan["resources"]:
+        check(
+            type(guard) is storage.Guard
+            and guard.programme == series.plan["resources"]["programme"]
+            and any(row["archive"] == str(root) for row in guard.ticket["body"]["days"]),
+            "STORAGE_GUARD",
+        )
     if p.clock() < status["wake_ns"]:
         return status
     native = status["native"]
@@ -575,7 +583,7 @@ def provision_study(
     return dict(status, study=study)
 
 
-def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns):
+def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns, storage_profile=None):
     """Seal consecutive day inputs and price the entire serial lane before any request."""
     check(
         type(entries) is list
@@ -655,20 +663,23 @@ def plan_studies(entries, *, start_ns, occupied, overhead_ns, replay_ns):
         row["estimate"] = capacity.estimate(plan, cursor)
         check(row["estimate"]["slack_ns"] >= 0, "BOOT_CAPACITY")
         cursor = row["estimate"]["finish_ns"]
-    return s.sealed(
-        dict(
-            status="PLAN_ONLY",
-            authority="NONE",
-            inputs=s.dg(entries),
-            start_ns=start_ns,
-            latest_start_ns=until,
-            finish_ns=cursor,
-            occupied=deepcopy(occupied),
-            overhead_ns=overhead_ns,
-            replay_ns=replay_ns,
-            days=rows,
-        )
+    timing = dict(
+        status="PLAN_ONLY",
+        authority="NONE",
+        inputs=s.dg(entries),
+        start_ns=start_ns,
+        latest_start_ns=until,
+        finish_ns=cursor,
+        occupied=deepcopy(occupied),
+        overhead_ns=overhead_ns,
+        replay_ns=replay_ns,
+        days=rows,
     )
+    if storage_profile is not None:
+        ticket = storage.project(entries, timing, deepcopy(storage_profile))
+        storage._access(ticket, preview=True)
+        timing["storage"] = ticket
+    return s.sealed(timing)
 
 
 def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, checkpoint):
@@ -677,6 +688,9 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
     entries = deepcopy(entries)
     body = s.read(packet, trusted)
     timing = {k: body[k] for k in ("start_ns", "occupied", "overhead_ns", "replay_ns")}
+    check("storage" in body, "STORAGE_REQUIRED")
+    ticket = body["storage"]
+    timing["storage_profile"] = ticket["body"]["profile"]
     check(plan_studies(entries, **timing)["sha256"] == trusted, "BOOT_PROGRAMME")
     limits = capacity.resources(body["occupied"], body["overhead_ns"], body["replay_ns"])
     limits["programme"] = trusted
@@ -702,6 +716,16 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
             )
             pending = series.stage != "PROPOSAL_ONLY"
         work.append((root, key, entry["draft"], constraints, head))
+    guard()
+    fresh = all(head is None for head in heads.values())
+    if fresh:
+        check(p.clock() <= body["latest_start_ns"], "BOOT_CAPACITY")
+        check(
+            not any(os.path.lexists(row["work"]) for row in ticket["body"]["days"]), "STORAGE_WORK"
+        )
+    storage._access(ticket, create=fresh)
+    guard = storage.Guard(guard, trusted, body)
+
     earliest = body["start_ns"]
     for root, key, draft, constraints, head in work:
         guard()
@@ -721,6 +745,7 @@ def provision_studies(entries, packet, *, trusted, heads, guard, wait_until, che
         guard()
         if result["status"] != "PROPOSAL_ONLY":
             return dict(authority="NONE", status=result["status"], day=key)
+        result["study"]["storage"] = deepcopy(ticket)
         results.append(result)
         earliest = (
             ctx._at(result["result"]["preparation"]["calibration"]["end"]) + capacity.INTERVAL

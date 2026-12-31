@@ -55,6 +55,30 @@ def entries(lab):
     return result
 
 
+def profile(items):
+    parent = Path(items[0]["root"]).parent / "offline"
+    parent.mkdir(mode=0o700)
+
+    def location(name):
+        path = parent / name
+        path.mkdir(mode=0o700, exist_ok=True)
+        return str(path)
+
+    days = {}
+    for i, item in enumerate(items):
+        day = next(iter(item["draft"]["windows"]))
+        item["root"] = str(parent / f"archive{i}")
+        days[day] = str(parent / f"work{i}")
+        item["draft"].update(records=location(f"records{i}"), register=location(f"register{i}"))
+    return dict(
+        cycle=s.dg("cycle"),
+        basis=s.dg("test ceilings"),
+        days=days,
+        bytes=dict.fromkeys(boot.storage.BOUNDS, 2**20),
+        **{k: location(k) for k in ("budget", "office", "vault", "effects")},
+    )
+
+
 def plan(items, **changed):
     args = dict(start_ns=p.clock(), occupied=[], overhead_ns=NS, replay_ns=NS // 100)
     args.update(changed)
@@ -156,8 +180,9 @@ def test_two_days_bound_at_live_consumer_and_reopen(lab):
     _, _, history, wake = lab
     start = p.clock()
     items = entries(lab)
+    storage_profile = profile(items)
     original = deepcopy(items)
-    packet = plan(items, occupied=[[start, start + MIN]])
+    packet = plan(items, storage_profile=storage_profile, occupied=[[start, start + MIN]])
     heads = {r["day"]: None for r in packet["body"]["days"]}
 
     def run():
@@ -229,7 +254,8 @@ def test_seed_and_packet_share_limiter(lab, monkeypatch):
 def test_multi_rejects_stale_or_incomplete_second_before_start(lab):
     _, _, history, wake = lab
     items = entries(lab)
-    packet = plan(items)
+    storage_profile = profile(items)
+    packet = plan(items, storage_profile=storage_profile)
 
     def run():
         return boot.provision_studies(
@@ -252,6 +278,7 @@ def test_multi_rejects_stale_or_incomplete_second_before_start(lab):
     with pytest.raises(ValueError, match="BOOT_CAPACITY"):
         run()
     assert not history and not any(Path(e["root"]).exists() for e in items)
+    assert not list(Path(storage_profile["budget"]).iterdir())
 
 
 def test_disjoint_groups_and_attempt_limits(lab):
@@ -335,7 +362,8 @@ def test_shared_cadence_on_first_page_of_next_packet(lab):
 def test_resume_after_checkpoint_before_following_day(lab):
     _, _, history, wake = lab
     items = entries(lab)
-    packet = plan(items)
+    storage_profile = profile(items)
+    packet = plan(items, storage_profile=storage_profile)
     heads = {r["day"]: None for r in packet["body"]["days"]}
 
     def interrupt(day, pin):
