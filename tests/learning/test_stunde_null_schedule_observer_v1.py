@@ -515,6 +515,74 @@ def test_bad_tick(monkeypatch, field, reason):
         read()
 
 
+def test_capture_window_boundaries():
+    policy = dict(samples=5, spacing_ns=NS)
+    span = ticks.capture_span(policy)
+    # 7 initial intervals and 2 final intervals at 18 / 2s, plus four book gaps.
+    assert span == 5 * NS
+    assert ticks.capture_span(dict(policy, spacing_ns=1)) == 21 * 2 * NS // 18
+    assert ticks.capture_span(dict(policy, spacing_ns=3 * NS)) == 13 * NS
+    minute = 2 * s.MIN
+    for stop in (minute, minute + span):
+        with pytest.raises(ValueError, match="TICK_MINUTE"):
+            ticks.capture_window(minute - span, stop, span)
+    assert ticks.capture_window(minute - span - 1, minute, span) == (minute - span - 1, minute)
+    assert ticks.capture_window(minute - span, minute + span + 1, span) == (
+        minute,
+        minute + span + 1,
+    )
+    assert ticks.capture_window(minute, minute + 2 * s.MIN, span) == (minute, minute + s.MIN)
+
+
+def test_capture_never_claims_an_impossible_start(monkeypatch):
+    class Probe(subject.Observer):
+        def __init__(self):
+            self.plans = [dict(phase_known=100, count=1)]
+            self.role = "author"
+            self.source = "source"
+            self.base = "sample"
+            self.policy = dict(samples=5, spacing_ns=NS)
+            self.span = ticks.capture_span(self.policy)
+            self.saved = {}
+
+        def phase(self, plan, write):
+            return True
+
+        def scope(self, plan, i):
+            return dict(requested_ns=117 * NS, at=131)
+
+        def exists(self, root, name):
+            return name in self.saved
+
+        def save(self, name, data):
+            self.saved[name] = data
+
+        def guard(self):
+            pass
+
+    def capture(scope, policy, guard):
+        guard()
+        return dict(start=subject.clock())
+
+    monkeypatch.setattr(prep, "_capture", capture)
+    monkeypatch.setattr(subject, "clock", lambda: now)
+    task = Probe()
+    now = 117 * NS
+    assert task.poll() == dict(status="WAIT_CAPTURE", wake_ns=120 * NS)
+    assert not task.saved
+    now = 126 * NS
+    with pytest.raises(ValueError, match="OBS_LATE_CAPTURE"):
+        task.poll()
+    assert not task.saved
+    task = Probe()
+    now = 126 * NS - 1
+    assert task.poll() == dict(status="WAIT_TICK", wake_ns=131 * NS)
+    assert len(task.saved) == 2
+    now += 1
+    assert task.poll()["status"] == "WAIT_TICK"
+    assert len(task.saved) == 2
+
+
 def test_tick_funding(monkeypatch):
     scope, raw, policy, rule, _ = inputs(monkeypatch)
     at = scope["at"]

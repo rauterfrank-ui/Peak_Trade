@@ -3,6 +3,7 @@
 from decimal import Decimal, localcontext, Context
 from hashlib import sha256
 import math
+from pathlib import Path
 import platform
 
 import pandas as pd
@@ -179,7 +180,38 @@ def validate(rule, native, window, earliest, deadline):
         check(last <= ctx._at(window["end"]) // NS and due(rule, at) > at, "SINGLE_SPAN")
 
 
-def bind(result, spec):
+def check_units(contract, tick, minimum, lot, reason):
+    # I13 uses min_qty as both the target increment and the lot of each book level.
+    number = prep.regimes.number
+    check(
+        number(tick) == contract.tick_size and number(minimum) == number(lot) == contract.min_qty,
+        reason,
+    )
+
+
+def check_selection(seed, rule):
+    choice = seed["choice"]
+    number = choice["round"]
+    check(s.stamp(number), "SINGLE_UNIVERSE")
+    universe = prep.market.owner.load_and_validate_universe_snapshot_v1(
+        prep.h._safe(Path(seed["source"]), f"cap21-{number}"),
+        expected_repository_sha=choice["revision"],
+    )
+    check(universe.ok and universe.snapshot.snapshot_id == choice["universe"], "SINGLE_UNIVERSE")
+    matches = [
+        row
+        for row in universe.snapshot.instruments
+        if row.eligibility
+        and row.canonical_instrument_id == choice["instrument"]
+        and row.venue_native_inst_id == choice["native"]
+    ]
+    check(len(matches) == 1, "SINGLE_CHOICE")
+    venue = matches[0]
+    contract = sync._contracts(rule["profile"])[choice["native"]]
+    check_units(contract, venue.tick_size, venue.minimum_order_size, venue.lot_size, "SINGLE_UNITS")
+
+
+def bind(result, spec, first_choices):
     config = spec["qualification"]
     check(
         "preparation" in result
@@ -209,6 +241,7 @@ def bind(result, spec):
         options = config["days"][day["day"]]
         check(native in options, "SINGLE_CHOICE")
         rule = options[native]
+        check_selection(first_choices[day["day"]], rule)
         points = list(schedule(rule))
         check(points[0][-1] - 6000 > last, "SINGLE_REUSE")
         last = points[-1][-1] + 60
@@ -273,12 +306,10 @@ def observe(case, rule, policy, raw, known):
     native = case["day"]["window"]["native"]
     contract = sync._contracts(rule["profile"])[native]
     m = rule["members"][case["member"]]
+    check_units(contract, venue["tickSz"], venue["minSz"], venue["lotSz"], "SINGLE_UNITS")
     check(
         close == at
-        and Decimal(venue["tickSz"]) == contract.tick_size
         and Decimal(venue["ctVal"]) * Decimal(venue["ctMult"]) == contract.contract_size
-        and Decimal(venue["minSz"]) == contract.min_qty
-        and not contract.min_qty % Decimal(venue["lotSz"])
         and all(v["book"]["event"] >= at for v in frames),
         "SINGLE_UNITS",
     )

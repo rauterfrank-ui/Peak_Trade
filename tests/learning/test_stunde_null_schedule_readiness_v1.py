@@ -1,6 +1,8 @@
 """Private temporary fixtures, synthetic clocks, no operational evidence."""
 
+from contextlib import closing
 from copy import deepcopy
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -112,6 +114,33 @@ def test_clock(draft):
     assert all(not list(Path(t.spec[k]).iterdir()) for k in ("records", "register"))
 
 
+@pytest.mark.parametrize("phase,offset", [(0, 127), (1, 207)])
+def test_impossible_minute_before_selection(draft, phase, offset):
+    t = draft
+    opening = t.rule["calendar"]["events"][0]
+    t.spec["preparation"].update(spacing_ns=3 * NS, max_gap_ns=4 * NS)
+    t.rule["phases"][phase].update(start=opening + offset, phase_known=opening + offset - 22)
+    t.rule["calendar"]["events"] = [opening, opening + 28800, opening + 57600]
+    # First tick of phase 1 or last tick of phase 2 splits 14 seconds into 7 + 7.
+    with pytest.raises(ValueError, match="TICK_MINUTE"):
+        t.preview()
+    assert not t.folder.exists() and not t.count
+
+
+def test_minute_wake_preserves_confirmation_deadline(draft):
+    t = draft
+    opening = t.rule["calendar"]["events"][0]
+    t.rule["phases"][0].update(start=opening + 131, phase_known=opening + 100)
+    t.rule["calendar"]["events"] = [opening, opening + 28800, opening + 57600]
+    [option] = t.preview()["options"].values()
+    phase = option["phases"][0]
+    tick = phase["ticks"][0]
+    assert phase["acknowledged_before_ns"] == (opening + 117) * NS
+    assert tick["capture_ns"] == (opening + 120) * NS
+    assert tick["start_before_ns"] == (opening + 126) * NS
+    assert tick["finish_before_ns"] == tick["at_ns"] == (opening + 131) * NS
+
+
 @pytest.mark.parametrize(
     "reason",
     [
@@ -174,7 +203,7 @@ def test_block(draft, reason, monkeypatch):
 
 
 @pytest.mark.usefixtures("policy")
-def test_cold(registered, monkeypatch):
+def test_cold(registered, monkeypatch, tmp_path):
     t = registered
 
     def step():
@@ -208,6 +237,69 @@ def test_cold(registered, monkeypatch):
 
     row, work, vault, history, worker = cold()
     assert row["status"] == "MEASURED" and work == t.work
+    hand = work / "stunde-null-handoff"
+    jobs = worker.receiver / f"receiver/s4-roles/{row['run']}"
+    # This fixture starts at registration. Supply only that earlier boundary.
+    # The public reader must reject every loss before attempting study replay.
+    with monkeypatch.context() as mp:
+
+        def opened(*args):
+            manifest = dict(series=t.packet(), copy=t.pin)
+            return manifest, subject.watch.ScheduleSupervisor(t.run_roles)
+
+        mp.setattr(subject, "_open", opened)
+        mp.setattr(subject, "_study", forbidden)
+
+        def reopen():
+            return subject.readback(
+                tmp_path,
+                None,
+                preview_pin=None,
+                trusted=None,
+                report_pin=s.dg(final),
+                veto=lambda: False,
+            )
+
+        for path in (
+            hand / "first.json",
+            hand / "mandate.json",
+            *(jobs / f"confirmed-prepare-{slot}.json" for slot in s.journal.SURFACES),
+        ):
+            with _substitute(path):
+                with pytest.raises(
+                    (ValueError, RuntimeError, OSError), match="UNBOUND_SOURCE_FILE"
+                ):
+                    reopen()
+                assert not path.exists()
+        for path, edit in (
+            (hand / "first.json", dict(plan=s.dg("other"))),
+            (hand / "first.json", dict(mandate=s.dg("other"))),
+            (hand / "mandate.json", dict(sha256=s.dg("other"))),
+            (jobs / "prepare-2.json", dict(slot=5)),
+            (jobs / "confirmed-prepare-1.json", dict(request=s.dg("other"))),
+            (jobs / "confirmed-prepare-5.json", dict(known_ns=1)),
+        ):
+            with _substitute(path, **edit), pytest.raises(ValueError):
+                reopen()
+        db = s.journal.Journal(worker.receiver / "receiver").db
+        assert db.resolve().is_relative_to(tmp_path.resolve())
+        with closing(sqlite3.connect(db)) as con:
+            for slot in s.journal.SURFACES:
+                events = con.execute(
+                    "SELECT rowid,reason FROM events WHERE run=? AND slot=? ORDER BY rowid",
+                    (row["run"], slot),
+                ).fetchall()
+                assert len(events) >= 3
+                key, reason = events[1]
+                try:
+                    with con:
+                        con.execute("UPDATE events SET reason='CHANGED' WHERE rowid=?", (key,))
+                    with pytest.raises(ValueError, match="COLD_JOURNAL"):
+                        reopen()
+                finally:
+                    with con:
+                        con.execute("UPDATE events SET reason=? WHERE rowid=?", (reason, key))
+    assert cold()[0] == row
     with pytest.raises(ValueError, match="COLD_REPORT"):
         cold(s.dg("other"))
     # The mirror is plain JSON, unlike the sealed archive.
@@ -293,7 +385,10 @@ def test_study_replay(provision, monkeypatch):
         assert not mirror.exists()
 
 
-def test_unstarted_copy_cannot_pass(draft, monkeypatch):
+@pytest.mark.parametrize(
+    "invalid", [None, "lot_size", "minimum_order_size", "tick_size", "snapshot_id", "eligible"]
+)
+def test_unstarted_copy_cannot_pass(draft, monkeypatch, invalid):
     t = draft
     packet = s.sealed(t.preview())
     t.proposal = s.sealed(t.plan)
@@ -320,10 +415,30 @@ def test_unstarted_copy_cannot_pass(draft, monkeypatch):
         return SimpleNamespace(ok=True, selection=pick)
 
     monkeypatch.setattr(observer.prep.market.owner, "load_and_validate_selection_v1", selected)
+    snapshot = observer.prior.selected_units(t, monkeypatch)
+    if invalid is not None:
+        reason = "SINGLE_UNITS"
+        if invalid == "snapshot_id":
+            snapshot.snapshot_id = s.dg("wrong")
+            reason = "SINGLE_UNIVERSE"
+        elif invalid == "eligible":
+            snapshot.instruments[0].eligibility = False
+            reason = "SINGLE_CHOICE"
+        else:
+            setattr(snapshot.instruments[0], invalid, "0.5")
+        with pytest.raises(ValueError, match=reason):
+            t.start()
+        assert not (t.folder / "source/manifest.json").exists()
+        assert not (t.folder / "copy").exists()
+        return
     pin = t.start()
     settings = dict(trusted=pin, preview_pin=packet["sha256"], veto=lambda: False)
     m, supervision = subject._open(t.folder, packet, **settings)
     assert m["proposal"] == t.proposal and supervision.windows.approval is None
+    with monkeypatch.context() as mp:
+        mp.setattr(snapshot.instruments[0], "lot_size", "0.5")
+        with pytest.raises(ValueError, match="SINGLE_UNITS"):
+            subject._open(t.folder, packet, **settings)
 
     def audit(**edits):
         return subject.readback(

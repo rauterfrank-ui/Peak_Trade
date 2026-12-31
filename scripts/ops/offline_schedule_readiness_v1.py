@@ -26,6 +26,7 @@ def _option(native, rule, spec, before):
         for m, b, start, label, t in study.protocol.single.schedule(rule)
     ]
     lead = spec["observation"]["lead_ns"]
+    span = study.observer.ticks.capture_span(spec["preparation"])
     phases = []
     for phase in reversed(rule["phases"]):
         known = phase["phase_known"] * NS
@@ -33,9 +34,12 @@ def _option(native, rule, spec, before):
         for i in reversed(range(rule["count"])):
             at = (phase["start"] + i * rule["stride"]) * NS
             study.protocol.single.due(rule, at // NS)
+            start, stop = study.observer.ticks.capture_window(at - lead, at, span)
             ticks.append(
                 dict(
-                    capture_ns=at - lead,
+                    capture_ns=start,
+                    start_before_ns=stop - span,
+                    finish_before_ns=stop,
                     at_ns=at,
                     author_before_ns=at + NS,
                     witness_before_ns=before,
@@ -223,6 +227,41 @@ def _public(worker, owner, run, row, dispatch):
     )
 
 
+def _role_history(worker, folder, run, slot, job, answer, proof, launch):
+    # _snapshot reads all jobs and ordered events in one read-only transaction.
+    # Restore the two columns fixed by its WHERE clause for cycle._receipt's digest.
+    raw = job.copy()
+    events = [dict(run=run.id, slot=slot, **e) for e in raw.pop("events")]
+    check(events and s.dg([raw, events]) == proof["journal"], "COLD_JOURNAL")
+    binding = json.loads(job["binding"])
+    owner = read(folder, f"owner-{slot}.json")
+    identity = worker._identity(run, slot, owner)
+    prepared = read(folder, f"confirmed-prepare-{slot}.json")
+    observed = read(folder, f"confirmed-observe-{slot}.json")
+    check(
+        identity["task"] == answer["task"]
+        and identity["origin"] == binding["origin"]
+        and owner["config"] == binding["config"]
+        and s.dg(prepared) == proof.get("prepared")
+        and s.dg(observed) == proof["observed"]
+        and observed["request"] == launch["observe"],
+        "COLD_CONFIRMATION",
+    )
+    ready = worker._confirmed(folder, slot, "prepare", dict(identity, config=binding["config"]))
+    seen = worker._confirmed(folder, slot, "observe", dict(identity, binding=s.dg(binding)))
+    check(
+        round(events[0]["at"] * NS)
+        <= answer["accepted_ns"]
+        <= ready
+        <= answer["bound"]["bound_ns"]
+        <= launch["at_ns"]
+        <= seen
+        <= round(job["updated"] * NS),
+        "COLD_ROLE_CLOCK",
+    )
+    return binding
+
+
 def _roles(worker, owner, run, row, complete, body):
     folder = h._safe(worker.receiver, f"receiver/s4-roles/{run.id}")
     dispatch = read(folder, "dispatch.json")
@@ -255,6 +294,7 @@ def _roles(worker, owner, run, row, complete, body):
     for slot, surface in s.journal.SURFACES.items():
         answer = complete["returns"][str(slot)]
         proof = original["tasks"][answer["task"]]
+        launch = read(folder, f"launched-{slot}.json")
         response = s.read(read(folder, f"response-{slot}.json"), answer["reply"])
         check(
             response["task"] == answer["task"]
@@ -265,18 +305,14 @@ def _roles(worker, owner, run, row, complete, body):
                 proof[k] == answer[k]
                 for k in ("bound", "journal", "selected", "keys", "accepted_ns")
             )
-            and proof["launch"]
-            == s.dg(read(folder, f"launched-{slot}.json"))
-            == s.dg(read(folder, f"entry-{slot}.json"))
-            and proof["observed"] == s.dg(read(folder, f"confirmed-observe-{slot}.json")),
+            and proof["launch"] == s.dg(launch) == s.dg(read(folder, f"entry-{slot}.json")),
             "COLD_RESPONSE",
         )
         job = jobs[slot]
-        binding = json.loads(job["binding"])
+        binding = _role_history(worker, folder, run, slot, job, answer, proof, launch)
         admitted = read(worker.learning, f"{run.session(slot)}/{answer['selected']}/admitted.json")
         a = admitted["binding"]
         s._guard(worker._veto)
-        launch = read(folder, f"launched-{slot}.json")
         _, item, keys = closure.roles._select(
             watch.intake, run, slot, response["row"], launch["at_ns"], round(job["updated"] * NS)
         )
@@ -358,17 +394,36 @@ def _measured(supervisor, series, copy_pin, report_pin):
         == dict(verdict=row["verdict"], request=s.dg(request), authority="NONE"),
         "COLD_LINEAGE",
     )
+    ticket = verdict["approval"]
+    original = read(hand, "mandate.json")
+    mandate = s.read(original, body["mandate"])
+    check(
+        ticket["mandate_pin"] == body["mandate"]
+        and ticket["mandate"] == original
+        and mandate["slot"] == slot
+        and mandate["roles"] == body["bundle"],
+        "COLD_MANDATE",
+    )
     proof = watch.windows._window_proof(work, vault, s.sealed(body))
     check(proof == read(vault, "windows.json") and s.dg(proof) == row["windows"], "COLD_TAPES")
+    first = proof["tapes"]["A"]["plan"]
+    check(
+        s.dg(read(hand, "first.json"))
+        == s.dg(dict(plan=first, mandate=body["mandate"], **h.LIMITS)),
+        "COLD_FIRST_RECEIPT",
+    )
     for phase, base in (("A", work), ("B", hand / "successor")):
         plan = read(base, "candidate-shadow/plan.json")
         check(
             plan["native"] == row["native"]
+            and plan["underlying"] == row["native"].removesuffix("-SWAP")
+            and plan["first_close"] == mandate["first_close" if phase == "A" else "second_close"]
+            and h._utc(plan["registered"]) < h._utc(plan["first_close"]) - h.MINUTE
             and plan["count"] == 360
             and read(vault, f"window-{phase}.json")
             == dict(
                 phase=phase,
-                prior=None if phase == "A" else proof["tapes"]["A"]["plan"],
+                prior=None if phase == "A" else first,
                 plan=s.dg(plan),
                 verdict=row["verdict"],
                 complete=s.dg(complete),
@@ -376,9 +431,7 @@ def _measured(supervisor, series, copy_pin, report_pin):
             ),
             "COLD_PLAN",
         )
-    watch.windows._second(
-        work, hand, read(hand, "second.json"), proof["tapes"]["A"]["plan"], verdict["approval"]
-    )
+    watch.windows._second(work, hand, read(hand, "second.json"), first, ticket)
     check(not supervisor._veto(worker), "COLD_VETO")
     return row, work, vault, history, worker
 
@@ -494,6 +547,7 @@ def _open(root, preview_packet, preview_pin, trusted, veto):
         and calendar["instrument"] == day["instrument"],
         "COLD_FIRST",
     )
+    study.protocol.single.check_selection(seed, binding["qualification"]["days"][key])
     original = supply._Calendar(source, m["series"], m["first"], veto)
     off = signals._unavailable
     inbox = signals.SignalIntake(root / "copy", off, original.lookup, veto, get=off)

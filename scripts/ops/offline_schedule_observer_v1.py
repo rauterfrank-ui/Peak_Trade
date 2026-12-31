@@ -91,6 +91,7 @@ class Observer:
         self.window = self.day["window"]
         self.rule = binding["qualification"]["days"][self.day["day"]]
         self.policy = binding["preparation"]
+        self.span = ticks.capture_span(self.policy)
         self.config = binding["observation"]
         self.plans = sorted(spec["plans"].values(), key=lambda p: p["start"])
         self.base = f"observation/{s.dg(case)}/{lock['sha256']}"
@@ -194,7 +195,7 @@ class Observer:
     def path(self, scope):
         return self.base + "/" + s.dg(scope)
 
-    def capture(self, scope):
+    def capture(self, scope, start, stop):
         path = self.path(scope)
         if self.exists(self.source, path + "/raw.json"):
             return
@@ -203,12 +204,15 @@ class Observer:
             and not self.exists(self.source, path + "/tick.json"),
             "OBS_INTERRUPTED",
         )
-        self.save(path + "/claim.json", dict(sample=s.dg(scope), started=clock()))
+        now = clock()
+        check(start <= now < stop - self.span, "OBS_LATE_CAPTURE")
+        self.save(path + "/claim.json", dict(sample=s.dg(scope), started=now))
 
         def bounded():
             self.guard()
-            check(clock() < scope["at"] * NS, "OBS_LATE_CAPTURE")
+            check(clock() < stop, "OBS_LATE_CAPTURE")
 
+        check(clock() < stop - self.span, "OBS_LATE_CAPTURE")
         raw = prep._capture(scope, self.policy, bounded)
         self.save(path + "/raw.json", raw)
         check(clock() <= scope["at"] * NS, "OBS_LATE_CAPTURE")
@@ -241,10 +245,11 @@ class Observer:
         if history is not None:
             ticks.compare_history(raw, history)
         claim = read(self.source, base + "/claim.json")
+        start, stop = ticks.capture_window(scope["requested_ns"], at, self.span)
         check(
             claim["sample"] == s.dg(scope)
-            and scope["requested_ns"] <= claim["started"] <= raw["start"]
-            and raw["pages"][-1]["received"] <= at,
+            and start <= claim["started"] <= raw["start"] < stop - self.span
+            and raw["pages"][-1]["received"] < stop,
             "OBS_ACQUISITION",
         )
         if fast:
@@ -276,13 +281,13 @@ class Observer:
             prior = None
             for i in range(plan["count"]):
                 scope = self.scope(plan, i)
-                start = scope["requested_ns"]
                 at = scope["at"] * NS
+                start, stop = ticks.capture_window(scope["requested_ns"], at, self.span)
                 if clock() < start:
                     return dict(status="WAIT_CAPTURE", wake_ns=start)
                 if clock() < at:
                     if self.role == "author":
-                        self.capture(scope)
+                        self.capture(scope, start, stop)
                     return dict(status="WAIT_TICK", wake_ns=at)
                 topic = ["tick", self.lock["sha256"], s.dg(scope)]
                 complete = self.exists(self.counter, trace.path_for(self.case, topic))

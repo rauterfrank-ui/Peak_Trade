@@ -127,7 +127,7 @@ def bind(root, spec, windows, series=None, first_choices=None):
     else:
         _check(not set(ids.values()).intersection(preparation.ORIGINS.values()), "PREFIX_REQUIRED")
     if "qualification" in spec:
-        protocol.bind(result, spec)
+        protocol.bind(result, spec, first_choices)
     else:
         _check(protocol.ORIGIN not in ids.values(), "SINGLE_REQUIRED")
     if "observation" in spec:

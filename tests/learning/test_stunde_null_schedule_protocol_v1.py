@@ -119,6 +119,31 @@ def install_pages(t, monkeypatch, point):
     monkeypatch.setattr(connection, "request", request)
 
 
+def selected_units(t, monkeypatch):
+    from types import SimpleNamespace
+
+    t.chosen["round"] = 2
+    venue = SimpleNamespace(
+        eligibility=True,
+        canonical_instrument_id=t.chosen["instrument"],
+        venue_native_inst_id=t.chosen["native"],
+        tick_size="0.00010",
+        minimum_order_size="1.0",
+        lot_size="1",
+    )
+    snapshot = SimpleNamespace(snapshot_id=t.chosen["universe"], instruments=[venue])
+    load = prep.market.owner.load_and_validate_universe_snapshot_v1
+
+    def original(path, *, expected_repository_sha):
+        if path.parent.name != t.key:
+            return load(path, expected_repository_sha=expected_repository_sha)
+        assert path.name == "cap21-2" and expected_repository_sha == t.chosen["revision"]
+        return SimpleNamespace(ok=True, snapshot=snapshot)
+
+    monkeypatch.setattr(prep.market.owner, "load_and_validate_universe_snapshot_v1", original)
+    return snapshot
+
+
 def configure(t, monkeypatch, *, adjust=lambda plan: None, run=None):
     original = t.start
 
@@ -134,6 +159,7 @@ def configure(t, monkeypatch, *, adjust=lambda plan: None, run=None):
     t.poll = poll
 
     def start():
+        t.universe = selected_units(t, monkeypatch)
         proposal = deepcopy(t.proposal["body"])
         plan = proposal["study"]
         t.opening = ctx._at(plan["windows"][t.key]["start"]) // NS - 60
@@ -414,6 +440,7 @@ def test_no_backfill(provision, monkeypatch):
     [
         ("venue", lambda rows: rows[0].update(ctMult="2"), "SINGLE_UNITS"),
         ("venue", lambda rows: rows[0].update(minSz="2"), "SINGLE_UNITS"),
+        ("venue", lambda rows: rows[0].update(lotSz="0.5"), "SINGLE_UNITS"),
         (
             "funding",
             lambda rows: rows[0].update(nextFundingTime=str((OPENING + 3600) * 1000)),

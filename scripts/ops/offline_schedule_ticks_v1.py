@@ -18,6 +18,30 @@ VERSION = "s4.i13.observer.v1"
 ORIGINS = {k: s.dg([VERSION, k]) for k in ("books", "first", "second", "statements", "failures")}
 
 
+def capture_span(policy):
+    """Lower bound from the actual page order, public limiter and book cadence."""
+    # Work in ns times the rate to avoid rounding each fractional page interval.
+    rate = prep.trace.public.public.okx.REQUESTS_PER_TWO_SECONDS
+    sent = -2 * NS
+    book = None
+    for role, _, _ in prep._requests("BASE-QUOTE-SWAP", 0, policy["samples"]):
+        sent += 2 * NS
+        if role == "book":
+            if book is not None:
+                sent = max(sent, book + policy["spacing_ns"] * rate)
+            book = sent
+    return sent // rate
+
+
+def capture_window(requested, at, span):
+    """First contiguous UTC-minute segment with positive slack before the tick."""
+    boundary = (requested // s.MIN + 1) * s.MIN
+    start = requested if requested + span < boundary else boundary
+    stop = min(at, (start // s.MIN + 1) * s.MIN)
+    check(start + span < stop, "TICK_MINUTE")
+    return start, stop
+
+
 def bind(binding, spec):
     config = spec["observation"]
     check(
@@ -38,6 +62,7 @@ def bind(binding, spec):
         and policy["spacing_ns"] * (policy["samples"] - 1) < lead <= policy["max_age_ns"],
         "TICK_RISK",
     )
+    span = capture_span(policy)
     for options in spec["qualification"]["days"].values():
         for rule in options.values():
             check(
@@ -50,6 +75,7 @@ def bind(binding, spec):
                 check((start - phase["phase_known"]) * NS > lead + NS, "TICK_PHASE")
                 for i in range(rule["count"]):
                     at = start + rule["stride"] * i
+                    capture_window(at * NS - lead, at * NS, span)
                     previous = at - rule["stride"] if i else start
                     events = [v for v in rule["calendar"]["events"] if previous < v <= at]
                     # Settlement and its preceding closed mark must already be observable.
@@ -106,10 +132,9 @@ def market(scope, raw, policy, rule, previous):
     native = scope["day"]["window"]["native"]
     c = sync._contracts(rule["profile"])[native]
     venue = data["venue"]
+    single.check_units(c, venue["tickSz"], venue["minSz"], venue["lotSz"], "TICK_UNITS")
     check(
-        D(venue["tickSz"]) == c.tick_size
-        and D(venue["ctVal"]) * D(venue["ctMult"]) == c.contract_size
-        and D(venue["minSz"]) == D(venue["lotSz"]) == c.min_qty,
+        D(venue["ctVal"]) * D(venue["ctMult"]) == c.contract_size,
         "TICK_UNITS",
     )
     frame = frames[-1]
