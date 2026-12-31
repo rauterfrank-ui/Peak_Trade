@@ -376,6 +376,8 @@ def _step(design, design_pin, signal, readers, *, closed=None, windows=False):
     if not h._safe(root, "admitted.json").exists():
         (admission,) = intake._slot(run, slot, row)
         if admission["status"] != "ADMITTED_OFFLINE_ONLY":
+            if admission["status"] == "BLOCKED":
+                return _result("BLOCKED", reason="ADMISSION_EFFECT_UNVERIFIED")
             return _result(admission["status"], admission=admission)
     args = dict(design=design, design_pin=design_pin, proof=proof, veto=readers.veto)
     work = h._safe(root, "research")
@@ -387,6 +389,11 @@ def _step(design, design_pin, signal, readers, *, closed=None, windows=False):
         else schedule.research(row, **args)
     )
     if "body" not in resolved:
+        if (
+            resolved["status"] in (*schedule.STOPPED_RESEARCH, "WAIT_RESEARCH_SOURCE")
+            or "obstruction" in resolved
+        ):
+            return dict(resolved, **h.LIMITS)
         return _result(resolved["status"], research=resolved)
     facts = resolved["body"]
     if (

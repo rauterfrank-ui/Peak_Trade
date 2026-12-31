@@ -525,3 +525,93 @@ def test_admission_scope_and_rejection(pair, monkeypatch):
         t.host.readback(int(t.key))
     t.clock.now = t.q["due_ns"] / NS + 1
     assert poll(t, day=t.q["open_ns"])["status"] == "WAIT_SIGNAL"
+
+
+@pytest.mark.parametrize("defect", ["timeout", "expiry", "unknown", "zero", "units"])
+def test_obstruction(pair, monkeypatch, defect):
+    import json
+
+    t = pair
+    prepare(t, monkeypatch)
+    reader = research.research.public
+    original = reader.read_page
+    attempts = []
+
+    def fetch(endpoint, params, limiter):
+        attempts.append(endpoint)
+        if defect == "unknown":
+            raise ValueError("SCHEDULED_FAMILY_VOLUME_UNITS")
+        if defect in ("timeout", "expiry") and len(attempts) == 1:
+            raise TimeoutError("private")
+        payload, meta = original(endpoint, params, limiter)
+        if endpoint.endswith("/history-candles"):
+            doc = json.loads(payload)
+            for tick in doc["data"]:
+                tick[5:8] = ["0", "1" if defect == "units" else "0", "0"]
+            return json.dumps(doc).encode(), meta
+        return payload, meta
+
+    monkeypatch.setattr(reader, "read_page", fetch)
+    row = poll(t)
+    if defect in ("timeout", "expiry"):
+        assert row["status"] == "WAIT_RESEARCH_SOURCE", row
+        assert row["source"] == "ohlcv" and row["wake_ns"] <= row["deadline_ns"]
+        assert poll(t)["request_pin"] == row["request_pin"] and len(attempts) == 1
+        assert s.pin(row["retry_pin"]) and row["attempt_no"] == 1
+        t.clock.now = row["deadline_ns"] / NS if defect == "expiry" else row["wake_ns"] / NS + 1
+        row = poll(t)
+        if defect == "expiry":
+            assert len(attempts) == 1
+    if row["status"] == "WAIT_READBACK":
+        t.clock.now = row["wake_ns"] / NS + 1
+        row = poll(t)
+    expected = {
+        "expiry": ("EXPIRED", "RESEARCH_PAGE_DEADLINE"),
+        "units": ("RESEARCH_INVALID", "SCHEDULED_FAMILY_VOLUME_UNITS"),
+        "unknown": ("RESEARCH_UNRESOLVED", "RESEARCH_EFFECT_UNVERIFIED"),
+    }.get(defect, ("RESEARCH_UNMEASURABLE", "SCHEDULED_CORE_ZERO_VOLUME_EXECUTION_FULL"))
+    assert (row["status"], row.get("reason")) == expected, row
+    count = len(attempts)
+    assert poll(t) == row and poll(t, "reader")["obstruction"] == row["obstruction"]
+    assert len(attempts) == count and len(t.starts) == 4
+    (path,) = t.store.rglob("s4-schedule/obstruction.json")
+    item = s.read_v1(path)
+    assert s.dg(item) == row["obstruction"] == t.host._get(t.key + "/obstruction")["pin"]
+    assert item["authority"] == "NONE" and item["detail"]["reason"] == row["reason"]
+    assert (item["detail"]["variant"] is not None) == (defect in ("zero", "timeout"))
+    assert not list(t.store.rglob("s4-schedule/realization.json"))
+    assert not list(t.store.rglob("candidate-shadow/plan.json"))
+    assert t.host._get(t.key + "/research") is None
+    # Resolve the original programme receipt under a controlled next-day cutoff.
+    tomorrow = subject.history.Day(t.host, t.host._plan(), t.q, lambda: None)
+    ref = tomorrow._load(t.key, "obstruction")
+    cut = dict(
+        origin=t.host._get(t.key + "/forecast")["origin"],
+        previous={t.key: {"obstruction": ref}},
+        at_ns=ref["at_ns"],
+        authority="NONE",
+    )
+    monkeypatch.setattr(tomorrow, "_cut", lambda: cut)
+    plan = dict(s.read_v1(path.with_name("design.json"))["body"], open_ns=t.q["open_ns"])
+    with pytest.raises(ValueError, match="HISTORY_PREVIOUS"):
+        tomorrow.research_inputs(plan)
+    t.clock.now += 1
+    cut["at_ns"] += 1
+    assert tomorrow.research_inputs(dict(plan, slot=3)) == []
+    with pytest.raises(ValueError, match="OBSTRUCTION_PARENT"):
+        tomorrow.research_inputs(dict(plan, native="OTHER"))
+    if defect == "unknown":
+        with pytest.raises(ValueError, match="OBSTRUCTION_PARENT"):
+            tomorrow.research_inputs(plan)
+    else:
+        [parent] = tomorrow.research_inputs(plan)
+        assert parent["pin"] == row["obstruction"]
+        assert tomorrow.research_inputs(plan) == [parent]
+        assert t.host._get(tomorrow.key + "/research-inputs")["parents"] == [parent]
+    if defect == "zero":
+        page = next((path.parents[1] / "market").glob("ohlcv_*"))
+        page.write_bytes(page.read_bytes() + b" ")
+    else:
+        path.unlink()
+    [bad] = replace(t.host).poll("reader", opening=int(t.key))["body"]["days"]
+    assert bad["status"] == "FAULT" and len(attempts) == count

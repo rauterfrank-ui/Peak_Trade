@@ -11,12 +11,33 @@ from src.experiments import canonical_native_research_measurements_v1 as native
 from src.experiments.canonical_advanced_search_v1 import build_canonical_advanced_search_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1 as digest, read_v1
 from src.experiments.double_play_comparison_lock_v1 import read
-from scripts.ops.offline_trial_evidence_v1 import check_execution_volume, observations
+from scripts.ops.offline_trial_evidence_v1 import (
+    ZeroExecution,
+    check_execution_volume,
+    observations,
+)
 
 
 PREFIX = "ScheduledFixedFamily.v1."
 # Only the explicit copy receiver may bind a job. No process-wide mode switch.
 _active = ContextVar("scheduled_fixed_family", default=None)
+
+
+_deadline = ContextVar("scheduled_source_deadline", default=None)
+
+
+class StudyIssue(ValueError):
+    """Only explicit checks of scheduled inputs may produce a classified failure."""
+
+    def __init__(self, reason, source, *, close_ns=None, receipt=None, request=None):
+        super().__init__(reason)
+        self.detail = dict(
+            reason=reason,
+            source=source,
+            close_ns=close_ns,
+            request=request,
+            variant=None if receipt is None else dict(receipt["parameters"]),
+        )
 
 
 def _check(ok, reason):
@@ -61,7 +82,10 @@ def _stress_frame(work, bars):
         timestamp = close.value // 1_000_000 - 60000
         _check(timestamp in rows and close.value % 60_000_000_000 == 0, "CANDLE_MISSING")
         row = rows[timestamp]
-        measured = products.base_volume(venue, row, "SCHEDULED_FAMILY_VOLUME")
+        try:
+            measured = products.base_volume(venue, row, "SCHEDULED_FAMILY_VOLUME")
+        except ValueError as exc:
+            raise StudyIssue(str(exc), "ohlcv", close_ns=close.value) from exc
         _check(contracts is not None, "VOLUME_MISSING")
         _check(
             type(contracts) in (float, int)
@@ -124,7 +148,12 @@ class _Provider(native.NativeResearchExperimentProviderV1):
         receipt = native._plain(measured.receipt)
         (prior,) = [m for m in self.grid if m["experiment_id"] == receipt["experiment_id"]]
         _check(digest(prior) == digest(receipt), "MEASUREMENT")
-        obs = observations(receipt, self.grid, self.stress_frame, self.base_cfg, self.stress)
+        try:
+            obs = observations(receipt, self.grid, self.stress_frame, self.base_cfg, self.stress)
+        except ValueError as exc:
+            if str(exc) != "SCHEDULED_CORE_UNEXERCISED_STRESS":
+                raise
+            raise StudyIssue(str(exc), "stress", receipt=receipt) from exc
         _check(current[3]() is False, "STOP")
         if self.measurement_observer is not None:
             self.measurement_observer(measured)
@@ -164,7 +193,10 @@ def prepare(provider, search, bound):
     frame = _stress_frame(work, provider.bars)
     # No partial publication or substitution if even one fixed control cannot trade.
     for receipt in [provider.context.champion_measurements.receipt, *grid]:
-        check_execution_volume(receipt, frame)
+        try:
+            check_execution_volume(receipt, frame)
+        except ZeroExecution as exc:
+            raise StudyIssue(str(exc), "ohlcv", close_ns=exc.close_ns, receipt=receipt) from exc
     return _Provider(
         **vars(provider),
         grid=tuple(grid),

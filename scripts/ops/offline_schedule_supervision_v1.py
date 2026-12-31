@@ -14,6 +14,9 @@ signals, custody, intake = execution.signals, execution.custody, execution.intak
 _read, _check = windows._read, s._check
 _DONE = (*windows.RoleWindows._finished, "MISSED", "MISSED_SIGNAL")
 _ISSUES = (
+    *s.STOPPED_RESEARCH,
+    "WAIT_RESEARCH_SOURCE",
+    "BLOCKED",
     "MISSED",
     "MISSED_SIGNAL",
     "EXPIRED",
@@ -189,6 +192,13 @@ def _project(case, result):
         k: row[k]
         for k in (
             "reason",
+            "obstruction",
+            "deadline_ns",
+            "known_ns",
+            "source",
+            "request_pin",
+            "retry_pin",
+            "attempt_no",
             "missing",
             "phase",
             "minutes",
@@ -280,6 +290,61 @@ def _verify_files(worker, owner, row):
         "WATCH_DELIVERY",
     )
     vault = h._safe(owner.root, row["request"])
+    if row["status"] in s.STOPPED_RESEARCH:
+        _check("obstruction" in row, "WATCH_OBSTRUCTION_REQUIRED")
+    if row["status"] == "WAIT_RESEARCH_SOURCE":
+        complete = _read(worker.receiver, f"receiver/s4-roles/{row['run']}/complete.json")
+        entry = complete["returns"][str(row["slot"])]
+        run = _run(folder, row)
+        work = h._safe(worker.learning, f"{run.session(row['slot'])}/{entry['selected']}/research")
+        _check(type(row["attempt_no"]) is int and row["attempt_no"] > 0, "WATCH_RETRY")
+        attempt = _read(work, f"s4-schedule/retries/{row['attempt_no']}.json")
+        _check(
+            s.dg(attempt) == row["retry_pin"]
+            and attempt["design"] == pins["design_pin"]
+            and attempt["origin"] == s.dg(_read(work, "s4-schedule/origin.json"))
+            and all(
+                row[k] == attempt[k]
+                for k in (
+                    "attempt_no",
+                    "source",
+                    "known_ns",
+                    "request_pin",
+                    "reason",
+                    "wake_ns",
+                    "deadline_ns",
+                )
+            ),
+            "WATCH_RETRY",
+        )
+        _check(
+            row["reason"] == "RESEARCH_PAGE_UNAVAILABLE"
+            and row["source"] in ("ohlcv", "mark", "index", "funding")
+            and s.pin(row["request_pin"])
+            and row["known_ns"] < row["wake_ns"] <= row["deadline_ns"] == row["first_open_ns"],
+            "WATCH_SOURCE_WAIT",
+        )
+    if "obstruction" in row:
+        complete = _read(worker.receiver, f"receiver/s4-roles/{row['run']}/complete.json")
+        entry = complete["returns"][str(row["slot"])]
+        run = _run(folder, row)
+        work = h._safe(worker.learning, f"{run.session(row['slot'])}/{entry['selected']}/research")
+        item = s.read_obstruction(work, appointment["design"], pins["design_pin"])
+        _check(
+            s.dg(complete) == _read(vault, "closed.json")["complete"]
+            and entry["admission"] == item["inputs"]["admission"]
+            and item["deadline_ns"] == row["first_open_ns"] == row["deadline_ns"]
+            and item["known_ns"] == row["known_ns"]
+            and s.dg(item) == row["obstruction"]
+            and item["detail"]["reason"] == row["reason"]
+            and item["detail"]["source"] == row["source"]
+            and all(row[k] == item[k] for k in ("native", "instrument", "slot", "open_ns"))
+            and (
+                (row["status"] == item["status"] and item["known_ns"] <= _now())
+                or (row["status"] == "WAIT_READBACK" and row["wake_ns"] == item["known_ns"])
+            ),
+            "WATCH_OBSTRUCTION",
+        )
     if "verdict" in row:
         _check(s.dg(_read(vault, "verdict.json")) == row["verdict"], "WATCH_VERDICT")
     if "windows" in row:
@@ -487,6 +552,12 @@ class ScheduleSupervisor:
                                 wake_ns=None,
                             )
                             continue
+                    if (
+                        old["status"] in ("WAIT_RESEARCH_SOURCE", "WAIT_READBACK")
+                        and old.get("wake_ns")
+                        and _now() < old["wake_ns"]
+                    ):
+                        continue
                     if old["status"] in _DONE:
                         continue
                 except (ValueError, RuntimeError, OSError, LookupError, TypeError) as exc:

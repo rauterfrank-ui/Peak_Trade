@@ -609,3 +609,16 @@ Der [Tagesleser](../../../../scripts/ops/offline_schedule_history_v1.py) prüft 
 5. Die gesonderte spätere Parametermessung bleibt an Rolle, Einheit, Kosten, Referenz, Vorschlag und Messoriginal gebunden. Ohne passende vorab registrierte Pläne gibt es daraus keinen unabhängigen Zusatzvergleich 1 nach 4 oder 2 nach 5. Auch INT, Testnet, unabhängige Prüfung und wirtschaftliche Abnahme behalten ihre eigenen Belegpflichten. Kein Ergebnis berechtigt zur Übernahme, zum Start oder zu Live.
 
 [Prüfungen mit isolierten Zeitfolgen](../../../../tests/learning/test_stunde_null_schedule_continuity_v1.py)
+
+## Frühe Forschungshindernisse im gebundenen Tagesprogramm
+
+Nach bestätigter Rollenrückgabe gehört ein Einwand vor der Realisierung zum betreffenden Forschungsfall. Der bestehende Rollenentscheid, die unabhängige Prognose, die Erstwahl und die übrigen Rollen bleiben bestehen. Die Forschung unterscheidet folgende Ausgänge.
+
+| Beobachtung | Weiterbehandlung |
+|---|---|
+| Vorübergehend nicht erreichbare öffentliche Seite vor Archivierung | `WAIT_RESEARCH_SOURCE` hält Quelle, Anfrageprüfwert, Kenntniszeit, Weckzeit und die ausschließliche erste Fensteröffnung fest. Die Aufsicht verwendet ihren vorhandenen Minutentakt, höchstens bis zur Frist. Die gemeinsame Abrufsteuerung begrenzt die einzelnen HTTP-Versuche. Bei Fristablauf bleibt `EXPIRED` ohne Messung. |
+| Nullumsatz bei benötigter Ausführung oder fehlende Belastung im Stress | `RESEARCH_UNMEASURABLE` bezeichnet eine unmessbare Hypothese. Die Ausführungsprüfung nennt Teilfenster, Parameter und Schlussminute. Das Stressurteil gilt für die Variante über das ganze Fenster. |
+| Widerspruch in originalen Volumenspalten | `RESEARCH_INVALID` betrifft die gemeinsame Minutenquelle der Familie. Keine Auswahl einer anderen Variante. |
+| Ungeklärte Wirkung beim Forschungsleser | `RESEARCH_UNRESOLVED` lässt keine weitere Ausführung am betroffenen Fall zu. Die gleiche Rolle bleibt bei bestätigtem Vorbeleg bis zur Klärung gesperrt. Freier Ausnahmetext darf keine Klassifikation erzeugen. |
+
+Die [Tagesforschung](../../../../src/learning/stunde_null_schedule_v1.py) versiegelt den Einwand in der Kopie. Die [Aufsicht](../../../../scripts/ops/offline_schedule_supervision_v1.py) und die [Fortsetzung](../../../../scripts/ops/offline_schedule_continuity_v1.py) vergleichen erneut die gebundene Rolle, Zulassung, Eingänge und Abschlussquittung. Die [Tagesgeschichte](../../../../scripts/ops/offline_schedule_history_v1.py) verwahrt je Tag eine Referenz unter `obstruction`. Der nächste vorab gebundene Stand darf nur bereits bestätigte Vorgänger derselben Herkunft berücksichtigen. Vor erneuter Forschung derselben Rolle verlangt der Leser einen neuen Originaltag. Er übernimmt weder ein Ergebnis aus der fehlenden Studie noch eine Strategiegewichtung. Ein vollständiges Negativurteil, die Quellenkalibrierung und die GVEF-Bewertung haben weiterhin eigene Belegverträge.

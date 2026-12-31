@@ -508,7 +508,22 @@ class Programme:
             status=row["status"],
             wake_ns=report["wake_ns"],
             alerts=report["alerts"],
-            **{k: row[k] for k in ("phase", "minutes", "reason") if k in row},
+            **{
+                k: row[k]
+                for k in (
+                    "phase",
+                    "minutes",
+                    "reason",
+                    "obstruction",
+                    "known_ns",
+                    "deadline_ns",
+                    "source",
+                    "request_pin",
+                    "retry_pin",
+                    "attempt_no",
+                )
+                if k in row
+            },
         )
         if report["status"] == "SERIES_ENDED":
             check(row["status"] in watch._DONE, "DUTY_END")
@@ -597,10 +612,22 @@ class Programme:
                 manifest, supervisor = ready._open(
                     root, preview, preview["sha256"], end["manifest"], self.veto
                 )
-                _, _, history, _ = supervisor._bind(
+                _, worker, history, _ = supervisor._bind(
                     manifest["series"], manifest["series"]["sha256"], manifest["copy"]
                 )
                 final = history.load(full=True, repair=False)
+                if "obstruction" in end or "obstruction" in final["days"][0]:
+                    row = final["days"][0]
+                    check(
+                        all(
+                            row[k] == end[k]
+                            for k in ("reason", "obstruction", "known_ns", "deadline_ns", "source")
+                        ),
+                        "DUTY_OBSTRUCTION",
+                    )
+                    watch._verify_files(worker, supervisor.windows.handoff.read_pin, row)
+                    saved = self._get(key + "/obstruction")
+                    check(saved and saved["pin"] == end["obstruction"], "DUTY_MEMORY")
                 check(
                     s.dg(final) == end["report"] and final["days"][0]["status"] == end["status"],
                     "DUTY_FINAL",

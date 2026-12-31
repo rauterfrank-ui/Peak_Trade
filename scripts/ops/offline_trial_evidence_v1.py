@@ -123,13 +123,20 @@ def check_execution_volume(receipt, bars):
     _check_endpoints(runs, _volume(bars))
 
 
+class ZeroExecution(ValueError):
+    def __init__(self, split, close_ns):
+        super().__init__("SCHEDULED_CORE_ZERO_VOLUME_EXECUTION_" + split.upper())
+        self.close_ns = close_ns
+
+
 def _check_endpoints(runs, volume):
     for name, run in runs.items():
         index = panel._returns(run).index
         _require(index.isin(volume.index).all(), "MINUTE_GRID")
         for start, end, _ in _trade_intervals(run, index):
             for i in (start, end):
-                _require(volume.at[index[i]] > 0, "ZERO_VOLUME_EXECUTION_" + name.upper())
+                if not volume.at[index[i]] > 0:
+                    raise ZeroExecution(name, index[i].value)
 
 
 def observations(measured, grid, bars, cfg, policy):
