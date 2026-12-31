@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_freshness_v1 as fresh
 from scripts.ops import offline_schedule_market_v1 as market
 from scripts.ops import offline_schedule_provenance_v1 as trace
@@ -136,14 +137,15 @@ def _page(request, sent, until):
     )
 
 
-def _capture(case, policy, guard, *, previous=None):
+def _capture(case, policy, guard, *, previous=None, limiter=None):
     start = clock()
     fit = policy.get("freshness", {}).get("gap_fit")
     if fit is not None:
         check(start > fit["frozen_ns"], "FIT_FROZEN")
     pages = []
     raw = dict(case=s.dg(case), host=regimes.HOST, start=start, pages=pages)
-    limiter = trace.public._Limiter(guard)
+    if limiter is None:
+        limiter = trace.public._Limiter(guard)
     state = None
     if "freshness" in policy:
         state = fresh.Capture(case, policy, start, previous)
@@ -152,7 +154,7 @@ def _capture(case, policy, guard, *, previous=None):
     reader = None
     if streams.enabled(native, policy):
         raw["stream"] = []
-        reader = streams.Reader(native, raw["stream"], clock, guard)
+        reader = streams.Reader(native, raw["stream"], clock, guard, state)
     try:
         previous_book = None
         for request in _requests(
@@ -169,20 +171,28 @@ def _capture(case, policy, guard, *, previous=None):
                     delay = previous_book + policy["spacing_ns"] - clock()
                     if delay > 0:
                         time.sleep(delay / ctx.NS)
-                limiter.wait()
+                stream = reader is not None and role in streams.CHANNEL
+                if not (stream and state is not None and state.independent_stream):
+                    limiter.wait()
                 guard()
+                until = state.deadline(role) if state else case["day"]["opening_ns"]
+                if state is None and "at" in case:
+                    until = min(until, case["at"] * ctx.NS, (start // s.MIN + 1) * s.MIN)
+                if not stream:
+                    dispatch.wait(until, guard, clock, channel=role)
                 sent = clock()
                 if role == "book":
                     previous_book = sent
-                acquire = reader.page if reader is not None and role in streams.CHANNEL else _page
-                page = acquire(
-                    request, sent, state.deadline(role) if state else case["day"]["opening_ns"]
-                )
+                acquire = reader.page if stream else _page
+                page = acquire(request, sent, until)
                 guard()
                 if state is None or state.inspect(page, request):
                     pages.append(page)
                     break
                 raw["rejected"].append(dict(position=len(pages), page=page))
+    except fresh.Gap as exc:
+        exc.partial = dict(raw=raw, failed_page=exc.page)
+        raise
     finally:
         if reader is not None:
             reader.close()
@@ -235,7 +245,7 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
         )
     for page, (role, path, query) in zip(raw["pages"], requests(), strict=True):
         check(
-            set(page) == {"role", "path", "query", "sent", "received", "body"}
+            set(page) == fresh.page_fields(policy, role, query)
             and (role, path, query) == (page["role"], page["path"], page["query"])
             and s.stamp(page["sent"])
             and s.stamp(page["received"])
@@ -303,7 +313,7 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
             frames.append(dict(book=dict(**depth, seq=row["seqId"], event=at, sent=page["sent"])))
         elif role == "index":
             regimes.number(row["idxPx"])
-            frames[-1].update(index=payload, index_known=last)
+            frames[-1].update(index=payload, index_known=page.get("wire_ns", last))
         elif role == "mark":
             regimes.number(row["markPx"])
             check(
@@ -334,7 +344,41 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
     return data, frames, close, due - settled
 
 
-def fit_gaps(policy, training, *, frozen_ns, minimum, floor_ns, step_ns):
+def window_metrics(raw):
+    """Explain one validated prefix. Never bridge the idle time between windows."""
+    previous = {}
+    peaks = {}
+    rejected = {}
+    for entry in raw["rejected"]:
+        rejected.setdefault(entry["position"], []).append(entry["page"])
+    for i, page in enumerate(raw["pages"]):
+        role = page["role"]
+        if role not in fresh.SERIES:
+            continue
+        for item in [*rejected.get(i, []), page]:
+            event = int(fresh.rows(item["body"])[0]["ts"]) * MS
+            received = item["received"]
+            if role in previous:
+                prior, known = previous[role]
+                # Event distance = reader distance + prior age - current age.
+                delta = event - prior
+                if role not in peaks or delta > peaks[role]["event_gap_ns"]:
+                    peaks[role] = dict(
+                        event_gap_ns=delta,
+                        reader_gap_ns=received - known,
+                        previous_age_ns=known - prior,
+                        age_ns=received - event,
+                    )
+        # Rejections do not advance the last accepted observation.
+        if role == "mark" and role in previous:
+            peaks["mark_received_ns"] = max(
+                peaks.get("mark_received_ns", 0), received - previous[role][1]
+            )
+        previous[role] = event, received
+    return dict(start_ns=raw["start"], peaks=peaks)
+
+
+def fit_gaps(policy, training, *, frozen_ns, minimum, floor_ns, step_ns, windowed=None):
     """Propose an offline table from complete earlier prefixes. Never tune a running reader."""
     check(
         type(training) is dict
@@ -349,10 +393,15 @@ def fit_gaps(policy, training, *, frozen_ns, minimum, floor_ns, step_ns):
         "FIT_ARGUMENTS",
     )
     fresh.validate(policy)
+    if windowed is None:
+        windowed = minimum >= 2
+    check(type(windowed) is bool and (not windowed or minimum >= 2), "FIT_WINDOWS")
+    evidence = {}
     ceilings = policy["freshness"]["gap_ns"]
     table = {}
     for native, samples in training.items():
         check(type(samples) is list and len(samples) >= minimum, "FIT_COVERAGE")
+        evidence[native] = []
         needed = dict.fromkeys(fresh.SERIES, floor_ns)
         needed["book"] = max(needed["book"], policy["spacing_ns"] + 1)
         last = 0
@@ -364,27 +413,17 @@ def fit_gaps(policy, training, *, frozen_ns, minimum, floor_ns, step_ns):
                 and last < raw["start"] <= known <= frozen_ns,
                 "FIT_ORDER",
             )
+            if last:
+                check(raw["start"] // s.MIN * s.MIN - 100 * s.MIN > last, "FIT_OVERLAP")
             _inputs(case, policy, raw, known)
             last = known
-            events = {}
-            receipt = None
-            # Rejected pages are also tested against the previous accepted event.
-            rejected = {}
-            for entry in raw["rejected"]:
-                rejected.setdefault(entry["position"], []).append(entry["page"])
-            for i, page in enumerate(raw["pages"]):
-                role = page["role"]
-                if role not in fresh.SERIES:
-                    continue
-                for item in [*rejected.get(i, []), page]:
-                    event = int(fresh.rows(item["body"])[0]["ts"]) * MS
-                    if role in events:
-                        needed[role] = max(needed[role], event - events[role])
-                events[role] = event
-                if role == "mark":
-                    if receipt is not None:
-                        needed[role] = max(needed[role], page["received"] - receipt)
-                    receipt = page["received"]
+            metric = window_metrics(raw)
+            evidence[native].append(metric)
+            peaks = metric["peaks"]
+            for role in fresh.SERIES:
+                if role in peaks:
+                    needed[role] = max(needed[role], peaks[role]["event_gap_ns"])
+            needed["mark"] = max(needed["mark"], peaks.get("mark_received_ns", 0))
         check(all(value <= ceilings[k] for k, value in needed.items()), "FIT_CEILING")
         table[native] = {
             k: min(ceilings[k], ((value + step_ns - 1) // step_ns) * step_ns)
@@ -406,6 +445,8 @@ def fit_gaps(policy, training, *, frozen_ns, minimum, floor_ns, step_ns):
             ]
         ),
     )
+    if windowed:
+        fit["windows"] = dict(method=fresh.WINDOWS, count=minimum, evidence=s.dg(evidence))
     fitted = dict(policy, freshness=dict(policy["freshness"], gap_fit=fit))
     fresh.validate(fitted)
     # Verify the combined event and receipt deadlines against the original traces.

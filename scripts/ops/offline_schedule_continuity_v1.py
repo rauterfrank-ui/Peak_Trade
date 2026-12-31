@@ -7,6 +7,8 @@ from pathlib import Path
 import sqlite3
 from typing import Protocol
 
+from scripts.ops import offline_schedule_requests_v1 as dispatch
+from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_readiness_v1 as ready
 from scripts.ops import offline_schedule_qualification_v1 as qualification
 
@@ -171,6 +173,7 @@ def _guard(plan, veto, p, *, nested=False):
         check(not os.path.lexists(path / "PAUSE"), "DUTY_PAUSE")
     check(all(not os.path.lexists(Path(path) / "PAUSE") for path, *_ in p["paths"]), "DUTY_PAUSE")
     check(_worker(Path(p["root"]), veto)._veto() is False, "DUTY_VETO")
+    storage.check_programme(plan)
 
 
 def _write(base, name, value, guard):
@@ -244,6 +247,8 @@ def register(packet, *, trusted, revision, approval, veto, keeper):
         for entry, pin in zip(plan["days"], pins, strict=True):
             _retain(keeper, entry, pin, guard)
             _reopen(plan, entry, keeper)
+        guard()
+        dispatch.register(office, trusted, keeper)
         keeper.keep("programme", trusted)
         check(keeper.lookup("programme") == trusted, "DUTY_CUSTODY")
         _write(vault, "programme.json", plan, guard)
@@ -361,6 +366,7 @@ class Programme:
         q = preview["body"]
         entry = dict(preview=preview, proposal=proposal, previous=last["sha256"], offer=trusted)
         _sequence(self.office, self.vault, [*plan["days"], entry])
+        storage.check_programme(dict(plan, days=[*plan["days"], entry]))
         pin = qualification.verify(plan, entry, self.keeper, full=True)
         with watch.intake.exclusive_v1(h._safe(self.vault, "register.lock")):
             check(self._plan()["days"][-1]["preview"] == last, "DUTY_COMPETING")
@@ -662,7 +668,15 @@ class Programme:
             lock = f"{p['open_ns']}-{role}.lock"
             with watch.intake.exclusive_v1(h._safe(self.office, lock)):
                 try:
-                    state = self._one(plan, entry, role, approval, sign)
+                    with dispatch.programme(
+                        self.office,
+                        self.trusted,
+                        self.keeper,
+                        p["observation_before_ns"],
+                        opening=p["open_ns"],
+                        role=role,
+                    ):
+                        state = self._one(plan, entry, role, approval, sign)
                 except (
                     ValueError,
                     RuntimeError,

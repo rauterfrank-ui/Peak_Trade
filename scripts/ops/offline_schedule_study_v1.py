@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_storage_v1 as storage
 from scripts.ops import offline_schedule_external_v1 as external
 from scripts.ops import offline_schedule_observer_v1 as observer
 from scripts.ops import offline_schedule_preparation_v1 as preparation
@@ -88,10 +89,12 @@ def _roots(root, records, register):
 def bind(root, spec, windows, series=None, first_choices=None):
     """Pin feed identities and the future grid before the first development day."""
     _check(
-        set(spec) - {"journal", "preparation", "qualification", "observation"}
+        set(spec) - {"storage", "journal", "preparation", "qualification", "observation"}
         == {"records", "register", "channels", "windows"},
         "STUDY_POLICY",
     )
+    if "storage" in spec:
+        storage.bind(spec["storage"], root, spec)
     ids = spec["channels"]
     _check(
         set(ids) == set(CHANNELS)

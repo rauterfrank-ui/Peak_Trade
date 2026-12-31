@@ -195,7 +195,7 @@ def verify_seed(sample, native, policy):
             mark_price_payload=json.loads(mark["body"]),
             venue_native_id=native,
             index_from_index_tickers=json.loads(index["body"]),
-            index_acquired_at_utc=ctx._iso(index["received"]),
+            index_acquired_at_utc=ctx._iso(index.get("wire_ns", index["received"])),
             mark_acquired_at_utc=ctx._iso(mark["received"]),
         )
         check(
@@ -248,7 +248,9 @@ def _sample(sample, native, policy, lower, upper, *, training=False):
     return known
 
 
-def propose_gaps(policy, options, training, *, frozen_ns, minimum, floor_ns, step_ns):
+def propose_gaps(
+    policy, options, training, *, frozen_ns, minimum, floor_ns, step_ns, windowed=None
+):
     """Fit the entire declared universe before control. Do not select or substitute a slot."""
     check(set(options) == set(training) and options, "QUAL_FIT_UNIVERSE")
     for native, samples in training.items():
@@ -260,7 +262,13 @@ def propose_gaps(policy, options, training, *, frozen_ns, minimum, floor_ns, ste
             "QUAL_PRODUCT",
         )
     return prep.fit_gaps(
-        policy, training, frozen_ns=frozen_ns, minimum=minimum, floor_ns=floor_ns, step_ns=step_ns
+        policy,
+        training,
+        frozen_ns=frozen_ns,
+        minimum=minimum,
+        floor_ns=floor_ns,
+        step_ns=step_ns,
+        windowed=windowed,
     )
 
 
@@ -282,6 +290,15 @@ def _calibration(spec, report, options, known):
     check(s.stamp(frozen) and start < frozen < end, "QUAL_FREEZE")
     fit = policy.get("freshness", {}).get("gap_fit")
     check(report.get("gap_fit") == fit, "QUAL_FIT_ANCHOR")
+    windowed = fit is not None and "windows" in fit
+    if windowed:
+        check(
+            report["minimum"] >= 2 and fit["windows"]["count"] == report["minimum"], "QUAL_WINDOWS"
+        )
+    if windowed and "bootstrap" in report:
+        check(report["method"] == prep.fresh.WINDOWS, "QUAL_WINDOWS")
+    if report["method"] == prep.fresh.WINDOWS:
+        check(windowed and "bootstrap" in report, "QUAL_WINDOWS")
     if fit is not None:
         rule = policy["freshness"].copy()
         del rule["gap_fit"]
@@ -293,6 +310,7 @@ def _calibration(spec, report, options, known):
             minimum=report["minimum"],
             floor_ns=fit["floor_ns"],
             step_ns=fit["step_ns"],
+            windowed=windowed,
         )
         check(derived == fit, "QUAL_FIT")
     for native, study in report["samples"].items():
@@ -301,6 +319,8 @@ def _calibration(spec, report, options, known):
         for group, lower, upper in (("train", start, frozen), ("control", frozen + 1, end)):
             samples = study[group]
             check(len(samples) >= report["minimum"], "QUAL_COVERAGE")
+            if report["method"] == prep.fresh.WINDOWS:
+                check(len(samples) == report["minimum"], "QUAL_WINDOWS")
             for sample in samples:
                 check(
                     sample["case"]["day"]["window"].get("xperp") == options[native].get("xperp"),

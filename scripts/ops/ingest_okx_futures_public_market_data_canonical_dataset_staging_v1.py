@@ -176,17 +176,26 @@ def _read_body_capped(resp: Any, max_response_bytes: int) -> bytes:
     return bytes(out)
 
 
+@dataclass(frozen=True)
+class AttemptBudget:
+    """Optional caller deadline. Cannot increase the configured transport timeout."""
+
+    remaining_seconds: float
+    pause: Callable[[float], None]
+
+
 class RateLimiter:
     def __init__(self, *, requests_per_two_seconds: int = REQUESTS_PER_TWO_SECONDS) -> None:
         self._interval = 2.0 / max(1, requests_per_two_seconds)
         self._last_at = 0.0
 
-    def wait(self) -> None:
+    def wait(self) -> Optional[AttemptBudget]:
         now = time.monotonic()
         elapsed = now - self._last_at
         if elapsed < self._interval:
             time.sleep(self._interval - elapsed)
         self._last_at = time.monotonic()
+        return None
 
 
 def okx_public_fetch_v1(
@@ -231,16 +240,21 @@ def fetch_with_retry(
 ) -> Tuple[int, bytes, Dict[str, str]]:
     last_exc: Optional[Exception] = None
     for attempt in range(MAX_RETRIES):
-        rate_limiter.wait()
+        budget = rate_limiter.wait()
+        timeout = timeout_seconds
+        pause = time.sleep
+        if isinstance(budget, AttemptBudget):
+            timeout = min(timeout, budget.remaining_seconds)
+            pause = budget.pause
         status, body, headers = fetcher(
-            url, timeout_seconds=timeout_seconds, max_response_bytes=max_response_bytes
+            url, timeout_seconds=timeout, max_response_bytes=max_response_bytes
         )
         if status == 429 or status >= 500:
             if attempt + 1 >= MAX_RETRIES:
                 raise IngestionError(f"retry_exhausted:http_{status}")
             backoff = min(MAX_BACKOFF_SECONDS, BASE_BACKOFF_SECONDS * (2**attempt))
             jitter = random.uniform(0, backoff * 0.25)
-            time.sleep(backoff + jitter)
+            pause(backoff + jitter)
             last_exc = IngestionError(f"transient_http_{status}")
             continue
         return status, body, headers

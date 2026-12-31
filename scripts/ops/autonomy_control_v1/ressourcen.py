@@ -176,8 +176,38 @@ def inspect(c, *, commit=False, release=False, check_released=False, projected_b
         if projected_blocks
         else {}
     )
+    return _inspect(
+        root,
+        volumes,
+        c.key,
+        claim,
+        extra=extra,
+        commit=commit,
+        release=release,
+        check_released=check_released,
+        terminal=lambda: c.snapshot()["step"] in ("DONE", "STOP"),
+    )
+
+
+def _inspect(
+    root,
+    volumes,
+    key,
+    claim,
+    *,
+    extra,
+    commit,
+    release=False,
+    check_released=False,
+    terminal=None,
+    require_existing=False,
+    cycle=False,
+    terminal_pin=None,
+    telemetry=None,
+):
+    """One locked ledger shared by registered studies and bounded learning cycles."""
     require(
-        pin(c.key) and root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o077,
+        pin(key) and root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o077,
         "STUDY_BUDGET",
     )
     path = root / "allocations.json"
@@ -186,6 +216,12 @@ def inspect(c, *, commit=False, release=False, check_released=False, projected_b
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, (fcntl.LOCK_EX if commit else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        _validate({key: claim})
+        require(
+            set(volumes) == set(claim["bytes"])
+            and all(str(path.stat().st_dev) == dev for dev, path in volumes.items()),
+            "STUDY_VOLUME",
+        )
         view = _validate(json.loads(ctl.private(path))) if os.path.lexists(path) else None
         if os.path.lexists(root / "reservations-v1"):
             rows, previous = _committed(root)
@@ -204,17 +240,35 @@ def inspect(c, *, commit=False, release=False, check_released=False, projected_b
             require(view is None, "STUDY_LEDGER_UNBOUND")
             rows = {}
         before = digest(rows)
-        existing = rows.get(c.key)
+        existing = rows.get(key)
         require(existing is None or existing == claim, "STUDY_ALLOCATION_CHANGED")
+        if cycle:
+            closed = root / ("closed-" + key + ".json")
+            closure = dict(claim=claim, terminal=terminal_pin)
+            if os.path.lexists(closed):
+                require(
+                    release and pin(terminal_pin) and json.loads(ctl.private(closed)) == closure,
+                    "STUDY_CYCLE_CLOSED",
+                )
+                if existing is None:
+                    require(terminal(), "STUDY_ACTIVE")
+                    return "RELEASED"
+        if require_existing:
+            require(existing is not None, "STUDY_RESERVATION_LOST")
         if check_released:
             require(not commit and not release, "STUDY_CHECK_ONLY")
             return "RELEASED" if existing is None else "RESERVED"
         if release:
-            require(commit and c.snapshot()["step"] in ("DONE", "STOP"), "STUDY_ACTIVE")
-            rows.pop(c.key, None)
+            require(commit and terminal(), "STUDY_ACTIVE")
+            if cycle:
+                require_nonlive_write_paths_v1(closed)
+                require(pin(terminal_pin), "STUDY_TERMINAL")
+                ctl.dump(closed, closure)
+                require(json.loads(ctl.private(closed)) == closure, "STUDY_CLOSURE")
+            rows.pop(key, None)
             status = "RELEASED"
         else:
-            rows[c.key] = claim
+            rows[key] = claim
             signals = [
                 store.capacity(
                     folder,
@@ -222,6 +276,8 @@ def inspect(c, *, commit=False, release=False, check_released=False, projected_b
                 )
                 for k, folder in volumes.items()
             ]
+            if telemetry is not None:
+                telemetry.update(zip(volumes, signals, strict=True))
             if any(s["status"] == "STOP" for s in signals):
                 return "STORAGE_STOP"
             if any(

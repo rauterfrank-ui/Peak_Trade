@@ -15,6 +15,8 @@ MS = 1_000_000
 PRICE_NS = PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS * 1_000_000_000
 MIN = 60_000 * MS
 STREAM = "books-index-v1"
+INDEPENDENT_STREAM = "books-index-v2"
+WINDOWS = "s4.schedule.gaps.windows.v1"
 SERIES = {"book", "index", "mark"}
 CURRENT = SERIES | {"ticker", "oi", "funding"}
 # Source names describe the requested observation, never a field of an answer.
@@ -51,7 +53,7 @@ def validate(policy):
     require(
         type(rule) is dict
         and set(rule) - {"xperp_source", "gap_fit"} == {"age_ns", "gap_ns", "retry_ns", "attempts"}
-        and rule.get("xperp_source", STREAM) == STREAM
+        and rule.get("xperp_source", STREAM) in (STREAM, INDEPENDENT_STREAM)
         and type(rule["age_ns"]) is dict
         and set(rule["age_ns"]) == CURRENT
         and type(rule["gap_ns"]) is dict
@@ -75,7 +77,8 @@ def validate(policy):
         fit = rule["gap_fit"]
         require(
             type(fit) is dict
-            and set(fit) == {"floor_ns", "step_ns", "by_native", "frozen_ns", "training"}
+            and set(fit) - {"windows"}
+            == {"floor_ns", "step_ns", "by_native", "frozen_ns", "training"}
             and stamp(fit["frozen_ns"])
             and pin(fit["training"])
             and stamp(fit["floor_ns"])
@@ -85,6 +88,17 @@ def validate(policy):
             and fit["by_native"],
             "FIT",
         )
+        if "windows" in fit:
+            windows = fit["windows"]
+            require(
+                type(windows) is dict
+                and set(windows) == {"method", "count", "evidence"}
+                and windows["method"] == WINDOWS
+                and stamp(windows["count"])
+                and windows["count"] >= 2
+                and pin(windows["evidence"]),
+                "FIT_WINDOWS",
+            )
         for native, values in fit["by_native"].items():
             require(
                 type(native) is str
@@ -170,6 +184,28 @@ def _stamp(value):
     return int(value) * MS
 
 
+class Gap(ValueError):
+    """Preserve the first disqualifying public page without accepting it."""
+
+    def __init__(self, reason, page, distance, limit):
+        super().__init__("S4_SCHEDULE_FRESH_" + reason)
+        self.page = page
+        self.distance = distance
+        self.limit = limit
+        self.partial = None
+
+
+def page_fields(policy, role, query):
+    fields = {"role", "path", "query", "sent", "received", "body"}
+    if (
+        role == "index"
+        and query.get("channel") == "index-tickers"
+        and policy.get("freshness", {}).get("xperp_source") == INDEPENDENT_STREAM
+    ):
+        fields.add("wire_ns")
+    return fields
+
+
 class Capture:
     """Same first-usable-page rule at acquisition and replay. No sample restarts."""
 
@@ -195,6 +231,10 @@ class Capture:
         self.last_mark = None
         self.count = 0
 
+    @property
+    def independent_stream(self):
+        return self.rule.get("xperp_source") == INDEPENDENT_STREAM
+
     def deadline(self, role):
         stop = self.stop
         if self.last_mark is not None:
@@ -212,8 +252,9 @@ class Capture:
     def inspect(self, page, request):
         role, path, query = request
         sent, received = page["sent"], page["received"]
+        fields = page_fields(self.policy, role, query)
         require(
-            set(page) == {"role", "path", "query", "sent", "received", "body"}
+            set(page) == fields
             and (page["role"], page["path"], page["query"]) == request
             and stamp(sent)
             and stamp(received)
@@ -267,6 +308,11 @@ class Capture:
                 _identity(row, query["instId"], self.kind)
             event = _stamp(row["ts"])
             require(event <= received, "FUTURE")
+            if "wire_ns" in fields:
+                known = page["wire_ns"]
+                require(
+                    stamp(known) and event <= known <= received == max(sent, known), "INDEX_WIRE"
+                )
             if role in ("index", "mark"):
                 pending |= received - event > PRICE_NS
             if role == "funding":
@@ -286,12 +332,14 @@ class Capture:
                     pending = event < when
             prior = self.events.get(role)
             if prior is not None:
-                require(event <= prior + self.gaps[role], "GAP")
+                if event > prior + self.gaps[role]:
+                    raise Gap("GAP", page, event - prior, self.gaps[role])
                 pending |= event <= prior
             if role == "mark":
                 pending |= event < self.close
                 if self.last_mark is not None:
-                    require(received - self.last_mark <= self.gaps[role], "MARK_GAP")
+                    if received - self.last_mark > self.gaps[role]:
+                        raise Gap("MARK_GAP", page, received - self.last_mark, self.gaps[role])
             pending |= received - event > age(self.policy, role)
             if not pending:
                 self.events[role] = event
@@ -317,7 +365,7 @@ def replay(case, policy, raw, requests, previous=None, *, stream=None):
         while i < len(rejected) and rejected[i]["position"] == pos:
             entry = rejected[i]
             if stream is not None:
-                stream.verify(entry["page"], request, state.deadline(request[0]))
+                stream.verify(entry["page"], request, state.deadline(request[0]), state)
             require(
                 set(entry) == {"position", "page"}
                 and type(entry["position"]) is int
@@ -326,6 +374,6 @@ def replay(case, policy, raw, requests, previous=None, *, stream=None):
             )
             i += 1
         if stream is not None:
-            stream.verify(page, request, state.deadline(request[0]))
+            stream.verify(page, request, state.deadline(request[0]), state)
         require(state.inspect(page, request), "PENDING")
     require(i == len(rejected) and (stream is None or not stream.tape), "TRACE")

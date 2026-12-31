@@ -9,6 +9,7 @@ import tempfile
 import pandas as pd
 
 from src.experiments import scheduled_contract_v1 as products
+from scripts.ops import offline_schedule_requests_v1 as dispatch
 from scripts.ops import offline_schedule_research_v1 as research
 from scripts.ops import run_scheduled_offline_research_v1 as owner
 from scripts.ops import scheduled_research_market_data_v1 as public
@@ -25,14 +26,26 @@ ORIGINS = {
 
 
 class _Limiter(public.okx.RateLimiter):
-    def __init__(self, guard):
+    def __init__(self, guard, *, final=False):
         super().__init__()
         self.guard = guard
+        self.final = final
+        self.sent = None
 
     def wait(self):
         self.guard()
         super().wait()
         self.guard()
+        if self.final:
+            budget = dispatch.wait(
+                None,
+                self.guard,
+                lambda: h._now().value,
+                channel="final",
+                retry=self.sent is not None,
+            )
+            self.sent = h._now()
+            return budget
 
 
 def _grid(window):
@@ -169,7 +182,7 @@ def _table(window, series):
 def _capture(window, second, guard, archive=None):
     """Use exactly the same request sequence on immutable readback. No HTTP on replay."""
     pages = []
-    limiter = _Limiter(guard)
+    limiter = _Limiter(guard, final=True)
     boundary = ctx._at(window["end"]) + s.MIN
 
     def get(role, endpoint, params):
@@ -177,7 +190,10 @@ def _capture(window, second, guard, archive=None):
         if archive is None:
             begin = h._now()
             _check(begin.value >= boundary, "EXTERNAL_EARLY")
+            limiter.sent = None
             raw, _ = public.read_page(endpoint, params, limiter)
+            if limiter.sent is not None:
+                begin = limiter.sent
             page = dict(
                 role=role,
                 endpoint=endpoint,
