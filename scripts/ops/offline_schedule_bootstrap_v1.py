@@ -714,13 +714,13 @@ def provision_study(
         marker, failure_memory = history.snapshot(
             [root], p.clock(), resume=operation, initial=failure_memory
         )
-        anchor = s.dg([anchor, marker])
+        anchor = s.dg([operation if "custody" in marker else anchor, marker])
     followup = _resolve(failure_memory, list(options), p.clock())
 
     def begin():
         nonlocal claim
         claim = history._begin(
-            marker, operation, failure_memory, guard, restarting=trusted is not None
+            marker, operation, failure_memory, guard, restarting=trusted is not None, roots=[root]
         )
 
     def finish():
@@ -813,6 +813,8 @@ def plan_studies(
     days = []
     previous = None
     roots = []
+    custody = history is not None and "custody" in marker
+    verify_packets = 0
     for entry in entries:
         study, constraints = entry["draft"], entry["constraints"]
         options, lead, period = _terms(study, constraints)
@@ -873,17 +875,23 @@ def plan_studies(
         )
         if _legacy:
             del plan["archive"]
-        _validate(plan)
+        quote = _validate(plan)
+        if custody:
+            verify_packets += quote["packets"]
         days.append((key, plan))
     # Work backwards so an earlier draft cannot consume a successor's time.
     rows = []
-    until = days[-1][1]["before_ns"]
+    deadline = days[-1][1]["before_ns"]
+    opening_cost = overhead_ns if custody else 0
+    closing_cost = overhead_ns + verify_packets * replay_ns if custody else 0
+    until = deadline - closing_cost
     for key, plan in reversed(days):
         plan["before_ns"] = min(plan["before_ns"], until)
         until = capacity.latest(plan, start_ns)
         rows.append(dict(day=key, before_ns=plan["before_ns"], latest_start_ns=until))
     rows.reverse()
-    cursor = start_ns
+    check(until >= start_ns + opening_cost, "BOOT_CAPACITY")
+    cursor = start_ns + opening_cost
     for row, (_, plan) in zip(rows, days, strict=True):
         row["start_ns"] = cursor
         row["estimate"] = capacity.estimate(plan, cursor)
@@ -895,8 +903,8 @@ def plan_studies(
         authority="NONE",
         inputs=s.dg(entries),
         start_ns=start_ns,
-        latest_start_ns=until,
-        finish_ns=cursor,
+        latest_start_ns=until - opening_cost,
+        finish_ns=cursor + closing_cost,
         occupied=deepcopy(occupied),
         overhead_ns=overhead_ns,
         replay_ns=replay_ns,
@@ -912,6 +920,13 @@ def plan_studies(
                 timing["failure_memory"] = deepcopy(failure_memory)
     if history is not None:
         timing["handoff"] = marker
+        if custody:
+            timing["custody"] = dict(
+                verify_packets=verify_packets,
+                opening_ns=opening_cost,
+                closing_ns=closing_cost,
+                deadline_ns=deadline,
+            )
     if _legacy:
         del timing["archive"]
     if storage_profile is not None:
@@ -983,13 +998,18 @@ def provision_studies(
         )
     if history is not None:
         claim = history._begin(
-            marker, trusted, body.get("failure_memory"), guard, restarting=not fresh
+            marker,
+            trusted,
+            body.get("failure_memory"),
+            guard,
+            restarting=not fresh,
+            roots=[r[0] for r in work],
         )
         guard()
     storage._access(ticket, create=fresh)
     guard = storage.Guard(guard, trusted, body)
 
-    earliest = body["start_ns"]
+    earliest = body["days"][0]["start_ns"]
     for root, key, draft, constraints, head in work:
         guard()
         if p.clock() < earliest:
@@ -1025,6 +1045,8 @@ def provision_studies(
         )
     if history is not None:
         history._finish(marker, claim, results, guard, p.clock, ctx._at)
+        if "custody" in marker:
+            check(p.clock() < body["custody"]["deadline_ns"], "CUSTODY_LATE")
     return dict(
         authority="NONE",
         status="PROPOSAL_ONLY",

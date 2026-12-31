@@ -108,6 +108,27 @@ def project(entries, timing, profile):
         marker = timing["handoff"]
         size = len(json.dumps([marker, timing.get("failure_memory")]).encode())
         size += sum(len(json.dumps(entry["root"]).encode()) for entry in entries)
+        if "custody" in marker:
+            # At most the extra training attempts plus the terminal rejection per day.
+            count = sum(
+                len(e["universe"]) * r["retry_reserve"] + 1
+                for e, r in zip(entries, timing["days"], strict=True)
+            )
+            size += 80 * count
+            # Initial diagnostics are stored byte-for-byte, base64 encoded once.
+            initial = (
+                0
+                if marker["index"]
+                else sum(
+                    4 * ((Path(ref["receipt"]).stat().st_size + 2) // 3)
+                    for ref in timing.get("failure_memory", [])
+                    if ref["kind"] == "diagnostic"
+                )
+            )
+            add(
+                marker["custody"]["root"][0],
+                n * b["ledger"] + size + scratch + initial + count * b["packet"],
+            )
         add(marker["location"][0], n * b["ledger"] + size + scratch)
     for entry, row in zip(entries, timing["days"], strict=True):
         day = row["day"]
