@@ -127,6 +127,10 @@ def test_paired_readback(tmp_path, monkeypatch):
     observer.save(s.directory)
     s.clock.time = lambda: s.t + 400
     assert s.call(5)["status"] == "CONSUMED"
+    run5 = x.study.Run(5, s.batches[5]["revision"], s.batches[5]["created"], 1)
+    returned = x.study.supplement(
+        tmp_path.resolve() / "scheduled-test-slots-v1", s.store, None, run5, 5
+    )
 
     def run(slot):
         a = s.batches[slot]
@@ -145,7 +149,14 @@ def test_paired_readback(tmp_path, monkeypatch):
     result = replay()
     assert result == replay()
     b = result["body"]
+    assert returned["reversal_activity"] == b["reversal_activity"]["5"]
+    assert returned["digest"] == b["study"]
     assert b["score"]["frozen"] == b["plan"]
+    for slot, count in ((2, 3), (5, 1)):
+        activity = b["reversal_activity"][str(slot)]
+        assert activity["booked_turns"] == count
+        assert activity["max_turns_in_60s"] == 1
+        assert activity["minutes_with_multiple_turns"] == 0
     assert not b["training_allowed"] and b["authority"] == "NONE"
     feedback = b["decision"]["economic_feedback"]
     assert (feedback["chosen"], feedback["without_latest"]) == ("CLOSE", "TURN")
@@ -274,3 +285,37 @@ def test_closed_parent_keeps_terminal_quote_only(slot):
     evidence["packet"]["session"] = "wrong"
     with pytest.raises(ValueError, match="TRIGGER"):
         replay(x.sealed(data))
+
+
+def test_paper_reversals_follow_fill_time_and_cross_minute_boundaries():
+    # The first decision precedes the UTC boundary, its fill belongs to the new minute.
+    points = [
+        replace(point(59, 100, episode="a", switch=True), stamp=60.0),
+        point(79, 98, episode="b", old=-1, target=1, switch=True),
+        point(119, 103, episode="c", switch=True),
+        replace(point(119.5, 102, episode="d", old=-1, target=1, switch=True), stamp=120.0),
+        point(121, 104, episode="e"),
+    ]
+    rows = x.measure(points)
+    activity = x.study.reversal_activity(rows)
+    assert activity == dict(
+        booked_turns=4,
+        minutes_with_multiple_turns=1,
+        max_turns_in_60s=3,
+        utc_minutes_with_turns=[
+            dict(start_unix=60, count=3, to_long=1, to_short=2),
+            dict(start_unix=120, count=1, to_long=1, to_short=0),
+        ],
+    )
+    assert x.study.reversal_activity([rows[-1]]) == dict(
+        booked_turns=0, minutes_with_multiple_turns=0, max_turns_in_60s=0, utc_minutes_with_turns=[]
+    )
+    assert x.study.reversal_activity(rows[2:])["max_turns_in_60s"] == 2
+    for bad in (
+        rows[0],
+        dict(rows[1], target="-1"),
+        dict(rows[1], stamp=59),
+        dict(rows[1], stamp=float("inf")),
+    ):
+        with pytest.raises((ValueError, RuntimeError), match="TURN_ACTIVITY"):
+            x.study.reversal_activity([rows[0], bad])

@@ -278,6 +278,10 @@ def replay(base, store, development, independent, *, binding2, binding5):
                 study=digest_v1(current),
                 model=model,
                 score=current["result"],
+                reversal_activity={
+                    str(record["batch"]["slot"]): study.reversal_activity(record["batch"]["rows"])
+                    for record in (prior, current)
+                },
                 decision=decision,
             )
         )
