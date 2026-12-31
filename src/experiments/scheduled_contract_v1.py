@@ -115,7 +115,7 @@ def base_volume(venue, row, reason):
     if any(v is None or v == "" for v in row[5:8]):
         raise ValueError(reason + "_MISSING")
     contracts, base, quote = (_amount(raw, reason) for raw in row[5:8])
-    value, multiplier = (_amount(venue.get(k), reason + "_UNIT") for k in ("ctVal", "ctMult"))
+    value, multiplier = (_amount(venue.get(k), reason + "_UNITS") for k in ("ctVal", "ctMult"))
     with localcontext() as ctx:
         # Keep the entire product. Context rounding must never make unequal units agree.
         ctx.prec = sum(len(v.as_tuple().digits) for v in (contracts, value, multiplier))
@@ -126,7 +126,7 @@ def base_volume(venue, row, reason):
         and expected == base
         and (contracts == 0) == (base == 0) == (quote == 0)
     ):
-        raise ValueError(reason + "_UNIT")
+        raise ValueError(reason + "_UNITS")
     return base
 
 
