@@ -6,6 +6,7 @@ from pathlib import Path
 
 from scripts.ops import offline_schedule_signal_v1 as signals
 from src.learning import stunde_null_attribution_v1 as attribution
+from src.learning import stunde_null_dual_a_v1 as dual
 
 core, follow = attribution.core, attribution.follow
 dg, read = core.digest_v1, core.read_v1
@@ -45,6 +46,81 @@ def _compare(reader, sample):
         result[arm] = dict(probability=p, brier=loss, model=dg(model))
     a, b = (result[k]["brier"] for k in ("full", "without_last"))
     return dict(result, improvement=None if a is None or b is None else b - a)
+
+
+def _reference(ref, rows):
+    """Use the last development context for BOTH forecasts, never the holdout context."""
+    last = rows[-1]
+    scope = last["scope"]
+    check(
+        len(rows) >= 2 and scope["slot"] == ref and all(r["scope"] == scope for r in rows),
+        "REFERENCE",
+    )
+    context = last["context"]
+    arms = {}
+    reader = _readers(rows)
+    for name, key in (("without", "without_last"), ("restored", "full")):
+        model = reader[key]
+        arms[name] = dict(
+            model=dg(model),
+            n=model["n"],
+            probability=attribution._forecast(dict(model=model), context),
+        )
+    return dict(
+        reference=ref,
+        scope=scope,
+        context=dg(context),
+        lineage=[
+            dict(
+                case=r["case"],
+                decision=r["decision"],
+                source=r["source"],
+                learning_digest=r["learning_digest"],
+                sample=dg(r),
+                included=r["value"] is not None and r["context"] is not None,
+            )
+            for r in rows
+        ],
+        **arms,
+    )
+
+
+def _holdouts(order, roles):
+    results = {}
+    for slot, ref in dual.PAIRS.items():
+        target = roles[str(slot)]["sample"]
+        plan = order["plans"][str(ref)] if order else None
+        if plan is None:
+            score = dict(status="NO_FROZEN_PLAN")
+        else:
+            check(
+                plan["reference"] == ref
+                and dg(dict(plan["scope"], slot=slot)) == dg(target["scope"]),
+                "HOLDOUT_SCOPE",
+            )
+            for row in plan["lineage"]:
+                check(
+                    row["case"].split("/")[0] != target["case"].split("/")[0]
+                    and all(row[k] != target[k] for k in ("decision", "source", "learning_digest")),
+                    "HOLDOUT_OVERLAP",
+                )
+            score = dual.paired_score(plan, dg(target["context"]), target["value"])
+        results[str(slot)] = dual._receipt(
+            "HOLDOUT",
+            receiver=f"CHECK_{ref}_ON_{slot}",
+            reference=ref,
+            slot=slot,
+            plan=dg(plan) if plan else None,
+            reservation=dg(order) if order else None,
+            case=target["case"],
+            decision=target["decision"],
+            learning=target["learning_digest"],
+            known_at=target["known_at"],
+            scope=target["scope"],
+            unit="BRIER",
+            **score,
+        )
+    return results
 
 
 def _repeat(previous, result):
@@ -287,6 +363,7 @@ class Day:
 
     def __init__(self, owner, plan, day, guard):
         self.owner, self.day, self.guard = owner, day, guard
+        self.programme = plan
         self.store = _store(day)
         self.key = str(day["open_ns"])
         self.earlier = {
@@ -354,6 +431,141 @@ class Day:
                 rows.append(sample)
         return samples
 
+    def _plan(self, term, origin, previous, issued, *, verified=None):
+        cut = dict(origin=dg(origin), previous=previous, at_ns=issued)
+        check(
+            term["open_ns"] == self.day["open_ns"]
+            and term["due"] * signals.cycle.NS == self.day["due_ns"]
+            and term["booked_ns"] <= issued < self.day["due_ns"]
+            and term["revision"] == origin["scope"]["revision"] == self.day["revision"]
+            and all(term[k] == origin["scope"][k] for k in ("native", "instrument")),
+            "TERM",
+        )
+        # On cold replay the earlier admissions were already checked in this pass.
+        # Only the two reference roles enter the comparison, never the holdout samples.
+        history = []
+        for day in sorted(previous, key=int):
+            ref = previous[day]["outcomes"]
+            check(day in self.earlier and ref["at_ns"] < issued, "PLAN_PARENT")
+            if verified is not None:
+                check(day in verified and verified[day][0] == ref, "PLAN_PARENT")
+                history.append(verified[day][1])
+                continue
+            check(self._load(day, "outcomes") == ref, "PLAN_PARENT")
+            outcome = self.owner._get(day + "/outcomes")
+            forecast = self.owner._get(day + "/forecast")
+            check(
+                outcome["origin"] == cut["origin"]
+                and outcome["forecast"] == dg(forecast)
+                and outcome["authority"] == "NONE",
+                "PLAN_ORIGIN",
+            )
+            store = _store(self.earlier[day])
+            for role in ("1", "2"):
+                entry = outcome["roles"][role]
+                sample = entry["sample"]
+                case = _case(store, sample["case"])
+                check(
+                    dg(attribution.admitted_sample(case, trusted=entry["archive"])) == dg(sample)
+                    and core._utc(sample["known_at"]).value <= ref["at_ns"]
+                    and _file(case, "admitted.json")["binding"]["run"] == forecast["run"],
+                    "REFERENCE_ORIGINAL",
+                )
+            history.append(outcome["roles"])
+        check(len(history) >= 2, "PLAN_HISTORY")
+        plans = {}
+        for ref in dual.PAIRS.values():
+            role = str(ref)
+            plan = _reference(ref, [item[role]["sample"] for item in history])
+            check(all(plan["scope"][k] == term[k] for k in ("native", "instrument")), "REFERENCE")
+            check(
+                dg(history[-1][role]["model_after"]) == plan["restored"]["model"]
+                and dg(history[-2][role]["model_after"]) == plan["without"]["model"],
+                "REFERENCE_MODEL",
+            )
+            plans[role] = plan
+        return dict(cut, term=term, plans=plans, **dual.LIMITS)
+
+    def reserve(self, receiver, booking):
+        """Called by the existing booked-day poll, under the programme capacity lease."""
+        now = _clock()
+        if len(self.earlier) < 2 or now >= self.day["due_ns"]:
+            return
+        self.guard()
+        check(receiver == self._receiver(self.day), "RECEIVER")
+        saved = self.owner._get(self.key + "/holdout-plan")
+        confirmed = self.owner._get(self.key + "/holdout-confirmed")
+        if confirmed is not None:
+            check(
+                saved
+                and confirmed == dict(plan=dg(saved), authority="NONE")
+                and all(saved["term"][k] == v for k, v in booking["pins"].items()),
+                "CONFIRMATION",
+            )
+            return
+        if saved is not None:
+            # Interrupted after independent storage. Only finish that exact order, on time.
+            check(
+                all(saved["term"][k] == v for k, v in booking["pins"].items())
+                and dual.scheduled_term(
+                    receiver, saved["term"]["term"], saved["term"]["calendar_pin"]
+                )
+                == saved["term"],
+                "BOOKING",
+            )
+            return self._confirm_order(receiver, saved)
+        previous = {}
+        for day in self.earlier:
+            ref = self._load(day, "outcomes")
+            if ref is not None:
+                if ref["at_ns"] >= now:
+                    return
+                previous[day] = dict(outcomes=ref)
+            elif self.owner._get(day + "/end") is None:
+                return
+        if len(previous) < 2:
+            return
+        pins = booking["pins"]
+        term = dual.scheduled_term(receiver, pins["term"], pins["calendar_pin"])
+        check(
+            all(term[k] == v for k, v in pins.items())
+            and term["booked_ns"] == booking["booked_ns"],
+            "BOOKING",
+        )
+        order = self._plan(term, self.owner._get("learning-origin"), previous, now)
+        self.guard()
+        check(_clock() < self.day["due_ns"], "LATE_PLAN")
+        dual.unclaimed_term(receiver, term)
+        self._save("holdout-plan", order)
+        self._confirm_order(receiver, order)
+
+    def _confirm_order(self, receiver, order):
+        # Only the independently acknowledged plan is eligible. No late completion on retry.
+        self.guard()
+        dual.unclaimed_term(receiver, order["term"])
+        check(_clock() < self.day["due_ns"], "LATE_CONFIRMATION")
+        self._save("holdout-confirmed", dict(plan=dg(order), authority="NONE"))
+
+    @staticmethod
+    def _receiver(day):
+        return signals._layout(Path(day["root"]) / "copy")[0]
+
+    def _binding(self, run, cutoff):
+        order = self.owner._get(self.key + "/holdout-plan")
+        confirmed = self.owner._get(self.key + "/holdout-confirmed")
+        if order is None:
+            check(confirmed is None, "PLAN_LOST")
+            return None, None
+        pin = self._load(self.key, "holdout-plan")
+        stamp = self._load(self.key, "holdout-confirmed")
+        check(
+            confirmed == dict(plan=pin["digest"], authority="NONE")
+            and order["at_ns"] <= pin["at_ns"] <= stamp["at_ns"] < self.day["due_ns"],
+            "CONFIRMATION",
+        )
+        receipt = dual.delivered_term(self._receiver(self.day), order["term"], run, cutoff)
+        return order, dict(plan=pin, confirmed=stamp, receipt=receipt, attempt=run.attempt)
+
     def before(self, store, run, case, *, starting):
         check(
             store == self.store
@@ -379,6 +591,7 @@ class Day:
         saved = self.owner._get(self.key + "/forecast")
         if saved is not None:
             check(saved["case"] == dg(case) and saved["origin"] == dg(origin), "REBIND")
+            check(self._binding(run, saved["at_ns"])[1] == saved.get("holdout"), "REBIND")
             return saved
         check(starting and all(not (store / run.session(k)).exists() for k in SLOTS), "LATE")
         previous = {}
@@ -396,6 +609,11 @@ class Day:
             at_ns=_clock(),
             authority="NONE",
         )
+        order, binding = self._binding(run, cut["at_ns"])
+        if order:
+            check(cut["origin"] == order["origin"], "PLAN_ORIGIN")
+        # A missing key marks a historic forecast. Preserve its exact readback.
+        cut["holdout"] = binding
         rows = self._samples(cut)
         readers = {slot: _readers(history) for slot, history in rows.items()}
         for _, previous_result, _ in self._prior(cut, "outcomes"):
@@ -434,9 +652,15 @@ class Day:
         )
         complete = _file(root, "complete.json")
         check(dg(complete) == receipt["complete"], "COMPLETE")
+        order, binding = self._binding(run, cut["at_ns"])
+        check(binding == cut.get("holdout"), "DELIVERY")
         old = self.owner._get(self.key + "/outcomes")
         if old is not None:
             check(old["complete"] == receipt["complete"] and old["forecast"] == dg(cut), "CLOSED")
+            check(
+                old.get("holdouts") == (_holdouts(order, old["roles"]) if order else None),
+                "HOLDOUT",
+            )
             return old
         available = self._load(self.key, "forecast")["at_ns"]
         history = self._samples(cut)
@@ -489,6 +713,7 @@ class Day:
                 forecast=dg(cut),
                 complete=receipt["complete"],
                 roles=roles,
+                **({"holdouts": _holdouts(order, roles)} if order else {}),
                 authority="NONE",
             ),
         )
@@ -566,7 +791,7 @@ class Day:
                 and sample["learning_digest"] == receipt["evidence"],
                 "HANDOFF",
             )
-        return run_id
+        return run
 
     def _effects(self, cut, returns):
         """Rebuild each frozen history, using only receipts known at its own cutoff."""
@@ -590,7 +815,31 @@ class Day:
                 and plan["at_ns"] <= issued < confirmed,
                 "LINEAGE",
             )
-            self._execution(day, plan, outcome, origin)
+            run = self._execution(day, plan, outcome, origin)
+            reader_day = (
+                self
+                if day == self.key
+                else Day(self.owner, self.programme, self.earlier[day], self.guard)
+            )
+            order, binding = reader_day._binding(run, plan["at_ns"])
+            check(binding == plan.get("holdout"), "PLAN_BINDING")
+            if order:
+                expected = reader_day._plan(
+                    order["term"], origin, order["previous"], order["at_ns"], verified=verified
+                )
+                check(
+                    dg(expected) == dg(order)
+                    and all(
+                        plan["previous"][k].get("outcomes") == v["outcomes"]
+                        for k, v in order["previous"].items()
+                    ),
+                    "PLAN_REPLAY",
+                )
+            check(
+                dg(outcome.get("holdouts"))
+                == dg(_holdouts(order, outcome["roles"]) if order else None),
+                "HOLDOUT",
+            )
             parents = []
             for key in sorted(plan["previous"], key=int):
                 if "outcomes" in plan["previous"][key]:
@@ -772,6 +1021,11 @@ class Day:
             forecast=dg(cut),
             outcomes=dg(returns),
             roles=roles,
+            **(
+                {"holdouts": returns.get("holdouts") or _holdouts(None, returns["roles"])}
+                if "holdout" in cut
+                else {}
+            ),
             comparison=actual,
             repeated=comparison["repeated"],
             forward=self._forward(

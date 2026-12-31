@@ -63,6 +63,47 @@ def inbox(series, monkeypatch):
     return state
 
 
+def test_prebooked_comparison_uses_original_claim_and_attempt(inbox, monkeypatch):
+    from src.learning import stunde_null_dual_a_v1 as dual
+
+    t = inbox
+    seen = []
+
+    def reserve(receiver, booking):
+        assert not t.reads
+        pins = booking["pins"]
+        seen.append(dual.scheduled_term(receiver, pins["term"], pins["calendar_pin"]))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            s.evaluation.core,
+            "_day_history",
+            SimpleNamespace(get=lambda: SimpleNamespace(reserve=reserve)),
+        )
+        t.book()
+    term = seen[0]
+    t.poll()
+    now = t.clock.time_ns()
+    assert dual.delivered_term(t.base, term, t.run, now)
+    with pytest.raises(ValueError, match="ALREADY_RECEIVED"):
+        dual.unclaimed_term(t.base, term)
+    with pytest.raises(ValueError, match="TERM_DELIVERY"):
+        dual.delivered_term(t.base, term, t.run, t.run.created * 10**9 - 1)
+    for wrong in (
+        replace(t.run, attempt=t.run.attempt + 1),
+        replace(t.run, id=t.run.id + 1),
+        replace(t.run, created=term["due"] - 1),
+        replace(t.run, sha="e" * 40),
+    ):
+        with pytest.raises(ValueError):
+            dual.delivered_term(t.base, term, wrong, now)
+    with pytest.raises(ValueError):
+        dual.delivered_term(t.base, dict(term, native="other"), t.run, now)
+    signals._claim(t.db, t.booking["pins"]).unlink()
+    with pytest.raises(ValueError):
+        dual.delivered_term(t.base, term, t.run, now)
+
+
 def test_from_empty_copy_through_request_and_restart(inbox):
     t = inbox
     t.book()

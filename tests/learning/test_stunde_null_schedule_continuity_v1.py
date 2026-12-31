@@ -648,13 +648,22 @@ def _role_days(tmp_path, monkeypatch, prices):
     owner.vault.mkdir()
     monkeypatch.setattr(subject, "now", lambda: time)
     monkeypatch.setattr(memory, "_clock", lambda: time)
+    fixture.fixture_contract(monkeypatch)
     plan = dict(days=[])
     prior = None
     for i, price in enumerate(prices):
-        d = fixture.day(i, monkeypatch)
+        d = fixture.day(i, monkeypatch, scheduled=True)
         run = d.run
         time = fixture.s.ns(d.clock(15))
-        day = dict(open_ns=time, root=str(root / str(i)), revision=run.sha)
+        receiver = memory.signals._layout(root / str(i) / "copy")[0]
+        receiver.mkdir(parents=True)
+        booking = fixture.book(receiver, d)
+        day = dict(
+            open_ns=booking["open_ns"],
+            due_ns=booking["due"] * NS,
+            root=str(root / str(i)),
+            revision=run.sha,
+        )
         plan["days"].append(dict(preview=dict(body=day)))
         store = memory._store(day)
         store.mkdir(parents=True)
@@ -679,15 +688,35 @@ def _role_days(tmp_path, monkeypatch, prices):
             / "s4-roles"
             / str(run.id)
         )
-        folder.mkdir(parents=True)
-        s.publish_v1(folder / "execution.json", case)
 
         def guard():
             return None
 
         with memory.bind(owner, plan, day, guard):
             today = memory.core._day_history.get()
+            time = day["due_ns"]
+            today.reserve(receiver, booking)
+            assert owner._get(today.key + "/holdout-plan") is None
+            time = day["due_ns"] - 1
+            if i == 2:
+                with monkeypatch.context() as mp:
+
+                    def interrupt(*args):
+                        raise InterruptedError
+
+                    mp.setattr(today, "_confirm_order", interrupt)
+                    with pytest.raises(InterruptedError):
+                        today.reserve(receiver, booking)
+                assert owner._get(today.key + "/holdout-confirmed") is None
+            today.reserve(receiver, booking)
+            today.reserve(receiver, booking)
+            registered = owner._get(today.key + "/holdout-plan")
+            assert (registered is not None) == (i >= 2)
+            time = fixture.s.ns(d.clock(15))
+            fixture.signal(receiver, booking, run)
             cut = today.before(store, run, case, starting=True)
+            folder.mkdir(parents=True)
+            s.publish_v1(folder / "execution.json", case)
             assert all(v["full"]["n"] == i for v in cut["readers"].values())
             if prior:
                 assert all(
@@ -771,6 +800,18 @@ def _role_days(tmp_path, monkeypatch, prices):
                 assert repeated is None
             proof = memory.Day(replace(owner), plan, day, guard).readback()
             assert proof["authority"] == "NONE" and proof["repeated"] == repeated
+            for key, ref in (("4", 1), ("5", 2)):
+                row = proof["holdouts"][key]["body"]
+                assert row["reference"] == ref and row["slot"] == int(key)
+                assert row["authority"] == "NONE" and not row["training_allowed"]
+                if i < 2:
+                    assert row["status"] == "NO_FROZEN_PLAN"
+                else:
+                    assert row["status"] == "SCORED"
+                    assert row["reservation"] == memory.dg(registered)
+                    assert row["observed"] == prior["roles"][key]["sample"]["value"]
+                    if i == 2:
+                        assert row["reduction"] == "-1/4"
             assert len(proof["forward"]["previous"]) == i
             assert proof["forward"]["evaluation"] == prior["roles"]["1"]["evaluation"]
             assert proof["forward"]["plan"] == s.dg(forward)
@@ -797,7 +838,44 @@ def _role_days(tmp_path, monkeypatch, prices):
                     assert log[-1]["evaluation"]["improvement"] < 0
     assert memory.Day(owner, plan, day, guard).readback() == proof
 
-    for attack in ("role", "time", "model", "score", "parent", "comparison", "label"):
+    for slot, ref in ((4, 1), (5, 2)):
+        key = str(slot)
+        roles = deepcopy(prior["roles"])
+        target = roles[key]["sample"]
+        original = proof["holdouts"][key]
+        roles[str(ref)]["sample"]["value"] ^= 1
+        assert memory._holdouts(registered, roles)[key] == original
+        target["value"] ^= 1
+        opposite = memory._holdouts(registered, roles)[key]["body"]
+        assert opposite["observed"] == target["value"] != original["body"]["observed"]
+        assert opposite["reduction"] != original["body"]["reduction"]
+        target["value"] = None
+        assert memory._holdouts(registered, roles)[key]["body"]["status"] == "NO_TARGET"
+        target["value"] = 1
+        target["context"] = dict(phase="different")
+        assert memory._holdouts(registered, roles)[key]["body"]["status"] == "OTHER_CONTEXT"
+        target["decision"] = registered["plans"][str(ref)]["lineage"][0]["decision"]
+        with pytest.raises(ValueError, match="OVERLAP"):
+            memory._holdouts(registered, roles)
+        target["scope"]["instrument"] = "foreign"
+        with pytest.raises(ValueError, match="HOLDOUT_SCOPE"):
+            memory._holdouts(registered, roles)
+    key = dates[-1] + "/holdout-confirmed"
+    stamp = retained.pop(key)
+    with pytest.raises(ValueError, match="DUTY_RECEIPT"):
+        today.readback()
+    retained[key] = stamp
+    for attack in (
+        "role",
+        "time",
+        "model",
+        "score",
+        "parent",
+        "comparison",
+        "label",
+        "holdout",
+        "reservation",
+    ):
         with monkeypatch.context() as mp:
             clone = SimpleNamespace(_get=owner._get, vault=owner.vault, keeper=keeper)
             reader = memory.Day(clone, plan, day, guard)
@@ -805,7 +883,11 @@ def _role_days(tmp_path, monkeypatch, prices):
 
             def altered(key):
                 v = deepcopy(normal(key))
+                if key == dates[-1] + "/holdout-plan" and attack == "reservation":
+                    v["plans"]["1"]["restored"]["probability"] = 0.125
                 if key == dates[-1] + "/outcomes":
+                    if attack == "holdout":
+                        v["holdouts"]["5"]["body"]["reduction"] = "1"
                     if attack == "role":
                         del v["roles"]["5"]
                     if attack == "model":
@@ -845,7 +927,7 @@ def _role_days(tmp_path, monkeypatch, prices):
     chain.write_bytes(b"{}")
     with pytest.raises(ValueError):
         memory.Day(owner, plan, day, guard).readback()
-    retained.pop(str(time - 4 * 3600 * NS) + "/forecast")
+    retained.pop(dates[-1] + "/forecast")
     with pytest.raises(ValueError):
         today._cut()
 

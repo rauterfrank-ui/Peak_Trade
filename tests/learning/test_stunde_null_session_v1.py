@@ -13,11 +13,17 @@ from tests.ops.conftest import n1_path_reservation as n1_path_reservation
 pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 
-def day(index, mp):
+def day(index, mp, *, scheduled=False):
     def clock(hour, second=0):
+        if scheduled:
+            hour += 3
         return f"2025-09-{8 + index:02}T{hour:02}:00:{second:02}Z"
 
     run = replace(trial.run, id=1700 + index, created=trial.run.created + (index - 2) * 86400)
+    if scheduled:
+        from src.learning import stunde_null_master_v1 as master
+
+        run = replace(run, created=run.created // master.DAY * master.DAY + master.CRON + 10)
     with mp.context() as m:
         m.setattr(trial.owner, "RUN", run)
         m.setattr(trial.owner, "BEFORE", s.ns(clock(15)))
@@ -25,6 +31,11 @@ def day(index, mp):
 
         def public_question():
             data = build()
+            if scheduled:
+                from src.experiments import scheduled_contract_v1 as products
+
+                scope = data["body"]["shared"]["body"]["question"]["scope"]
+                scope["instrument"] = products.slot(scope["native"]).instrument_id
             data["body"]["shared"]["body"]["question"]["scope"]["session"] = (
                 f"slot3-public-scheduled-{run.id}"
             )
@@ -33,6 +44,74 @@ def day(index, mp):
         m.setattr(trial.owner, "bundle", public_question)
         bundle = trial.question()
     return SimpleNamespace(clock=clock, run=run, bundle=bundle)
+
+
+def fixture_contract(mp):
+    # Supply the current catalogue ID at both synthetic decision sources, before capture.
+    from functools import partial
+    from tests.trading.master_v2 import test_double_play_entry_exit_policy_v0 as producer
+    from src.experiments import scheduled_contract_v1 as products
+
+    instrument = products.slot("ETH-USDT-SWAP").instrument_id
+    mp.setattr(producer, "_INSTRUMENT", instrument)
+    runtime = native.clocks.core
+    mp.setattr(
+        runtime,
+        "_cycle",
+        partial(
+            runtime._cycle, bound_instrument=replace(runtime._bound(), instrument_id=instrument)
+        ),
+    )
+
+
+def book(receiver, d):
+    from tests.learning import test_stunde_null_schedule_v1 as lab
+    from src.learning import stunde_null_schedule_v1 as schedule
+
+    ns = schedule.master.replies.NS
+    midnight = d.run.created // 86400 * 86400
+    opening = (midnight - 86400) * ns
+    booked = opening - 2 * schedule.DAY
+    terms = dict(
+        development_ns=opening - schedule.DAY,
+        open_ns=opening,
+        revision=d.run.sha,
+        slot=5,
+        native="ETH-USDT-SWAP",
+        instrument=schedule.products.slot("ETH-USDT-SWAP").instrument_id,
+        stress=lab.lab.POLICY,
+        criteria={k: s.dg(k) for k in ("minimum_edge", "comparison", "replication", "uncertainty")},
+    )
+    design = s.dual.sealed(schedule._terms(booked - ns, **terms))
+    due = design["body"]["due"]
+    cal = lab.old.event(5)["calendar"]["body"]
+    term = s.dg(["day", opening])
+    cal["terms"][0].update(id=term, due=due, revision=d.run.sha)
+    cal.update(issued=booked // ns, until=due + 86400, mandate=design["sha256"])
+    calendar = s.dual.sealed(cal)
+    pins = dict(
+        term=term,
+        calendar_pin=calendar["sha256"],
+        baseline=cal["baseline"],
+        design_pin=design["sha256"],
+    )
+    s.dual._save(
+        receiver / f"s4-calendar/{term}.json",
+        dict(design=design, calendar=calendar, public_booked_ns=booked, **pins),
+    )
+    return dict(pins=pins, booked_ns=booked, due=due, open_ns=opening)
+
+
+def signal(receiver, booking, run):
+    from src.learning import stunde_null_schedule_v1 as schedule
+
+    pins = booking["pins"]
+    key = s.dg([pins["calendar_pin"], pins["term"]])
+    receipt = schedule._signal_receipt(run, pins, pins["design_pin"], pins["calendar_pin"])
+    receipt["received_ns"] = run.created * 10**9 + 1
+    db = receiver / "receiver"
+    for name in (f"s4-terms/{key}.json", f"s4-receipts/{run.id}.json"):
+        s.dual._save(db / name, receipt)
 
 
 def begin(ctx, d):
@@ -44,7 +123,13 @@ def begin(ctx, d):
 
 @pytest.fixture
 def ctx(tmp_path, monkeypatch):
-    d = day(0, monkeypatch)
+    return _start(tmp_path, monkeypatch, False)
+
+
+def _start(tmp_path, monkeypatch, calendar):
+    if calendar:
+        fixture_contract(monkeypatch)
+    d = day(0, monkeypatch, scheduled=calendar)
     c = SimpleNamespace(now=s.ns(d.clock(15)), day=d)
     monkeypatch.setattr(s.dual, "time_ns", lambda: c.now)
     monkeypatch.setattr(s.dual.start, "time_ns", lambda: c.now)
@@ -88,9 +173,9 @@ def _cold_start():
     from pathlib import Path
     import sys
 
-    root, witness, origin, index, bundle, now, deadline = json.load(sys.stdin)
+    root, witness, origin, index, bundle, now, deadline, created = json.load(sys.stdin)
     owner = s.Sessions(Path(root), Path(witness), origin)
-    run = replace(trial.run, id=1700 + index, created=trial.run.created + (index - 2) * 86400)
+    run = replace(trial.run, id=1700 + index, created=created)
     s.dual.time_ns = s.dual.start.time_ns = lambda: now
     record = owner.begin(run, bundle, bundle_pin=bundle["sha256"], deadline=deadline, veto=False)
     for slot in s.SLOTS:
@@ -100,18 +185,51 @@ def _cold_start():
         assert list(reader["cells"].values()) == [dict(n=index, probability=reader["baseline"])]
 
 
-def test_three_sessions(ctx, monkeypatch):
+@pytest.mark.parametrize("calendar", [False, True])
+def test_three_sessions(monkeypatch, calendar, tmp_path):
     import json
     import subprocess
 
-    c = ctx
+    c = _start(tmp_path, monkeypatch, calendar)
     completed = []
     for i, price in enumerate((103, 98, 102)):
-        d = day(i, monkeypatch)
+        d = day(i, monkeypatch, scheduled=calendar)
         c.owner = replace(c.owner)
-        if i == 2:
+        if i == 2 and calendar:
+            receiver = tmp_path.resolve() / "measurement"
+            receiver.mkdir()
+            booking = book(receiver, d)
+            due = booking["due"] * 10**9
+
+            def reserve():
+                return c.owner.reserve_term(
+                    previous,
+                    receiver,
+                    booking["pins"]["term"],
+                    calendar_pin=booking["pins"]["calendar_pin"],
+                    veto=False,
+                )
+
+            c.now = due
+            with pytest.raises(ValueError, match="RESERVATION_TIME"):
+                reserve()
+            c.now = due - 1
+            order = reserve()
+            assert order == reserve() and set(order["forecasts"]) == {"1", "2"}
+            assert order["run"] == previous.identity()
+            assert not {"run", "attempt", "session"}.intersection(order["term"])
+            assert not (c.owner._workspace(d.run) / "case.json").exists()
+            with pytest.raises(ValueError, match="CONFLICT"):
+                c.owner.reserve(d.run, veto=False)
+            with pytest.raises(ValueError):
+                begin(c, d)
+            signal(receiver, booking, d.run)
+            with pytest.raises(ValueError):
+                s.dual.delivered_term(receiver, order["term"], replace(d.run, attempt=2), c.now)
+        elif i == 2:
             c.now = d.run.created * 10**9 - 1
             assert set(c.owner.reserve(d.run, veto=False)) == {"1", "2"}
+        previous = d.run
         if i:
             data = [
                 c.owner.root,
@@ -121,6 +239,7 @@ def test_three_sessions(ctx, monkeypatch):
                 d.bundle,
                 s.ns(d.clock(15)),
                 d.clock(19),
+                d.run.created,
             ]
             subprocess.run(
                 [
@@ -135,6 +254,13 @@ def test_three_sessions(ctx, monkeypatch):
                 check=True,
             )
         first = begin(c, d)
+        if i == 2 and calendar:
+            assert first["scheduled"]["order"] == s.dg(order)
+            assert order["at"] < due < d.run.created * 10**9 < first["at"]
+            for ref, projected in order["forecasts"].items():
+                packet = s._read(c.owner._workspace(d.run) / f"plan-{ref}.json")
+                assert {k: packet["body"][k] for k in projected} == projected
+                assert packet["body"]["run"] == d.run.identity()
         if not i:
             assert first == c.first
         users = {slot: ask(c, d, slot) for slot in s.SLOTS}
@@ -169,10 +295,14 @@ def test_three_sessions(ctx, monkeypatch):
             assert c.owner.poll(d.run, d.bundle, slot, veto=False) == result
     before = trial.snapshot(c.owner.root)
     for i in (0, 2):
-        d = day(i, monkeypatch)
+        d = day(i, monkeypatch, scheduled=calendar)
         for slot in s.SLOTS:
             assert replace(c.owner).reopen(d.run, d.bundle, slot, veto=False) == completed[i][slot]
     assert before == trial.snapshot(c.owner.root)
+    if calendar:
+        (c.owner._workspace(d.run) / "plan-1.json").unlink()
+        with pytest.raises(ValueError):
+            c.owner.reopen(d.run, d.bundle, 4, veto=False)
 
 
 def expire(c, d):

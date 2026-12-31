@@ -152,15 +152,11 @@ def _run(run):
     return run.created * 10**9
 
 
-def _plan(run, slot, entries, rows, issued):
-    _check(stamp(issued) and issued < _run(run), "LATE_PLAN")
+def _projection(slot, entries, rows, issued):
+    """The actual forecasts and provenance, independent of any future GitHub ID."""
+    _check(type(slot) is int and slot in (1, 2) and stamp(issued), "REFERENCE")
     _check(len(rows) >= 2 and meta._ns(rows[-1]["frozen_at"]) < issued, "PREFIX")
     before, last = rows[-2:]
-    _check(
-        last["scope"]["git_sha"] == run.sha
-        and all(row["session"] != run.session(slot) for row in rows),
-        "REFERENCE_RUN",
-    )
     plans = [
         original._read_plan(entry[1], row["next_plan"])
         for entry, row in zip(entries[-2:], rows[-2:], strict=True)
@@ -180,12 +176,8 @@ def _plan(run, slot, entries, rows, issued):
         and digest(context) == last["context"],
         "MODEL",
     )
-    return _receipt(
-        "PLAN",
+    return dict(
         reference=slot,
-        run=run.identity(),
-        attempt=run.attempt,
-        session=run.session(slot),
         receiver="SHADOW_4" if slot == 1 else "PAPER_5",
         scope=last["scope"],
         context=last["context"],
@@ -193,6 +185,94 @@ def _plan(run, slot, entries, rows, issued):
         lineage=[_line(r) for r in rows],
         **arms,
     )
+
+
+def _plan(run, slot, entries, rows, issued):
+    _check(stamp(issued) and issued < _run(run), "LATE_PLAN")
+    return _address(run, _projection(slot, entries, rows, issued))
+
+
+def _address(run, projection):
+    """Attach the delivery to an immutable forecast, without refitting at receipt."""
+    slot = projection["reference"]
+    _check(
+        projection["issued_ns"] < _run(run)
+        and projection["scope"]["git_sha"] == run.sha
+        and all(row["session"] != run.session(slot) for row in projection["lineage"]),
+        "REFERENCE_RUN",
+    )
+    return _receipt(
+        "PLAN", run=run.identity(), attempt=run.attempt, session=run.session(slot), **projection
+    )
+
+
+def scheduled_term(receiver, term, calendar_pin):
+    """Read the prospectively booked calendar. Never infer a term from the later run."""
+    from src.learning import stunde_null_schedule_cycle_v1 as cycle
+
+    _check(pin(term) and pin(calendar_pin), "TERM")
+    _check(
+        receiver.is_absolute()
+        and receiver.resolve() == receiver
+        and not receiver.is_relative_to(Path.home() / ".local/state/peak_trade")
+        and not (receiver / "PAUSE").exists()
+        and not (receiver / "PAUSE").is_symlink(),
+        "COPY",
+    )
+    require_nonlive_write_paths_v1(receiver)
+    reject_reserved_learning_target(receiver)
+    path = original._file(receiver, f"s4-calendar/{term}.json")
+    appointment = store.read_v1(path)
+    booked = appointment.pop("public_booked_ns")
+    design = appointment.pop("design")
+    d = cycle._validate_booking(design, appointment, booked)
+    _check(appointment["calendar_pin"] == calendar_pin and appointment["term"] == term, "TERM")
+    return dict(
+        **{k: appointment[k] for k in ("calendar_pin", "design_pin", "term", "baseline")},
+        until=appointment["calendar"]["body"]["until"],
+        booked_ns=booked,
+        due=d["due"],
+        open_ns=d["open_ns"],
+        revision=d["revision"],
+        native=d["native"],
+        instrument=d["instrument"],
+        authority="NONE",
+    )
+
+
+def unclaimed_term(receiver, booked):
+    key = digest([booked["calendar_pin"], booked["term"]])
+    claim = original.core._safe(receiver, f"receiver/s4-terms/{key}.json")
+    _check(not claim.exists() and not claim.is_symlink(), "TERM_ALREADY_RECEIVED")
+
+
+def delivered_term(receiver, booked, run, now):
+    """Both the unique calendar claim and the run receipt must match the same attempt."""
+    from src.learning import stunde_null_schedule_cycle_v1 as cycle
+
+    created = _run(run)
+    s = cycle.schedule
+    _check(
+        not run.manual
+        and run.sha == booked["revision"]
+        and booked["due"] <= run.created < booked["due"] + s.master.DAY - s.master.CRON
+        and scheduled_term(receiver, booked["term"], booked["calendar_pin"]) == booked,
+        "TERM_RUN",
+    )
+    db = receiver / "receiver"
+    key = s.dg([booked["calendar_pin"], booked["term"]])
+    claim = store.read_v1(original._file(db, f"s4-terms/{key}.json"))
+    receipt = store.read_v1(original._file(db, f"s4-receipts/{run.id}.json"))
+    at = receipt["received_ns"]
+    expected = s._signal_receipt(run, booked, booked["design_pin"], booked["calendar_pin"])
+    _check(
+        stamp(at)
+        and created <= at <= now
+        and at < min(booked["until"], run.created + s.journal.RECEIVER_MAX_AGE_S) * cycle.NS
+        and digest(receipt) == digest(claim) == digest(dict(expected, received_ns=at)),
+        "TERM_DELIVERY",
+    )
+    return digest(receipt)
 
 
 def freeze(root: Path, run, slot, entries, *, veto):
@@ -351,6 +431,11 @@ def _compare(reference, plan, row, scope, context, value, created_ns):
             ),
             "OVERLAP",
         )
+    return paired_score(plan, context, value)
+
+
+def paired_score(plan, context, value):
+    """Same two locked probabilities, same target and Brier units on both offline paths."""
     if value is None:
         return dict(status="NO_TARGET")
     if context != plan["context"]:

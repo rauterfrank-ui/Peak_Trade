@@ -286,6 +286,9 @@ class SignalIntake:
                     h._safe(worker.receiver, f"s4-calendar/{row['pins']['term']}.json")
                 )
                 cal = s.read(appointment["calendar"], row["pins"]["calendar_pin"])
+                history = s.evaluation.core._day_history.get()
+                if history is not None:
+                    history.reserve(worker.receiver, row)
                 result = self._day(worker, row, cal, plan["revision"])
                 signals.append(result)
                 if "wake_ns" in result:
