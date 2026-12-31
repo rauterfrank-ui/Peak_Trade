@@ -336,7 +336,7 @@ def _window_proof(work, vault, final, limits=None):
 class RoleWindows(research.RoleResearch):
     """Explicit extension of the reviewed case. drive waits outside the copy leases."""
 
-    _finished = ("HOLD_RESEARCH", "EXPIRED", "NO_NEW_PROPOSAL", "MEASURED")
+    _finished = (*s.STOPPED_RESEARCH, "HOLD_RESEARCH", "EXPIRED", "NO_NEW_PROPOSAL", "MEASURED")
 
     def poll(self, series, *, trusted, copy_pin):
         return dict(super().poll(series, trusted=trusted, copy_pin=copy_pin), status="ROLE_WINDOWS")

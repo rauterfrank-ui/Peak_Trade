@@ -598,7 +598,7 @@ class Day:
         for day in self.earlier:
             previous[day] = {
                 k: v
-                for k in ("outcomes", "research", "comparison")
+                for k in ("outcomes", "research", "comparison", "obstruction")
                 if (v := self._load(day, k)) is not None
             }
         cut = dict(
@@ -717,6 +717,82 @@ class Day:
                 authority="NONE",
             ),
         )
+
+    def require_obstruction(self, work, appointment):
+        from src.learning import stunde_null_schedule_v1 as schedule
+
+        saved = self.owner._get(self.key + "/obstruction")
+        if saved is not None:
+            item = schedule.read_obstruction(work, appointment["design"], appointment["design_pin"])
+            check(dg(item) == saved["pin"], "OBSTRUCTION_LOST")
+
+    def obstructed(self, work, item, receipt):
+        """One custody entry, separate from outcomes, completed studies and strategy scores."""
+        cut = self._cut()
+        returns = self.owner._get(self.key + "/outcomes")
+        case = work.parent.relative_to(self.store).as_posix()
+        check(
+            returns["forecast"] == dg(cut)
+            and receipt["complete"] == returns["complete"]
+            and case == returns["roles"][str(item["slot"])]["sample"]["case"]
+            and receipt["selected"] == item["case"]
+            and receipt["slot"] == item["slot"]
+            and item["open_ns"] == int(self.key)
+            and item["known_ns"] <= _clock()
+            and self.owner._get(self.key + "/research") is None,
+            "OBSTRUCTION",
+        )
+        self._save(
+            "obstruction",
+            dict(
+                origin=cut["origin"],
+                case=case,
+                pin=dg(item),
+                forecast=dg(cut),
+                slot=item["slot"],
+                reason=item["detail"]["reason"],
+                authority="NONE",
+            ),
+        )
+
+    def research_inputs(self, design):
+        """Resolve only previously confirmed, same-role research incidents at the frozen cut."""
+        from src.learning import stunde_null_schedule_v1 as schedule
+
+        cut = self._cut()
+        parents = []
+        for day, old, at in self._prior(cut, "obstruction"):
+            if old["slot"] != design["slot"]:
+                continue
+            work = _case(_store(self.earlier[day]), old["case"]) / "research"
+            plan = _file(work, "s4-schedule/design.json")
+            item = schedule.read_obstruction(work, plan, plan["sha256"])
+            check(
+                old["forecast"] == dg(self.owner._get(day + "/forecast"))
+                and old["pin"] == dg(item)
+                and item["detail"]["reason"] == old["reason"]
+                and item["known_ns"] <= at
+                and item["open_ns"] == int(day)
+                and item["open_ns"] < design["open_ns"] == int(self.key)
+                and all(item[k] == design[k] for k in ("slot", "native", "instrument"))
+                and item["status"] != "RESEARCH_UNRESOLVED",
+                "OBSTRUCTION_PARENT",
+            )
+            parents.append(
+                dict(day=day, pin=old["pin"], reason=old["reason"], source=item["detail"]["source"])
+            )
+        if parents:
+            self._save(
+                "research-inputs",
+                dict(
+                    forecast=dg(cut),
+                    parents=parents,
+                    design=dg(design),
+                    requirement="NEW_ORIGINAL_DAY",
+                    authority="NONE",
+                ),
+            )
+        return parents
 
     def researched(self, work, evidence, state):
         cut = self._cut()

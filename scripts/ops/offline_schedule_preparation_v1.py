@@ -268,7 +268,8 @@ def _inputs(case, policy, raw, cutoff, *, training=False):
             if role == "marks":
                 data["history_received"] = last
             else:
-                products.check_volume(day["window"].get("xperp"), rows)
+                for candle in rows:
+                    products.base_volume(data["venue"], candle, "PREFIX_VOLUME")
             continue
         [row] = rows
         if role != "book":

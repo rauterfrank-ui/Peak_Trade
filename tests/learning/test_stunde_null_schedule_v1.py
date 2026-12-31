@@ -83,7 +83,7 @@ def setup(mp, slot=5):
                     str(r.close),
                     "1000",
                     "100",
-                    "0",
+                    str(100 * r.close),
                     "1",
                 ]
                 for t, r in bars.iterrows()
@@ -93,6 +93,30 @@ def setup(mp, slot=5):
     source["pages"] = {
         page: dict(params=dict(instId=native, bar="1m"), sha256=sha256(payload).hexdigest())
     }
+    start = bars.index[0].value // 1_000_000 - 60000
+    funding = json.dumps(
+        dict(
+            code="0",
+            data=[
+                dict(
+                    instId=native,
+                    instType="SWAP",
+                    fundingRate=str(bars.funding_rate.iloc[0]),
+                    realizedRate="0.0001",
+                    fundingTime=str(start + i * 28800000),
+                )
+                for i in (3, 2, 1, 0)
+            ],
+        )
+    ).encode()
+    source["pages"]["funding_p0000.json"] = dict(
+        endpoint="/api/v5/public/funding-rate-history",
+        params=dict(instId=native, limit="100", after=str(start + 86400001)),
+        received=source["known"],
+        sha256=sha256(funding).hexdigest(),
+    )
+    (work / "market").mkdir(parents=True, exist_ok=True)
+    (work / "market/funding_p0000.json").write_bytes(funding)
     worker.publish_v1(work / "market/source.json", source)
     (work / "market" / page).write_bytes(payload)
     return run, row, work, bars
@@ -475,3 +499,90 @@ def test_copy_context_restores_and_rejects_stale_status(tmp_path, monkeypatch):
         with s.offline_copy(base, learning):
             pytest.fail("pause")
     assert admit._research_paths() == roots
+
+
+def test_final_zero_and_source_units(case, monkeypatch):
+    _, _, work, bars = setup(monkeypatch)
+    src = work / "market/source.json"
+    page = work / "market/ohlcv_p0000.json"
+    body = json.loads(page.read_bytes())
+    original = worker.read_v1(src)
+    row = body["data"][0]
+    bars = bars.copy()
+    bars.iloc[0, bars.columns.get_loc("volume")] = 0
+
+    def write():
+        raw = json.dumps(body).encode()
+        page.write_bytes(raw)
+        original["pages"][page.name]["sha256"] = sha256(raw).hexdigest()
+        src.write_text(json.dumps(dict(body=original, sha256=worker.digest_v1(original))))
+
+    for v, reason in [
+        (["0", "", "0", "1"], "MISSING"),
+        (["0", "1", "0", "1"], "UNIT"),
+        (["0", "0", "1", "1"], "UNIT"),
+        (["0", "0", "0", "0"], "CANDLE"),
+        (["-1", "-0.1", "0", "1"], "VOLUME"),
+        (["0", "NaN", "0", "1"], "VOLUME"),
+    ]:
+        row[5:] = v
+        write()
+        with pytest.raises(ValueError, match=reason):
+            family._stress_frame(work, bars)
+    row[5:] = ["0", "0", "0", "1"]
+    write()
+    frame = family._stress_frame(work, bars)
+    assert frame.index.equals(bars.index) and frame.volume.iloc[0] == 0
+    assert (frame.volume.iloc[1:] == 100).all() and (bars.volume.iloc[1:] == 1000).all()
+    original["pages"][page.name]["params"]["instId"] = "FOREIGN-USD-SWAP"
+    write()
+    with pytest.raises(ValueError, match="PAGE"):
+        family._stress_frame(work, bars)
+
+
+def test_xperp_and_swap_zero_with_nonunit_multiplier():
+    for kind in ("FUTURES", "SWAP"):
+        terms = dict(instType=kind, ctVal="0.05", ctMult="10")
+        candle = ["0", "10", "10", "10", "10", "0", "0", "0", "1"]
+        assert family.products.base_volume(terms, candle, "VOLUME") == 0
+        candle[5:8] = ["4", "2", "20"]
+        assert family.products.base_volume(terms, candle, "VOLUME") == 2
+        for key in ("ctMult", "ctVal"):
+            with pytest.raises(ValueError, match="UNIT"):
+                family.products.base_volume(dict(terms, **{key: "1"}), candle, "VOLUME")
+
+
+def test_funding_source_binding(case, monkeypatch):
+    _, row, work, bars = setup(monkeypatch)
+
+    def read():
+        return family.funding_calendar(work, bars, row["native"])
+
+    result = read()
+    assert result["includes_end"] and result["events"][-1]["at_ns"] == bars.index[-1].value
+    assert all(v["published_ns"] is None for v in result["events"])
+    with pytest.raises(ValueError, match="FUNDING_CLOCK"):
+        family.funding_calendar(work, bars.drop(bars.index[1]), row["native"])
+    manifest = work / "market/source.json"
+    page = work / "market/funding_p0000.json"
+    raw = page.read_bytes()
+    source = worker.read_v1(manifest)
+    page.write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="FUNDING_HASH"):
+        read()
+    for change in (
+        dict(instId="OTHER"),
+        dict(instType="FUTURES"),
+        dict(fundingRate="NaN"),
+        dict(realizedRate="inf"),
+        dict(fundingTime=str(bars.index[1].value // 1000000 + 1)),
+        dict(fundingRate="0.015"),
+    ):
+        data = json.loads(raw)
+        data["data"][1].update(change)
+        payload = json.dumps(data).encode()
+        page.write_bytes(payload)
+        source["pages"][page.name]["sha256"] = sha256(payload).hexdigest()
+        manifest.write_text(json.dumps(dict(body=source, sha256=worker.digest_v1(source))))
+        with pytest.raises(ValueError, match="FUNDING_"):
+            read()

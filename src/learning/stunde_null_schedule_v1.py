@@ -116,6 +116,7 @@ def _terms(
         family=windows,
         selection=evaluation.TRAIN_SELECTION,
         stress=stress,
+        funding_model=family.FUNDING_MODEL,
         criteria=criteria,
     )
 
@@ -427,10 +428,245 @@ def _case(row, design, design_pin, proof, veto, *, starting=False):
         family._active.reset(token)
 
 
+STOPPED_RESEARCH = ("RESEARCH_UNMEASURABLE", "RESEARCH_INVALID", "RESEARCH_UNRESOLVED")
+_FAILURE = "s4-schedule/obstruction.json"
+_ZERO = {
+    "SCHEDULED_CORE_ZERO_VOLUME_EXECUTION_" + part
+    for part in ("FULL", "TRAIN", "VALIDATION", "HOLDOUT")
+}
+_VOLUME = {"SCHEDULED_FAMILY_VOLUME" + suffix for suffix in ("", "_CANDLE", "_MISSING", "_UNITS")}
+
+
+def _disposition(detail, d):
+    reason, source = detail["reason"], detail["source"]
+    close, variant = detail["close_ns"], detail["variant"]
+    _check(set(detail) == {"reason", "source", "close_ns", "variant", "request"}, "ISSUE_FIELDS")
+    if reason in _ZERO | _VOLUME:
+        _check(
+            source == "ohlcv"
+            and type(close) is int
+            and close % MIN == 0
+            and d["open_ns"] < close <= d["end_ns"],
+            "ISSUE_CANDLE",
+        )
+    else:
+        _check(close is None, "ISSUE_CLOCK")
+    if reason in _ZERO or reason == "SCHEDULED_CORE_UNEXERCISED_STRESS":
+        reference = json.loads(CONFIG.read_bytes())["engine"]["economic_evaluation_v1"][
+            "strategy_params"
+        ]
+        _check(
+            isinstance(variant, dict)
+            and all(type(v) is int for v in variant.values())
+            and variant in [reference, *(dict(reference, fast_window=v) for v in d["family"])]
+            and (reason in _ZERO or source == "stress")
+            and detail["request"] is None,
+            "ISSUE_VARIANT",
+        )
+        return "RESEARCH_UNMEASURABLE"
+    _check(variant is None, "ISSUE_SCOPE")
+    if (
+        reason == "SCHEDULED_FAMILY_FUNDING_SOURCE"
+        and source == "funding"
+        and detail["request"] is None
+    ):
+        return "RESEARCH_INVALID"
+    if reason in _VOLUME and detail["request"] is None:
+        return "RESEARCH_INVALID"
+    if reason in ("RESEARCH_PAGE_UNAVAILABLE", "RESEARCH_PAGE_DEADLINE"):
+        _check(
+            source in ("ohlcv", "mark", "index", "funding") and pin(detail["request"]),
+            "ISSUE_REQUEST",
+        )
+        return "EXPIRED"
+    _check(
+        reason == "RESEARCH_EFFECT_UNVERIFIED" and source == "worker" and detail["request"] is None,
+        "ISSUE_CODE",
+    )
+    return "RESEARCH_UNRESOLVED"
+
+
+def _obstruction(work, design, trusted, detail, known, deadline):
+    """Rebuild the case and original input pins without launching another experiment."""
+    d = _read(design, trusted)
+    status = _disposition(detail, d)
+    origin = read_v1(bridge._safe(work, "s4-schedule/origin.json"))
+    packet = read_v1(bridge._safe(work.parent, "admitted.json"))
+    b = packet["binding"]
+    _check(
+        b["session"] == origin["session"] == work.parent.parent.name
+        and b["review_key"] == origin["review_key"] == work.parent.name
+        and b["initial_selection"] == origin["selection"]
+        and all(b[k] == d[k] for k in ("native", "instrument", "slot"))
+        and type(known) is int
+        and known >= master.candidate._ns(b["known_at"])
+        and (deadline is None or type(deadline) is int and deadline > d["end_ns"])
+        and not bridge._safe(work, "s4-schedule/realization.json").exists(),
+        "ISSUE_ORIGIN",
+    )
+    inputs = dict(origin=dg(origin), admission=dg(packet), design=trusted)
+    if status in ("RESEARCH_UNMEASURABLE", "RESEARCH_INVALID"):
+        market = bridge._safe(work, "market")
+        manifest = read_v1(bridge._safe(market, "source.json"))
+        job = read_v1(
+            bridge._safe(work, "jobs/" + packet["learning_evidence"]["content_hash"] + ".json")
+        )
+        _check(
+            manifest["venue"]["instId"] == d["native"]
+            and manifest["run"] == b["run"]
+            and master.candidate._ns(manifest["known"])
+            <= master.candidate._ns(job["started_utc"])
+            <= known
+            and job["family_design"] == trusted
+            and job["code_sha"] == d["revision"]
+            and job["research_config"] == d["config"]
+            and pin(job["input_digest"])
+            and set(manifest["pages"]) | {"source.json"} == {f.name for f in market.iterdir()}
+            and not bridge._safe(work, "chain.json").exists(),
+            "ISSUE_INPUT",
+        )
+        for name, page in manifest["pages"].items():
+            file = bridge._safe(market, name)
+            _check(
+                file.parent == market and sha256(file.read_bytes()).hexdigest() == page["sha256"],
+                "ISSUE_PAGE",
+            )
+        inputs.update(market=dg(manifest), job=dg(job), measurement=job["input_digest"])
+    if status == "EXPIRED":
+        _check(
+            deadline is not None
+            and known >= deadline
+            and not bridge._safe(work, "market").exists(),
+            "ISSUE_EXPIRY",
+        )
+    return dict(
+        schema="scheduled_research_obstruction.v1",
+        status=status,
+        detail=detail,
+        native=d["native"],
+        instrument=d["instrument"],
+        slot=d["slot"],
+        surface=b["surface"],
+        open_ns=d["open_ns"],
+        session=b["session"],
+        case=b["review_key"],
+        selection=origin["selection"],
+        known_ns=known,
+        deadline_ns=deadline,
+        inputs=inputs,
+        authority="NONE",
+    )
+
+
+def read_obstruction(work, design, trusted):
+    _check(read_v1(bridge._safe(work, "s4-schedule/design.json")) == design, "ISSUE_DESIGN")
+    item = read_v1(bridge._safe(work, _FAILURE))
+    _check(
+        item
+        == _obstruction(
+            work, design, trusted, item["detail"], item["known_ns"], item["deadline_ns"]
+        ),
+        "ISSUE_CHANGED",
+    )
+    return item
+
+
+def _blocked(item):
+    return dict(
+        source=item["detail"]["source"],
+        status=item["status"],
+        reason=item["detail"]["reason"],
+        obstruction=dg(item),
+        deadline_ns=item["deadline_ns"],
+        known_ns=item["known_ns"],
+    )
+
+
+def _attempt(intake, run, slot, row, work, design, design_pin, veto):
+    from scripts.ops import scheduled_learning_research_v1 as worker
+
+    path = bridge._safe(work, _FAILURE)
+    deadline = family._deadline.get()
+    if path.exists():
+        item = read_obstruction(work, design, design_pin)
+        _check(item["deadline_ns"] == deadline, "ISSUE_REBIND")
+        return _blocked(item)
+    attempts = bridge._safe(work, "s4-schedule/retries")
+    count = 0
+    previous = None
+    if attempts.exists():
+        names = {p.name for p in attempts.iterdir()}
+        count = len(names)
+        _check(names == {f"{i}.json" for i in range(1, count + 1)}, "RETRY_GAP")
+        for i in range(1, count + 1):
+            attempt = read_v1(bridge._safe(attempts, f"{i}.json"))
+            _check(
+                attempt["design"] == design_pin
+                and attempt["deadline_ns"] == deadline
+                and attempt["parent"] == dg(previous)
+                and attempt["attempt_no"] == i
+                and attempt["authority"] == "NONE"
+                and attempt["status"] == "WAIT_RESEARCH_SOURCE"
+                and attempt["reason"] == "RESEARCH_PAGE_UNAVAILABLE"
+                and attempt["source"] in ("ohlcv", "mark", "index", "funding")
+                and pin(attempt["request_pin"])
+                and attempt["origin"] == dg(read_v1(bridge._safe(work, "s4-schedule/origin.json")))
+                and attempt["wake_ns"] == min(attempt["known_ns"] + MIN, deadline)
+                and (previous is None or previous["wake_ns"] <= attempt["known_ns"]),
+                "RETRY_DRIFT",
+            )
+            previous = attempt
+        if previous is not None and bridge._now().value < previous["wake_ns"]:
+            return dict(previous, retry_pin=dg(previous))
+    try:
+        if (
+            previous is not None
+            and bridge._now().value >= deadline
+            and not bridge._safe(work, "market").exists()
+        ):
+            raise family.StudyIssue(
+                "RESEARCH_PAGE_DEADLINE", previous["source"], request=previous["request_pin"]
+            )
+        (result,) = intake._slot(run, slot, row, research=True)
+    except family.StudyIssue as exc:
+        detail = exc.detail
+    else:
+        if result["status"] != "BLOCKED":
+            return result
+        # A string (even a familiar identifier) is never proof of a particular cause.
+        detail = family.StudyIssue("RESEARCH_EFFECT_UNVERIFIED", "worker").detail
+    _guard(veto)
+    known = master.candidate._ns(worker.scheduled.now())
+    status = _disposition(detail, design["body"])
+    if status == "EXPIRED" and deadline is not None and known < deadline:
+        _check(not bridge._safe(work, "market").exists(), "ISSUE_ARCHIVED")
+        attempt = dict(
+            parent=dg(previous),
+            attempt_no=count + 1,
+            design=design_pin,
+            authority="NONE",
+            origin=dg(read_v1(bridge._safe(work, "s4-schedule/origin.json"))),
+            status="WAIT_RESEARCH_SOURCE",
+            reason=detail["reason"],
+            source=detail["source"],
+            request_pin=detail["request"],
+            known_ns=known,
+            deadline_ns=deadline,
+            wake_ns=min(known + MIN, deadline),
+        )
+        publish_v1(bridge._safe(attempts, f"{count + 1}.json"), attempt)
+        return dict(attempt, retry_pin=dg(attempt))
+    item = _obstruction(work, design, design_pin, detail, known, deadline)
+    _guard(veto)
+    publish_v1(bridge._safe(work, "s4-schedule/design.json"), design)
+    publish_v1(path, item)
+    return _blocked(read_obstruction(work, design, design_pin))
+
+
 def research(row, *, design, design_pin, proof, veto):
     """The existing admission owner supplies the learning evidence and all native inputs."""
     with _case(row, design, design_pin, proof, veto, starting=True) as (intake, run, slot, work):
-        (result,) = intake._slot(run, slot, row, research=True)
+        result = _attempt(intake, run, slot, row, work, design, design_pin, veto)
         if result["status"] != "RESEARCH_VERIFIED":
             return result
         _guard(veto)

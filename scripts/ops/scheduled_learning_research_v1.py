@@ -48,6 +48,71 @@ def _venue(base, run, native):
     return venue
 
 
+def _fresh_page(role, endpoint, params, limiter):
+    from src.experiments import scheduled_research_family_v1 as family
+
+    deadline = family._deadline.get()
+    if deadline is None:
+        return public.read_page(endpoint, params, limiter)
+    request = digest_v1(dict(endpoint=endpoint, params=params))
+
+    def expired():
+        if pd.Timestamp(scheduled.now()).value >= deadline:
+            raise family.StudyIssue("RESEARCH_PAGE_DEADLINE", role, request=request)
+
+    class BoundPage:
+        sent = False
+
+        def wait(self):
+            from scripts.ops import offline_schedule_requests_v1 as dispatch
+
+            def clock():
+                return pd.Timestamp(scheduled.now()).value
+
+            def guard():
+                current = family._active.get()
+                require(current is not None and current[3]() is False, "RESEARCH_SOURCE_STOP")
+                expired()
+
+            guard()
+            limiter.wait()
+            guard()
+            budget = dispatch.wait(deadline, guard, clock, channel=role, retry=self.sent)
+            self.sent = True
+            return budget or dispatch._budget(deadline, guard, clock)
+
+    expired()
+    try:
+        page = public.read_page(endpoint, params, BoundPage())
+    except public.okx.IngestionError as exc:
+        from urllib.error import URLError
+
+        cause = exc.__cause__
+        if isinstance(cause, URLError):
+            cause = cause.reason
+        if not isinstance(cause, (TimeoutError, ConnectionError)) and str(exc) not in {
+            "retry_exhausted:http_429",
+            "retry_exhausted:http_500",
+            "retry_exhausted:http_502",
+            "retry_exhausted:http_503",
+            "retry_exhausted:http_504",
+        }:
+            raise
+        raise family.StudyIssue("RESEARCH_PAGE_UNAVAILABLE", role, request=request) from exc
+    except (TimeoutError, ConnectionError, ValueError) as exc:
+        if isinstance(exc, family.StudyIssue):
+            raise
+        if isinstance(exc, ValueError) and str(exc) not in {
+            "REQUEST_BACKOFF",
+            "REQUEST_LATE",
+            "OKX_DATA_REQUIRED",
+        }:
+            raise
+        raise family.StudyIssue("RESEARCH_PAGE_UNAVAILABLE", role, request=request) from exc
+    expired()
+    return page
+
+
 def _dataset(root, venue, run, *, archived_only=False):
     # The previous UTC day is a historical research sample, never a later observation
     # of the frozen challenger. Auction/expiry gaps must not be filled synthetically.
@@ -55,6 +120,8 @@ def _dataset(root, venue, run, *, archived_only=False):
     start = end - pd.Timedelta(days=1)
     first, stop = [v.value // 1_000_000 for v in (start, end)]
     native = venue["instId"]
+    from src.experiments import scheduled_research_family_v1 as family
+
     directory = root / "market"
     require(directory.resolve() == directory, "REDIRECTED_MARKET")
     fresh = not directory.exists()
@@ -63,9 +130,18 @@ def _dataset(root, venue, run, *, archived_only=False):
     with tempfile.TemporaryDirectory(dir=root) if fresh else nullcontext(directory) as temp:
         path = Path(temp) if fresh else directory
         pages = {}
+        original = {} if fresh else read_v1(review._regular(path / "source.json"))["pages"]
+        active = family._active.get()
         for role, (endpoint, _) in public.SERIES.items():
             inst = venue["uly"] if role == "index" else native
-            cursor = stop
+            # OKX after is exclusive. New scheduled corpora also request the final midnight.
+            include_close = role == "funding" and (
+                (fresh and active is not None and "funding_model" in active[1]["body"])
+                or (
+                    not fresh and original["funding_p0000.json"]["params"]["after"] == str(stop + 1)
+                )
+            )
+            cursor = stop + int(include_close)
             seen = set()
             for n in range(40):
                 params = dict(instId=inst, limit="100", after=str(cursor))
@@ -74,7 +150,9 @@ def _dataset(root, venue, run, *, archived_only=False):
                 filename = f"{role}_p{n:04d}.json"
                 file = path / filename
                 if fresh:
-                    body, _ = public.read_page(endpoint, params, limiter)
+                    body, _ = _fresh_page(role, endpoint, params, limiter)
+                    if include_close:
+                        received = scheduled.now()
                     file.write_bytes(body)
                 raw = review._regular(file).read_bytes()
                 obj = json.loads(raw)
@@ -82,6 +160,10 @@ def _dataset(root, venue, run, *, archived_only=False):
                 pages[filename] = dict(
                     endpoint=endpoint, params=params, sha256=sha256(raw).hexdigest()
                 )
+                if include_close:
+                    pages[filename]["received"] = (
+                        received if fresh else original[filename]["received"]
+                    )
                 stamps = []
                 for row in obj["data"]:
                     if role == "funding":

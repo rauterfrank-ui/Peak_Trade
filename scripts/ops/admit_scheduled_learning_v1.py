@@ -537,6 +537,11 @@ def _slot(run, slot, row, *, research=False, handoffs=None, capture_only=False):
                         )
                     )
         except Exception as exc:
+            if research:
+                from src.experiments import scheduled_research_family_v1 as family
+
+                if isinstance(exc, family.StudyIssue) and family._active.get() is not None:
+                    raise
             results.append(dict(status="BLOCKED", reason=host.reason(exc)))
     return results
 

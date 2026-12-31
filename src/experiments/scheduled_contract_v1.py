@@ -1,7 +1,7 @@
 """Public Schedule contracts only. An identifier routes a query, never admits a product."""
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import re
 
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import RankedPaperSlotV1
@@ -102,19 +102,39 @@ def grid(window):
     return {k: window[k] for k in ("native", "start", "end")}
 
 
+def _amount(raw, reason):
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+        raise ValueError(reason)
+    return Decimal(raw)
+
+
+def base_volume(venue, row, reason):
+    """Match the exchange's contract and base columns before any float conversion."""
+    if len(row) != 9 or row[8] != "1":
+        raise ValueError(reason + "_CANDLE")
+    if any(v is None or v == "" for v in row[5:8]):
+        raise ValueError(reason + "_MISSING")
+    contracts, base, quote = (_amount(raw, reason) for raw in row[5:8])
+    value, multiplier = (_amount(venue.get(k), reason + "_UNITS") for k in ("ctVal", "ctMult"))
+    with localcontext() as ctx:
+        # Keep the entire product. Context rounding must never make unequal units agree.
+        ctx.prec = sum(len(v.as_tuple().digits) for v in (contracts, value, multiplier))
+        expected = contracts * value * multiplier
+    if not (
+        value > 0
+        and multiplier > 0
+        and expected == base
+        and (contracts == 0) == (base == 0) == (quote == 0)
+    ):
+        raise ValueError(reason + "_UNITS")
+    return base
+
+
 def check_volume(terms, candles):
     """The OHLCV volume column stays in contracts. Verify its independent base column."""
     if terms is None:
         return
-    unit = Decimal(terms["ctVal"]) * Decimal(terms["ctMult"])
     for row in candles:
         if len(row) != 9:
             raise ValueError("SCHEDULE_XPERP_CANDLE")
-        contracts, base = Decimal(row[5]), Decimal(row[6])
-        if not (
-            contracts.is_finite()
-            and base.is_finite()
-            and contracts >= 0
-            and contracts * unit == base
-        ):
-            raise ValueError("SCHEDULE_XPERP_VOLUME")
+        base_volume(terms, row, "SCHEDULE_XPERP_VOLUME")

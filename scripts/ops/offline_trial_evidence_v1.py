@@ -6,6 +6,7 @@ funding. The sign test concerns disjoint blocks of marked exposure, not account 
 
 import math
 from collections import Counter
+from copy import deepcopy
 
 import pandas as pd
 
@@ -107,7 +108,120 @@ def _challenge(fields, limit):
     )
 
 
-def observations(measured, grid, bars, cfg, policy):
+def _volume(bars):
+    _require("volume" in bars and not bars.volume.isna().any(), "VOLUME_MISSING")
+    _require(
+        all(type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in bars.volume.tolist()),
+        "VOLUME_INVALID",
+    )
+    return bars.volume
+
+
+def check_execution_volume(receipt, bars):
+    """Check the actual split clocks, including split-only liquidations and both reversal legs."""
+    runs, _ = panel._splits(receipt)
+    _require(panel._returns(runs["full"]).index.equals(bars.index), "MINUTE_GRID")
+    _check_endpoints(runs, _volume(bars))
+
+
+class ZeroExecution(ValueError):
+    def __init__(self, split, close_ns):
+        super().__init__("SCHEDULED_CORE_ZERO_VOLUME_EXECUTION_" + split.upper())
+        self.close_ns = close_ns
+
+
+def _check_endpoints(runs, volume):
+    for name, run in runs.items():
+        index = panel._returns(run).index
+        _require(index.isin(volume.index).all(), "MINUTE_GRID")
+        for start, end, _ in _trade_intervals(run, index):
+            for i in (start, end):
+                if not volume.at[index[i]] > 0:
+                    raise ZeroExecution(name, index[i].value)
+
+
+def _funding(size, bars, policy, calendar):
+    """Build adverse debits. History is ex post, never an input to a trading decision."""
+    minute = 60_000_000_000
+    period = policy["funding_minutes"] * minute
+    shock = policy["funding_shock"]
+    prior = size.shift(1, fill_value=0)
+    grid = bars.index.as_unit("ns").asi8 % period == 0
+    if calendar is None:
+        # Standalone offline studies have only their explicitly hypothetical UTC grid.
+        charges = prior.abs() * bars.mark_price * (bars.funding_rate.abs() + shock) * grid
+        return charges, dict(
+            status="SCENARIO_ONLY"
+            if charges.any()
+            else "NO_EXPOSURE"
+            if grid.any()
+            else "NO_EVENT",
+            model="HYPOTHETICAL_UTC_GRID",
+            minutes=policy["funding_minutes"],
+        )
+    charges = pd.Series(0.0, index=bars.index)
+    events = calendar["events"]
+    _require(events and events[0]["at_ns"] == bars.index[0].value - minute, "FUNDING_ANCHOR")
+    rows = []
+    for previous, event in zip(events, events[1:]):
+        at = event["at_ns"]
+        delta = at - previous["at_ns"]
+        t = pd.Timestamp(at, unit="ns", tz="UTC")
+        _require(
+            delta > 0
+            and delta % minute == 0
+            and t in bars.index
+            and float(previous["rate"]) == bars.funding_rate.at[t]
+            and at <= calendar["known_ns"],
+            "FUNDING_EVENT",
+        )
+        q = float(prior.at[t])
+        mark = float(bars.mark_price.at[t])
+        scenario = abs(float(previous["rate"])) + shock
+        debit = abs(q) * mark * scenario
+        _require(math.isfinite(debit) and (q == 0 or debit > 0), "FUNDING_DEBIT")
+        charges.at[t] = debit
+        rate = event["realized"]
+        signed = None if rate is None else -q * mark * float(rate)
+        _require(signed is None or math.isfinite(signed), "FUNDING_COMPARISON")
+        rows.append(
+            dict(
+                at_ns=at,
+                previous_ns=previous["at_ns"],
+                interval_minutes=delta // minute,
+                matches_grid=at % period == 0,
+                previous_rate=previous["rate"],
+                previous_known_before=None
+                if previous["received_ns"] is None
+                else previous["received_ns"] < at,
+                quantity_before=q,
+                mark=mark,
+                scenario_rate=scenario,
+                adverse_debit=debit,
+                comparison=signed,
+                confirmation="UNCONFIRMED"
+                if rate is None
+                else "ZERO_RATE"
+                if float(rate) == 0
+                else "CONFIRMED",
+            )
+        )
+    status = "MEASURED" if charges.any() else "NO_EXPOSURE" if rows else "NO_EVENT"
+    if status == "MEASURED" and any(r["confirmation"] == "UNCONFIRMED" for r in rows):
+        status = "UNCONFIRMED"
+    return charges, dict(
+        status=status,
+        calendar=deepcopy(calendar),
+        reference_minutes=policy["funding_minutes"],
+        reference_count=int(grid.sum()),
+        shock=shock,
+        events=rows,
+        basis="RETROSPECTIVE_SCENARIO",
+        account_booking=False,
+    )
+
+
+def observations(measured, grid, bars, cfg, policy, *, calendar=None):
     runs, metrics = panel._splits(measured)
     full = runs["full"]
     r = panel._returns(full)
@@ -136,12 +250,14 @@ def observations(measured, grid, bars, cfg, policy):
         and policy["alpha"] < 1,
         "POLICY",
     )
+    volume = _volume(bars)
+    _check_endpoints(runs, volume)
     fields = bars[
         ["open", "high", "low", "close", "mark_price", "index_price", "volume", "funding_rate"]
     ]
     _require(
         all(math.isfinite(x) for x in fields.to_numpy().flat)
-        and (fields.drop(columns="funding_rate") > 0).all().all(),
+        and (fields.drop(columns=["funding_rate", "volume"]) > 0).all().all(),
         "MARKET_INPUT",
     )
     close = bars.close
@@ -160,7 +276,11 @@ def observations(measured, grid, bars, cfg, policy):
             and measured["parameters"]["slow_window"] == receipt["parameters"]["slow_window"],
             "GRID",
         )
-        other, _ = panel._splits(receipt)
+        other = runs
+        if receipt is not measured:
+            other, _ = panel._splits(receipt)
+            _require(panel._returns(other["full"]).index.equals(volume.index), "MINUTE_GRID")
+            _check_endpoints(other, volume)
         points.append(
             dict(
                 fast_window=receipt["parameters"]["fast_window"],
@@ -180,19 +300,14 @@ def observations(measured, grid, bars, cfg, policy):
     )
     _require(min(fee, slip, spread) > 0 and cash == cfg["backtest"]["initial_cash"], "COST")
     gross, size, delay = _positions(full, bars)
-    # Absolute adverse funding on UTC interval boundaries, quantities held
-    # immediately before settlement. Volume is in base units.
-    settlement = (bars.index.as_unit("ns").asi8 // pd.Timedelta(minutes=1).value) % policy[
-        "funding_minutes"
-    ] == 0
-    funding = (
-        size.shift(1, fill_value=0).abs()
-        * bars.mark_price
-        * (bars.funding_rate.abs() + policy["funding_shock"])
-        * settlement
-    )
-    _require(gross.sum() > 0 and funding.sum() > 0 and delay.sum() > 0, "UNEXERCISED_STRESS")
-    participation = gross / (bars.volume * close * policy["depth_fraction"])
+    funding, funding_evidence = _funding(size, bars, policy, calendar)
+    _require(gross.sum() > 0 and delay.sum() > 0, "UNEXERCISED_STRESS")
+    # No turnover means no impact, even while holding a position. Never compute 0/0.
+    traded = gross > 0
+    participation = pd.Series(0.0, index=gross.index)
+    depth = bars.volume.loc[traded] * close.loc[traded] * policy["depth_fraction"]
+    _require((depth > 0).all() and depth.map(math.isfinite).all(), "LIQUIDITY_DEPTH")
+    participation.loc[traded] = gross.loc[traded] / depth
     impact = gross * participation.pow(0.5) * policy["impact_bps"] / 10000
 
     def stressed(debit):
@@ -207,8 +322,9 @@ def observations(measured, grid, bars, cfg, policy):
         baseline=base,
         fee=stressed(gross * fee),
         slippage=stressed(gross * slip),
-        funding=stressed(funding),
     )
+    if funding.any():
+        costs["funding"] = stressed(funding)
     dims = {
         k: full["statistics"][k]["value"]
         for k in ("sharpe", "sortino", "profit_factor")
@@ -221,7 +337,11 @@ def observations(measured, grid, bars, cfg, policy):
         turnover=float(gross.sum() / cash),
         fee_drag=float(gross.sum() * fee / cash),
         slippage_sensitivity=score - costs["slippage"]["sharpe"],
-        funding_sensitivity=score - costs["funding"]["sharpe"],
+        **(
+            dict(funding_sensitivity=score - costs["funding"]["sharpe"])
+            if "funding" in costs
+            else {}
+        ),
         tail_risk=max(0.0, -float(r.nsmallest(math.ceil(0.05 * len(r))).mean())),
         exposure=float((size.abs() * bars.mark_price / equity).mean()),
         parameter_stability=max(abs(score - p["sharpe"]) for p in points),
@@ -254,6 +374,7 @@ def observations(measured, grid, bars, cfg, policy):
         embargo=dict(separated, embargo_bars=metrics["validation"]["sample_size"]),
         parameter_sensitivity=dict(center=center, points=points),
         cost_stress=costs,
+        funding_evidence=funding_evidence,
         latency_stress=dict(baseline=base, stressed=stressed(delay)),
         spread_stress=dict(baseline=base, stressed=stressed(gross * spread)),
         liquidity_stress=dict(baseline=base, stressed=stressed(impact)),

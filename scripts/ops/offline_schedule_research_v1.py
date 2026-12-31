@@ -185,8 +185,8 @@ def _corpus(work, run, design, packet, chain, key):
     archive = archives.NativeResearchExecutionArchiveV1(folder / "native-archive")
     packets = [archive._read_packet(i) for i in done["artifacts"]]
     s.family.verify(packets, job, done)
-    s.family.replay(work, packets, bars, config, design["sha256"])
-    return chain, bound, dict(market=s.dg(market), hashes=dict(hashes))
+    funding = s.family.replay(work, packets, bars, config, design["sha256"])
+    return chain, bound, dict(market=s.dg(market), hashes=dict(hashes), funding=funding)
 
 
 def _search(bound, terms):
@@ -434,7 +434,11 @@ class _Judge:
         status = "HOLD_RESEARCH"
         approval = None
         reason = decision["next_question"]
-        if decision["status"] == s.master.candidate.decisions.AWAITING:
+        funding = replay["funding"][facts["experiment"]]
+        if funding != "MEASURED":
+            _check(funding in ("NO_EVENT", "NO_EXPOSURE", "UNCONFIRMED"), "FUNDING_STATUS")
+            reason = "FUNDING_" + funding
+        elif decision["status"] == s.master.candidate.decisions.AWAITING:
             limit = context._at(self.terms["first_close"]) - s.MIN
             if (not saved.exists() and roles._clock() >= limit) or (
                 saved.exists() and _read(r.vault, saved.name)["reviewed_ns"] >= limit
@@ -560,7 +564,7 @@ class RoleResearch(closure.RoleClosure):
 
     policy_pin: str
     context_source: Callable
-    _finished = ("HOLD_RESEARCH", "REVIEWED_CANDIDATE", "EXPIRED")
+    _finished = (*s.STOPPED_RESEARCH, "HOLD_RESEARCH", "REVIEWED_CANDIDATE", "EXPIRED")
 
     def poll(self, series, *, trusted, copy_pin):
         owner = self.handoff.read_pin
@@ -616,11 +620,37 @@ class RoleResearch(closure.RoleClosure):
         history = s.evaluation.core._day_history.get()
         if history is not None:
             history.returned(review.batch.receiver.learning, review.batch.run, review.root, receipt)
-        state = self._progress(judge, work)
+            history.research_inputs(d)
+            history.require_obstruction(work, appointment)
+        deadline = context._at(terms["first_close"]) - s.MIN
+        token = s.family._deadline.set(deadline)
+        try:
+            state = self._progress(judge, work)
+        finally:
+            s.family._deadline.reset(token)
+        if "obstruction" in state:
+            judge._guard()
+            item = s.read_obstruction(work, appointment["design"], appointment["design_pin"])
+            _check(
+                state["obstruction"] == s.dg(item)
+                and item["deadline_ns"] == deadline
+                and not evidence.exists(),
+                "RESEARCH_OBSTRUCTION",
+            )
+            if item["known_ns"] > h._now().value:
+                return dict(state, status="WAIT_READBACK", wake_ns=item["known_ns"])
+            if history is not None:
+                history.obstructed(work, item, receipt)
+            return state
         if history is not None and evidence.exists():
             history.researched(work, _read(review.vault, "research.json"), state)
         if state["status"] == "WAIT_READBACK":
-            return dict(state, wake=h._z(h._utc(context._iso(state["end_ns"])).ceil("s")))
+            return dict(
+                state,
+                reason="RESEARCH_COMPLETION_CLOCK",
+                deadline_ns=deadline,
+                wake=h._z(h._utc(context._iso(state["end_ns"])).ceil("s")),
+            )
         return state
 
     def _progress(self, judge, work):

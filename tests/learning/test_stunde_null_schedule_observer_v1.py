@@ -153,6 +153,9 @@ def closed_market(t, mp):
                     instId=native,
                     instType="SWAP",
                     ctType="linear",
+                    ctValCcy=native.split("-")[0],
+                    ctVal="0.1",
+                    ctMult="1",
                     settleCcy="USDT",
                     listTime="1",
                     uly=native[:-5],
@@ -685,3 +688,20 @@ def test_changed_history(monkeypatch, role):
     prior.previous.mutate(raw, role, lambda rows: rows[0].__setitem__(4, "0.12"))
     with pytest.raises(ValueError, match="TICK_HISTORY"):
         ticks.compare_history(raw, history)
+
+
+def test_volume_and_bound_contract_are_independent(monkeypatch):
+    scope, raw, policy, rule, _ = inputs(monkeypatch)
+    previous = scope["at"] - 20
+    prior.previous.mutate(raw, "venue", lambda rows: rows[0].update(ctMult="0.5"))
+    with pytest.raises(ValueError, match="PREFIX_VOLUME_UNITS"):
+        ticks.market(scope, raw, policy, rule, previous)
+
+    # Even internally consistent volume does not authorize a new contract size.
+    def adjust(rows):
+        for row in rows:
+            row[6] = str(Decimal(row[5]) * Decimal("0.5"))
+
+    prior.previous.mutate(raw, "candles", adjust)
+    with pytest.raises(ValueError, match="TICK_UNITS"):
+        ticks.market(scope, raw, policy, rule, previous)

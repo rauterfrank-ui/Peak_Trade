@@ -437,3 +437,75 @@ def test_missing_signal_is_terminal_without_a_run(pair):
     (t.base / "s4-calendar" / done["days"][0]["pins"]["term"] / "missed.json").unlink()
     state = _poll(t)
     assert _states(state) == ["FAULT", "MISSED_SIGNAL"] and not t.reads
+
+
+def test_obstruction_scope():
+    import json
+
+    d = dict(open_ns=0, end_ns=s.DAY, family=[5, 20, 30])
+
+    def classify(reason, source, **kw):
+        return s._disposition(s.family.StudyIssue(reason, source, **kw).detail, d)
+
+    reference = json.loads(s.CONFIG.read_bytes())["engine"]["economic_evaluation_v1"][
+        "strategy_params"
+    ]
+    for part in ("FULL", "TRAIN", "VALIDATION", "HOLDOUT"):
+        reason = "SCHEDULED_CORE_ZERO_VOLUME_EXECUTION_" + part
+        assert (
+            classify(reason, "ohlcv", close_ns=s.MIN, receipt=dict(parameters=reference))
+            == "RESEARCH_UNMEASURABLE"
+        )
+        with pytest.raises(ValueError, match="ISSUE_CANDLE"):
+            classify(reason, "index", close_ns=s.MIN, receipt=dict(parameters=reference))
+        with pytest.raises(ValueError, match="ISSUE_VARIANT"):
+            classify(
+                reason,
+                "ohlcv",
+                close_ns=s.MIN,
+                receipt=dict(parameters=dict(reference, fast_window=999)),
+            )
+    assert (
+        classify("SCHEDULED_CORE_UNEXERCISED_STRESS", "stress", receipt=dict(parameters=reference))
+        == "RESEARCH_UNMEASURABLE"
+    )
+    for close in (0, 1, s.DAY + s.MIN):
+        with pytest.raises(ValueError, match="ISSUE_CANDLE"):
+            classify("SCHEDULED_FAMILY_VOLUME_MISSING", "ohlcv", close_ns=close)
+    with pytest.raises(ValueError, match="ISSUE_CODE"):
+        classify("ARBITRARY_SECRET", "worker")
+
+
+def test_source_retry_budget(monkeypatch):
+    from scripts.ops import scheduled_learning_research_v1 as reader
+
+    clock = [1700000000000000000]
+    deadline = clock[0] + s.MIN
+
+    def now():
+        return reader.pd.Timestamp(clock[0], tz="UTC").isoformat()
+
+    monkeypatch.setattr(reader.scheduled, "now", now)
+    token = s.family._deadline.set(deadline)
+    active = s.family._active.set((None, None, None, lambda: False))
+    attempts = []
+
+    def transient(endpoint, params, limiter):
+        attempts.append(limiter.wait().remaining_seconds)
+        raise reader.public.okx.IngestionError("retry_exhausted:http_429")
+
+    try:
+        monkeypatch.setattr(reader.public, "read_page", transient)
+        for channel in reader.public.SERIES:
+            with pytest.raises(s.family.StudyIssue, match="RESEARCH_PAGE_UNAVAILABLE") as e:
+                reader._fresh_page(channel, "/history", {}, SimpleNamespace(wait=lambda: None))
+            assert e.value.detail["source"] == channel
+            assert s.pin(e.value.detail["request"])
+        assert attempts == [60] * 4
+        clock[0] = deadline
+        with pytest.raises(s.family.StudyIssue, match="RESEARCH_PAGE_DEADLINE"):
+            reader._fresh_page("index", "/history", {}, None)
+        assert len(attempts) == 4
+    finally:
+        s.family._active.reset(active)
+        s.family._deadline.reset(token)
