@@ -12,13 +12,13 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from src.experiments.double_play_comparison_lock_v1 import digest
 from src.ops.instrument_card_stream_v1 import plain
-from src.ops.bounded_peaktrade_system_composition_v1 import paper_switch_review_v1 as switch
 from src.ops.exit_policy_producer_binding_v1 import producers_v1 as exits
 from src.ops.full_core_live_path_composition_root_v1 import (
     current_productive_numeric_entry_admission_v1 as admission,
 )
 from trading.master_v2 import integrated_offline_trading_logic_replay_v1 as rp
 from trading.master_v2 import double_play_entry_exit_policy_v0 as ee
+from trading.master_v2.naked_mv2_dp_regime_v1 import NakedRegimeV1
 from trading.master_v2.canonical_volatility_estimate_typed_consumption_contract_v1 import (
     CanonicalVolatilityEstimateV1,
 )
@@ -337,30 +337,33 @@ def opening(i, row, case):
     return result
 
 
+def replay_extreme(regime: NakedRegimeV1, reference: float, mark: float) -> float:
+    """Historical mark-only extreme for the Step 31 and I37 comparisons."""
+    require(isfinite(reference) and reference > 0 and isfinite(mark) and mark > 0, "GEOMETRY")
+    return max(reference, mark) if regime is NakedRegimeV1.BULL else min(reference, mark)
+
+
 def mechanical(instrument, regime, reference, mark, distance):
     require(
         all(type(v) in (float, int) and isfinite(v) and v > 0 for v in (reference, mark, distance)),
         "GEOMETRY",
     )
-    regime = switch.NakedRegimeV1(regime)
-    ref = switch.apply_l8_running_reference_step_v1(
-        switch.RunningReferenceStepInputV1(
-            regime, mark, switch.RunningReferenceStateV1(instrument, reference)
-        )
-    ).state
-    cm = switch.apply_l9_counter_move_v1(
-        switch.CounterMoveInputV1(regime, mark, ref)
-    ).counter_move.cm_t
-    out = switch.apply_l10_bull_bear_switch_v1(
-        switch.BullBearSwitchInputV1(regime, cm, distance, mark, ref)
-    )
+    # Frozen Step 31 counterfactual only. Producers must never invoke decision
+    # layers. The original observation is checked by occupied() before varying D.
+    regime = NakedRegimeV1(regime)
+    bull = regime is NakedRegimeV1.BULL
+    anchor, price = float(reference), float(mark)
+    extreme = replay_extreme(regime, anchor, price)
+    counter = max(0.0, extreme - price if bull else price - extreme)
+    turn = counter >= float(distance)
+    opposite = NakedRegimeV1.BEAR if bull else NakedRegimeV1.BULL
     return dict(
-        extreme=ref.reference_price_r_t,
-        counter=cm,
+        extreme=extreme,
+        counter=counter,
         distance=distance,
-        switch=out.switch_condition_met,
-        after=out.regime_post.value,
-        persisted=out.persisted_r_t,
+        switch=turn,
+        after=(opposite if turn else regime).value,
+        persisted=price if turn else extreme,
     )
 
 

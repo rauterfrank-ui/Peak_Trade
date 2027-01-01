@@ -14,6 +14,50 @@ from tests.trading.master_v2.test_double_play_entry_exit_policy_v0 import _polic
 ee = study.ee
 
 
+@pytest.mark.parametrize("regime", ["bull", "bear"])
+@pytest.mark.parametrize("anchor", [0.0007, 100, 123456.78])
+def test_frozen_probe_matches_reference_layers_at_float_boundaries(regime, anchor):
+    from src.ops.bounded_peaktrade_system_composition_v1 import paper_switch_review_v1 as owner
+
+    state = owner.NakedRegimeV1(regime)
+    previous = owner.RunningReferenceStateV1("t", anchor)
+    for mark in (
+        anchor / 2,
+        math.nextafter(anchor, 0),
+        anchor,
+        math.nextafter(anchor, math.inf),
+        anchor * 2,
+    ):
+        ref = owner.apply_l8_running_reference_step_v1(
+            owner.RunningReferenceStepInputV1(state, mark, previous)
+        ).state
+        cm = owner.apply_l9_counter_move_v1(
+            owner.CounterMoveInputV1(state, mark, ref)
+        ).counter_move.cm_t
+        threshold = cm or math.ulp(anchor)
+        for distance in (
+            math.nextafter(threshold, 0),
+            threshold,
+            math.nextafter(threshold, math.inf),
+        ):
+            out = owner.apply_l10_bull_bear_switch_v1(
+                owner.BullBearSwitchInputV1(state, cm, distance, mark, ref)
+            )
+            assert study.mechanical("t", regime, anchor, mark, distance) == dict(
+                extreme=ref.reference_price_r_t,
+                counter=cm,
+                distance=distance,
+                switch=out.switch_condition_met,
+                after=out.regime_post.value,
+                persisted=out.persisted_r_t,
+            )
+
+
+def test_frozen_probe_rejects_unknown_regime():
+    with pytest.raises(ValueError):
+        study.mechanical("t", "unknown", 100, 99, 1)
+
+
 @pytest.mark.parametrize("regime,price,after", [("bull", 98.0, "bear"), ("bear", 102.0, "bull")])
 @pytest.mark.parametrize("toward,turn", [(0, True), (2, True), (math.inf, False)])
 def test_real_extreme_and_inclusive_switch(regime, price, after, toward, turn):

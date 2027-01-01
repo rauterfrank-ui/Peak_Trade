@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "6e2092b993c2936ad32280de98b5fee8a0e717ea8c10a2e51809dff3cb0e2d1c"
+      "sha256": "117451e19eaddb1567ee45d2e2a25862131c70a2f62b8e4ef3319c08eb948ba3"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -5149,7 +5149,7 @@
     {
       "path": "src/experiments/double_play_effect_risk_v1.py",
       "before_sha256": null,
-      "sha256": "6e039bf58c099e35b005739fd861f24b5efa42d4f19fe8444762abec9b76e8c4"
+      "sha256": "435f3bc9ec47a31190566498e10f1446cc6356488ec06b8bfdbe0a6e84c73168"
     },
     {
       "path": "src/experiments/double_play_ehlers_v1.py",
@@ -5349,7 +5349,7 @@
     {
       "path": "src/experiments/double_play_scope_probe_v1.py",
       "before_sha256": null,
-      "sha256": "4598af3b1d2089875ba9a504ed40a02142edbed5d0cb8e2ea4924b01f75afc7b"
+      "sha256": "a3c51483d996da949d3fa36a91d0d7e6f29d594889630a94f845f19554af4b7f"
     },
     {
       "path": "src/experiments/double_play_selection_evidence_v1.py",
@@ -11539,7 +11539,7 @@
     {
       "path": "tests/ops/test_double_play_scope_probe_v1.py",
       "before_sha256": null,
-      "sha256": "8073a7e1a3091eb99a917d0c6548c320eeb3c7f38b1936c71a2bbce306d1927c"
+      "sha256": "f7ce902224eb9fc8de07bcbd5612243b8bf875d6ed0d5eedf654452b28ef8bfe"
     },
     {
       "path": "tests/ops/test_double_play_selection_evidence_v1.py",
