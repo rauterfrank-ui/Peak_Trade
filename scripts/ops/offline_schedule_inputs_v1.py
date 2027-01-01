@@ -212,7 +212,7 @@ class Intake:
             return None, _pending("AWAITING_INPUTS", ["index"])
         index = s.read(packet, origin)
         check(
-            set(index)
+            set(index) - {"originals"}
             == {
                 "schema",
                 "authority",
@@ -227,6 +227,7 @@ class Intake:
                 "known_ns",
                 "until_ns",
             }
+            and ("originals" not in index or s.pin(index["originals"]))
             and index["schema"] == VERSION
             and index["authority"] == "NONE"
             and index["cycle"] == self.archive.cycle
