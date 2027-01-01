@@ -301,6 +301,7 @@ class CycleArchive:
     veto: Callable[[], bool]
 
     deadline_ns: int
+    confirm: Callable[[dict], str] | None = None
 
     def guard(self):
         check(s.stamp(self.deadline_ns) and time.time_ns() < self.deadline_ns, "COLD_DEADLINE")
@@ -383,14 +384,26 @@ class CycleArchive:
                         Path(tmp.name).unlink(missing_ok=True)
                 bundle.sync(local)
             check(_packet(path) == packet, "COLD_RECEIPT")
+            if self.confirm is not None:
+                self.guard()
+                check(
+                    self.confirm(packet) == packet["sha256"] and _packet(path) == packet,
+                    "COLD_CONFIRM",
+                )
+                self.guard()
             return packet
 
-    def reconcile(self, cycle, *, trusted, destination):
+    def reconcile(self, cycle, *, trusted, destination, detached=None):
         """One autonomous recovery check per externally pinned receipt. No key or receipt discovery on USB."""
         self.guard()
         check(s.pin(cycle) and s.pin(trusted), "COLD_ANCHOR")
         with _locked(self.catalogue):
-            packet = _packet(self.catalogue / (cycle + ".json"))
+            path = self.catalogue / (cycle + ".json")
+            if detached is None or os.path.lexists(path):
+                packet = _packet(path)
+                check(detached is None or packet == detached, "COLD_CONFLICT")
+            else:
+                packet = detached
         receipt = s.read(packet, trusted)
         check(
             receipt["cycle"] == cycle
