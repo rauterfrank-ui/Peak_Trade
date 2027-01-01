@@ -305,17 +305,41 @@ class Archive:
             self._bind(name, trusted, state, original=body, mandate=context)
             check(s.dg(files._file(path)) == trusted, "ESCROW_CONTENT")
 
-    def attest(self, key, digest):
+    def attest(self, key, digest, *, archive=None, programme=None):
         """Pre-existing qualification anchors or an independently supplied terminal receipt."""
         check(
             key.startswith(("fit/", "universe/", "bootstrap/", "release/", "qualification/"))
             or key == storage.VERSION + "/" + self.cycle + "/terminal",
             "ESCROW_OWNER_KEY",
         )
+        if archive is not None:
+            from scripts.ops import offline_schedule_cycle_archive_v1 as cold
+            from scripts.ops import offline_schedule_continuity_v1 as continuity
+
+            check(
+                type(archive) is cold.CycleArchive
+                and key.endswith("/terminal")
+                and type(programme) is continuity.Programme
+                and type(programme.keeper) is Journal
+                and programme.keeper._store is self
+                and programme.keeper.trusted == programme.trusted,
+                "COLD_PROGRAMME",
+            )
+            archive.guard()
         if key.startswith("qualification/") or key.endswith("/terminal"):
             self.original(digest)
         with self._lock(True) as state:
             self._bind(key, digest, state)
+        # Only after closing the independent custody lock. Retry the identical
+        # event on failure, never invent a second terminal or bypass the reader.
+        if archive is not None:
+            terminal = s.read(self.original(digest), digest)
+            if terminal["status"] == "DONE":
+                check(terminal["programme"] == programme.trusted, "COLD_PROGRAMME")
+                plan = s.read(self._load("commission/registered"), programme.trusted)
+                ticket = plan["days"][0]["proposal"]["body"]["study"]["storage"]
+                check(ticket["body"]["profile"]["cycle"] == self.cycle, "COLD_CYCLE")
+                return archive.close(ticket, keeper=programme.keeper, programme=programme)
 
     def _store(self, key, packet):
         """Internal immutable planning state. It cannot issue a qualification."""

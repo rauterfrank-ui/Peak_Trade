@@ -337,12 +337,18 @@ def check_programme(plan):
     return ticket
 
 
-def complete(ticket, *, keeper, trusted, programme=None):
+def complete(ticket, *, keeper, trusted, programme=None, archive=None):
     """Release only after independent, immutable terminal custody and a full cold read."""
     body = s.read(ticket, ticket["sha256"])
     address = VERSION + "/" + body["profile"]["cycle"] + "/terminal"
     check(s.pin(trusted) and keeper.lookup(address) == trusted, "STORAGE_TERMINAL")
-    record = s.read(keeper.original(trusted), trusted)
+    terminal = keeper.original(trusted)
+    record = s.read(terminal, trusted)
+    if archive is not None:
+        from scripts.ops import offline_schedule_cycle_archive_v1 as cold
+
+        check(type(archive) is cold.CycleArchive and record["status"] == "DONE", "COLD_TERMINAL")
+        archive.guard()
     check(
         record["ticket"] == ticket["sha256"]
         and record["authority"] == "NONE"
@@ -376,7 +382,8 @@ def complete(ticket, *, keeper, trusted, programme=None):
             )
             actual = [programme.readback(int(row["day"]))["sha256"] for row in body["days"]]
             check(receipts == actual, "STORAGE_EFFECT")
-        effect = s.read(keeper.original(record["next_effect"]), record["next_effect"])
+        held_effect = keeper.original(record["next_effect"])
+        effect = s.read(held_effect, record["next_effect"])
         check(
             effect["ticket"] == ticket["sha256"]
             and effect["programme"] == record["programme"]
@@ -416,4 +423,15 @@ def complete(ticket, *, keeper, trusted, programme=None):
             check(programme.series_close()["sha256"] == record["evidence"], "STORAGE_INCOMPLETE")
     else:
         check(record["status"] == "STOP" and record["abandoned"] is True, "STORAGE_TERMINAL")
-    return _access(ticket, terminal=lambda: keeper.lookup(address) == trusted, terminal_pin=trusted)
+    if archive is not None:
+        receipt = archive._before_release(
+            ticket, terminal, held_effect, already_closed=os.path.lexists(closed)
+        )
+
+    def final():
+        if archive is not None:
+            archive.guard()
+        return keeper.lookup(address) == trusted
+
+    state = _access(ticket, terminal=final, terminal_pin=trusted)
+    return state if archive is None else receipt
