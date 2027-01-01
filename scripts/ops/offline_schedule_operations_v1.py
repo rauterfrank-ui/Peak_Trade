@@ -215,6 +215,15 @@ class Operations:
         check(archive.lookup("commission/request") is None, "OPERATIONS_ALREADY_ADVANCED")
         return result, owner
 
+    def archive_event(self, connection):
+        """Post-12a only. An already registered programme or an independent recovery order."""
+        from scripts.ops import offline_schedule_archive_keys_v1 as escrow
+
+        duty.h.attribution._offline()
+        self._guard()
+        check(type(connection) is escrow.Connection, "OPERATIONS_ARCHIVE")
+        return connection.handle(self)
+
     def poll(self, *, targets=None, expected=None, history=None):
         """Return the native pending offer (including signable case) or a plan, never approval."""
         result, _ = self._event(targets, expected, history)
