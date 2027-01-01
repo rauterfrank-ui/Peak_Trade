@@ -197,6 +197,80 @@ def test_feature_after_target_time_rejected() -> None:
     assert result.rejected[0].reason == RejectionReason.FEATURE_AFTER_TARGET_TIME
 
 
+@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.parametrize(
+    "feature, expected",
+    [
+        ("2025-12-31T23:00:00-02:00", "FEATURE_AFTER_TARGET_TIME"),
+        ("2026-01-01T01:00:00+01:00", None),
+        ("2026-01-01T01:00:00.000000001+01:00", "FEATURE_AFTER_TARGET_TIME"),
+        ("2026-01-01T00:59:59.999999999+01:00", None),
+        ("2025-12-31T23:00:00", "INCONCLUSIVE_FIELD"),
+        ("2025-12-31T23:00:00.0000000001Z", "INCONCLUSIVE_FIELD"),
+        ("2025-12-31T23:00:00+01:60", "INCONCLUSIVE_FIELD"),
+        ("2025-02-29T00:00:00Z", "INCONCLUSIVE_FIELD"),
+    ],
+)
+def test_feature_time_compares_instants(inline: bool, feature: str, expected: str | None) -> None:
+    trade = _trade()
+    snapshot = _snapshot(feature_timestamp=feature)
+    if inline:
+        trade["entry_bar_reference_snapshot"] = snapshot
+    result = materialize_offline_linear_cost_diagnostic_rows_v0(
+        trade_ledger_rows=[trade], entry_bar_reference_snapshots=[] if inline else [snapshot]
+    )
+    if expected is None:
+        assert result.admissible_count == 1
+        assert result.rows[0]["decision_time"] == trade["entry_time"]
+    else:
+        assert not result.rows
+        assert result.rejected[0].reason.value == expected
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        ({"instrument_id": "unrelated"}, "MISSING_REFERENCE_SNAPSHOT"),
+        ({"bar_timestamp": "2026-01-01T01:00:00Z"}, "MISSING_REFERENCE_SNAPSHOT"),
+        ({"trade_id": "unrelated"}, "MISSING_REFERENCE_SNAPSHOT"),
+        ({"is_finalized": None}, "UNFINALIZED_BAR"),
+        ({"is_finalized": "false"}, "UNFINALIZED_BAR"),
+        ({"is_finalized": 1}, "UNFINALIZED_BAR"),
+        ({"feature_timestamp": None}, "INCONCLUSIVE_FIELD"),
+    ],
+)
+def test_inline_snapshot_must_match_trade(change: dict[str, object], expected: str) -> None:
+    trade = _trade()
+    trade["entry_bar_reference_snapshot"] = {**_snapshot(), **change}
+    result = materialize_offline_linear_cost_diagnostic_rows_v0(
+        trade_ledger_rows=[trade], entry_bar_reference_snapshots=[_snapshot()]
+    )
+    assert not result.rows
+    assert result.rejected[0].reason.value == expected
+
+
+def test_snapshot_join_detects_duplicate_instants() -> None:
+    alternate = _snapshot(bar_timestamp="2025-12-31T20:00:00-04:00")
+    result = materialize_offline_linear_cost_diagnostic_rows_v0(
+        trade_ledger_rows=[_trade()], entry_bar_reference_snapshots=[alternate]
+    )
+    assert result.admissible_count == 1
+    duplicate = materialize_offline_linear_cost_diagnostic_rows_v0(
+        trade_ledger_rows=[_trade()], entry_bar_reference_snapshots=[alternate, _snapshot()]
+    )
+    assert not duplicate.rows
+    assert duplicate.rejected[0].reason == RejectionReason.DUPLICATE_JOIN_CANDIDATE
+
+
+def test_unknown_entry_time_cannot_bind_by_matching_text() -> None:
+    result = materialize_offline_linear_cost_diagnostic_rows_v0(
+        trade_ledger_rows=[_trade(entry_time="INCONCLUSIVE")],
+        entry_bar_reference_snapshots=[_snapshot(bar_timestamp="INCONCLUSIVE")],
+    )
+    assert not result.rows
+    assert result.rejected[0].reason == RejectionReason.MISSING_ENTRY_TIME
+
+
 def test_unfinalized_bar_rejected() -> None:
     trade = _trade()
     snapshot = _snapshot(is_finalized=False)
