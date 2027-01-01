@@ -1,6 +1,8 @@
 """Shadow A only. Freeze a question after one observation and test it on a later one."""
 
+from contextvars import ContextVar
 from datetime import datetime, timezone
+import json
 import math
 import re
 
@@ -8,6 +10,9 @@ from src.experiments import scheduled_parallel_reviews_v1 as reviews
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.experiments.scheduled_core_learning_v1 import _require, _safe, _utc
 from src.experiments.scheduled_learning_continuation_v1 import _sample
+
+
+_protection_prefix = ContextVar("offline_shadow_protection_prefix", default=None)
 
 
 def _now():
@@ -77,9 +82,17 @@ def _previous(work, sample, kind, start):
     root = work.parents[2]
     name = f"core/{kind}-question.json"
     candidates = []
-    for path in root.glob(f"scheduled-*-s1/*/research/{name}"):
-        prior = path.parents[1]
-        case = prior.parent.relative_to(root).as_posix()
+    prefix = _protection_prefix.get() if kind == "safety" else None
+    if prefix is None:
+        paths = (path.parents[1] for path in root.glob(f"scheduled-*-s1/*/research/{name}"))
+    else:
+        paths = (
+            p
+            for p, proof in prefix.items()
+            if p.parent.parent.name.endswith("-s1") and proof["at_ns"] < start.value
+        )
+    for prior in paths:
+        case = prior.parent.relative_to(prior.parents[2]).as_posix()
         if case.split("/")[0].removesuffix("-s1") == sample["case"].split("/")[0].rsplit("-", 1)[0]:
             continue
         _require(re.fullmatch(r"scheduled-[0-9]+-s1/[0-9a-f]{64}", case), "FOLLOW_CASE")
@@ -229,6 +242,9 @@ def review(work, kind, run_created):
         start <= _utc(sample["decision_at"]) and _utc(sample["created_at"]) <= _utc(_now()),
         "FOLLOW_CLOCK",
     )
+    if kind == "safety":
+        run = json.loads(read_v1(_safe(work, "core/observation.json"))["binding"]["run"])
+        _require(len(run) == 8 and run[-1] == run_created, "PROTECTION_START")
     path = _safe(work, f"core/{kind}-effect.json")
     plan_path = _safe(work, f"core/{kind}-question.json")
     if path.exists():
@@ -276,13 +292,24 @@ def review(work, kind, run_created):
         next_plan = digest_v1(plan)
     else:
         _require(not plan_path.exists(), "FOLLOW_VALIDATION_PLAN")
-    return dict(result, follow_up=effect, receipt=digest_v1(row), next_question=next_plan)
+    answer = dict(result, follow_up=effect, receipt=digest_v1(row), next_question=next_plan)
+    if kind == "safety":
+        from src.learning import stunde_null_protection_review_v1 as protection
+
+        if protection.offline(work):
+            answer["protection_review"] = protection.advance(work, row)
+    return answer
 
 
 def pending(work, slot):
     """Probe only. An available marker never authorizes intake on its own."""
     for kind in ("safety", "market"):
         if _safe(work, f"core/{kind}-effect.json").exists():
+            if kind == "safety":
+                from src.learning import stunde_null_protection_review_v1 as protection
+
+                if protection.pending(work):
+                    return True
             if slot == 1 and not _safe(work, f"core/{kind}-question.json").exists():
                 return True
             continue

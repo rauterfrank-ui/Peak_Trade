@@ -229,6 +229,16 @@ def _owner(work, ref, scope, now, window):
         "REVIEW",
     )
     receipt, question = _receipt(work, sample, result, now, run[-1])
+    from src.learning import stunde_null_protection_review_v1 as protection
+
+    bound = {}
+    path = protection._file(work, "result")
+    if receipt and path.exists():
+        saved = feedback.read_v1(path)
+        if saved["available_ns"] <= now:
+            anchor = feedback.digest_v1(saved)
+            protection.readback(work, trusted=anchor)
+            bound["protection_review"] = anchor
     return dict(
         status=result["status"],
         classification=result["replay_correctness"],
@@ -236,6 +246,7 @@ def _owner(work, ref, scope, now, window):
         case=sample["case"],
         receipt=receipt,
         question=question,
+        **bound,
     )
 
 
@@ -390,7 +401,11 @@ def delivery(pair, *, pair_pin, root, pointer, pointer_pin, as_of_ns):
 
     b = read(pair, pair_pin)
     _require(
-        b["status"] == "REPLAY_COMPARED" and b["authority"] == "NONE" and stamp(as_of_ns), "PAIR"
+        b["status"] == "REPLAY_COMPARED"
+        and b["authority"] == "NONE"
+        and b["effect"] == b["receipt"]["effect"]
+        and stamp(as_of_ns),
+        "PAIR",
     )
     due = b["delivery_due_ns"]
     if pointer is None:
@@ -403,8 +418,24 @@ def delivery(pair, *, pair_pin, root, pointer, pointer_pin, as_of_ns):
             )
         )
     _require(returns.digest(pointer) == pointer_pin, "POINTER")
+    key, task = checked_task(root, pointer, b["receipt"], as_of_ns)
+    return sealed(
+        dict(
+            status="QUESTION_READ_BACK",
+            key=key,
+            pair=pair_pin,
+            task=task,
+            authority="NONE",
+            issued_in_time=None if due is None else task["issued_ns"] <= due,
+        )
+    )
+
+
+def checked_task(root, pointer, row, as_of_ns):
+    """Cold-read the original RISK task, shared by delivery and the offline reviewer."""
+    from scripts.ops import offline_learning_returns_v1 as returns
+
     history = returns.reopen(root, pointer)
-    row = b["receipt"]
     sample = row["sample"]
     key = returns.digest([history["cohort"], "RISK", sample["case"]])
     _require(
@@ -418,7 +449,7 @@ def delivery(pair, *, pair_pin, root, pointer, pointer_pin, as_of_ns):
         task["recipient"] == "PROTECTION_REVIEW"
         and task["route"] == "safety"
         and task["known_ns"] >= feedback._utc(sample["created_at"]).value
-        and task["action"] == "RECHECK_" + b["effect"]["current"]
+        and task["action"] == "RECHECK_" + row["effect"]["current"]
         and task["proof"]
         == returns.digest(dict(kind="shadow", effect=row, known_ns=task["known_ns"]))
         and task["training_allowed"]
@@ -427,16 +458,7 @@ def delivery(pair, *, pair_pin, root, pointer, pointer_pin, as_of_ns):
         is False,
         "PROOF",
     )
-    return sealed(
-        dict(
-            status="QUESTION_READ_BACK",
-            key=key,
-            pair=pair_pin,
-            task=task,
-            authority="NONE",
-            issued_in_time=None if due is None else task["issued_ns"] <= due,
-        )
-    )
+    return key, task
 
 
 def project(raw, report, *, report_pin):

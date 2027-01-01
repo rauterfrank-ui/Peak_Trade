@@ -642,6 +642,9 @@ def bind_safety_review(work, *, review, context, **proof):
         can_mutate_safety=False,
         authority="NONE",
     )
+    from src.learning import stunde_null_protection_review_v1 as protection
+
+    protection.retain_reference(work, proof["reference_snapshot"])
     path = _safe(work, "core/safety-review.json")
     publish_v1(path, row)
     _require(read_v1(path) == row, "SAFETY_READBACK")

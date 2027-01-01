@@ -168,6 +168,17 @@ def prepare(t, mp, *, third=False):
         )
 
     mp.setattr(memory.attribution, "admitted_sample", sample)
+    # The archive fixture has no guard stream. Never manufacture a safety label.
+    from src.experiments import scheduled_shadow_original_v1 as original
+
+    def missing_guard(work, evidence, item, run):
+        assert (work.parent / "outcome.json").read_text() == "synthetic original"
+        assert run == t.run and item["manifest_digest"]
+        audit = dict(session=work.parent.parent.name, events=[], authority="NONE")
+        s.publish_v1(work / "core/original-cycles.json", audit)
+        return dict(status="ORIGINAL_CYCLES_VERIFIED", digest=s.dg(audit))
+
+    mp.setattr(original, "audit", missing_guard)
 
     t.clock.now = t.start + 7200 + 15
     venue = research.research._venue

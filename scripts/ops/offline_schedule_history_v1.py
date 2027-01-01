@@ -672,6 +672,122 @@ class Day:
             sources.append((day, source, at))
         return direct.freeze(sources, previous, cut["at_ns"]) if sources else {}
 
+    def _protection_inputs(self, cut):
+        """Freeze only externally confirmed previous roles, never scan neighbouring copies."""
+        index = {}
+        for key, outcome, at in self._prior(cut, "outcomes"):
+            for role in ("1", "4"):
+                entry = outcome["roles"][role]
+                proof = entry.get("protection")
+                if proof and proof["status"] == "REVIEWED":
+                    case = entry["sample"]["case"]
+                    check(case not in index and proof["available_ns"] <= at, "PROTECTION_TIME")
+                    index[case] = dict(day=key, at_ns=at, pin=proof["pin"], task=proof["task"])
+        return index
+
+    def _protection_index(self, cut):
+        index = self._protection_inputs(cut)
+        check(index == cut.get("protection", {}), "PROTECTION_PREFIX")
+        return {
+            _case(_store(self.earlier[row["day"]]), case) / "research": row
+            for case, row in index.items()
+        }
+
+    def protect(self, run, root, packet, case):
+        """Use the verified admission under its lease. Do not start a market study."""
+        from scripts.ops import scheduled_learning_research_v1 as worker
+        from scripts.ops.admit_scheduled_learning_v1 import shadow, _research_paths
+        from src.experiments import scheduled_shadow_original_v1 as original
+        from src.learning import stunde_null_protection_review_v1 as protection
+
+        self.guard()
+        cut = self._cut()
+        b = packet["binding"]
+        work = core._safe(root, "research")
+        check(
+            _research_paths()[1] == self.store
+            and root == self.store / b["session"] / b["review_key"]
+            and b["run"] == cut["run"] == run.identity()
+            and b["slot"] in (1, 4)
+            and b["session"] == run.session(b["slot"])
+            and protection.offline(work)
+            and case.surface == b["surface"] == "SHADOW"
+            and case.source[2] == root / "outcome.json",
+            "PROTECTION_ORIGIN",
+        )
+        clock = worker.scheduled.inspect_code_provenance_v1(worker.scheduled.ROOT)
+        check(
+            clock.git_sha == run.sha and clock.working_tree_status == "CLEAN", "PROTECTION_REVISION"
+        )
+        receipt = worker._read_shadow_outcome_receipt(attribution._file(root, "outcome.json"))
+        records, bundle, fixture = shadow._original_records(
+            case.source[0], receipt["shadow_decision"]
+        )
+        check(not fixture, "PROTECTION_FIXTURE")
+        observed = core.shadow_observation(b, records, bundle, receipt)
+        self.guard()
+        experiment = worker._experiment_identity_code(work, run, packet, clock)
+        core.record_core_observation(
+            work, packet, case, experiment, *observed, now=worker.scheduled.now
+        )
+        source = original.audit(work, case.source[0], b["measurement"], run)
+        check(source["status"] == "ORIGINAL_CYCLES_VERIFIED", "PROTECTION_CYCLES")
+        self.guard()
+        with protection.bound(self._protection_index(cut)):
+            review = protection.shadow.review(work, "safety", run.created)
+        self.guard()
+        summary = dict(
+            case=b["session"] + "/" + b["review_key"], cycles=source["digest"], authority="NONE"
+        )
+        if review["status"] == "NO_INDEPENDENT_REVIEW":
+            summary.update(status="NO_INDEPENDENT_REVIEW")
+        else:
+            result = review["protection_review"]
+            summary.update(
+                status="REVIEWED",
+                pin=dg(result),
+                available_ns=result["available_ns"],
+                task=result["ticket"],
+                answers=result["answers"],
+            )
+        self._save("protection-" + str(b["slot"]), summary)
+
+    def _protection_receipt(self, cut, store, sample):
+        from src.learning import stunde_null_protection_review_v1 as protection
+
+        slot = sample["scope"]["slot"]
+        key = self.key + "/protection-" + str(slot)
+        stored = self.owner._get(key)
+        path = _case(store, sample["case"])
+        binding = _file(path, "admitted.json")["binding"]
+        if stored is None:
+            check("manifest_digest" not in binding["measurement"], "PROTECTION_LOST")
+            return dict(status="NO_ORIGINAL_MANIFEST", authority="NONE")
+        work = path / "research"
+        check(
+            stored["case"] == sample["case"]
+            and stored["authority"] == "NONE"
+            and stored["cycles"] == dg(_file(work, "core/original-cycles.json")),
+            "PROTECTION_CASE",
+        )
+        if stored["status"] == "NO_INDEPENDENT_REVIEW":
+            check(not core._safe(work, "core/safety-review.json").exists(), "PROTECTION_ORPHAN")
+        else:
+            with protection.bound(self._protection_index(cut)):
+                result = protection.readback(work, trusted=stored["pin"])
+            check(
+                stored["status"] == "REVIEWED"
+                and result["source"]["decision"] == sample["decision"]
+                and result["source"]["learning"] == sample["learning_digest"]
+                and stored["task"] == result["ticket"]
+                and stored["answers"] == result["answers"]
+                and stored["available_ns"]
+                == result["available_ns"]
+                <= self._load(self.key, "protection-" + str(slot))["at_ns"],
+                "PROTECTION_ANSWER",
+            )
+        return stored
+
     def before(self, store, run, case, *, starting):
         check(
             store == self.store
@@ -726,6 +842,7 @@ class Day:
             check(cut["origin"] == order["origin"], "PLAN_ORIGIN")
         # A missing key marks a historic forecast. Preserve its exact readback.
         cut["holdout"] = binding
+        cut["protection"] = self._protection_inputs(cut)
         optimization = self._optimization(cut)
         if optimization:
             cut["optimization"] = optimization
@@ -776,6 +893,14 @@ class Day:
                 old.get("holdouts") == (_holdouts(order, old["roles"]) if order else None),
                 "HOLDOUT",
             )
+            for role in ("1", "4"):
+                entry = old["roles"][role]
+                if "protection" in entry:
+                    check(
+                        self._protection_receipt(cut, store, entry["sample"])
+                        == entry["protection"],
+                        "PROTECTION_RETRY",
+                    )
             return old
         available = self._load(self.key, "forecast")["at_ns"]
         history = self._samples(cut)
@@ -822,6 +947,8 @@ class Day:
                 evaluation=evaluation,
                 model_after=follow._fit([*rows, sample]),
             )
+            if slot in (1, 4):
+                roles[role]["protection"] = self._protection_receipt(cut, store, sample)
             if role in cut.get("optimization", {}):
                 roles[role]["optimization"] = direct.evaluate(
                     cut["optimization"][role], sample, available
@@ -1165,6 +1292,10 @@ class Day:
                     effect["optimization"] = actual
                 else:
                     check("optimization" not in entry, "OPT_UNPLANNED")
+                if "protection" in entry:
+                    checked = reader_day._protection_receipt(plan, store, sample)
+                    check(checked == entry["protection"], "PROTECTION_REPLAY")
+                    effect["protection"] = checked
                 log.append(effect)
             verified[day] = (dict(at_ns=confirmed, digest=dg(outcome)), outcome["roles"])
         report = {}
