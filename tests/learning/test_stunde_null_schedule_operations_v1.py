@@ -103,12 +103,13 @@ def configure(t):
     provider = ops.evidence.providers
     grant = t.archive.progress.grant["body"]
     fields = grant["calendar"]["body"]
-    draft = provider.prebind(
-        schedule=t.source["calendar"],
-        eligible={k: v["eligible"] for k, v in t.source["candidates"].items()},
-        **{k: v for k, v in fields.items() if k not in ("days", "schema", "authority")},
+    request = dict(
+        calendar=t.source["calendar"],
+        candidates=t.source["candidates"],
+        terms={k: v for k, v in fields.items() if k not in ("days", "schema", "authority")},
     )
-    assert draft == grant["calendar"]
+    pending = ops.Operations(lambda: t.veto).poll(calendar_request=request)
+    assert pending["body"]["calendar"] == grant["calendar"]
     t.source["capacity"] = provider.measure(
         archive=t.archive,
         roster=provider.candidates(t.source["candidates"]),
@@ -184,6 +185,166 @@ def run(separate, registered):
         lambda cycle, generation: t.pin,
     )
     return t
+
+
+@pytest.fixture
+def calendar_request(monkeypatch):
+    now = duty.now()
+    monkeypatch.setattr(duty, "now", lambda: now)
+    clock = dict(
+        generation=1,
+        revision="a" * 40,
+        known_ns=now,
+        until_ns=now + 10 * s.DAY,
+        timeout_ns=5 * duty.NS,
+        budget=["/", 1, 2],
+    )
+    native = "BTC-USDT-SWAP"
+    contract = dict(
+        native=native,
+        instrument=duty.ready.products.slot(native).instrument_id,
+        option={},
+        funding=None,
+    )
+    original = measurements.confirmation(s.dg("cycle"), clock, now, [native])
+    fields = original["body"]
+    iso = ops.evidence.q.ctx._iso
+    schedule = dict(lead_ns=s.MIN, advance_ns=s.MIN, openings=[])
+    candidates = {}
+    for d in fields["days"]:
+        key = str(d["open_ns"])
+        schedule["openings"].append(
+            dict(
+                open_ns=d["open_ns"],
+                slot=d["slot"],
+                constraints={},
+                window=dict(
+                    first_close=iso(d["first_close_ns"]),
+                    second_close=iso(d["second_close_ns"]),
+                    search_at=iso(d["search_ns"]),
+                ),
+                draft=dict(
+                    journal=dict(lead_ns=d["journal_lead_ns"]),
+                    windows={
+                        key: dict(
+                            start=iso(d["observation_start_ns"]), end=iso(d["observation_end_ns"])
+                        )
+                    },
+                ),
+            )
+        )
+        candidates[key] = dict(eligible=[native], contracts=[dict(contract)])
+    terms = {k: v for k, v in fields.items() if k not in ("days", "schema", "authority")}
+    return dict(calendar=schedule, candidates=candidates, terms=terms), original
+
+
+def test_pre_issuance_calendar_is_review_only(calendar_request):
+    request, original = calendar_request
+    untouched = deepcopy(request)
+    op = ops.Operations(lambda: False)
+    first = op.poll(calendar_request=request)
+    assert first == op.poll(calendar_request=deepcopy(request))
+    assert request == untouched
+    assert first["body"] == dict(
+        schema=ops.VERSION,
+        status="AWAITING_INDEPENDENT_CALENDAR",
+        authority="NONE",
+        source=s.dg(request),
+        calendar=original,
+    )
+    assert op.poll()["body"]["status"] == "AWAITING_CUSTODY"
+    with pytest.raises(ValueError, match="OPERATIONS_HANDOVER"):
+        op.receive(first, trusted=first["sha256"], targets={}, expected={})
+    with pytest.raises(ValueError, match="CONTROL_CALENDAR"):
+        ops.admission.confirm(dict(calendar=first["body"]["calendar"]), None)
+    request["terms"]["volumes"]["1"] += 1
+    assert first["body"]["calendar"]["body"]["volumes"] == untouched["terms"]["volumes"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["missing", "extra", "duplicated", "contract", "revision", "self_pin", "missing_window"],
+)
+def test_calendar_incomplete_or_self_approved_rejected(calendar_request, fault):
+    request, _ = calendar_request
+    days = request["candidates"]
+    key = next(iter(days))
+    if fault == "missing":
+        days.pop(key)
+    elif fault == "extra":
+        days["0"] = days[key]
+    elif fault == "duplicated":
+        days[key]["eligible"] *= 2
+    elif fault == "contract":
+        days[key]["contracts"][0]["instrument"] = "unrelated"
+    elif fault == "revision":
+        request["terms"]["revision"] = "bad"
+    elif fault == "missing_window":
+        request["calendar"]["openings"][0]["draft"]["windows"].clear()
+    else:
+        request["terms"]["calendar_pin"] = s.dg("self")
+    with pytest.raises(ValueError, match="CALENDAR|SUPPLIER"):
+        ops.Operations(lambda: False).poll(calendar_request=request)
+
+
+def test_read_calendar_review_requires_original_source_and_unmodified_offer(calendar_request):
+    request, original = calendar_request
+    source_pin = s.dg(request)
+    offer = ops.Operations(lambda: False).poll(calendar_request=request)
+    reader = ops.Operations(lambda: False)
+    reviewed = reader.read_calendar_review(offer, request=deepcopy(request), source_pin=source_pin)
+    assert reviewed["calendar"] == original
+    assert reviewed["status"] == "AWAITING_INDEPENDENT_CALENDAR"
+    assert reader.poll()["body"]["status"] == "AWAITING_CUSTODY"
+    # Same roster, different contract details. The calendar itself does not bind options.
+    changed = deepcopy(request)
+    day = next(iter(changed["candidates"].values()))
+    day["contracts"][0]["option"] = {"other": True}
+    other = reader.poll(calendar_request=changed)
+    assert other["body"]["calendar"] == original and other != offer
+    with pytest.raises(ValueError, match="OPERATIONS_CALENDAR_SOURCE"):
+        reader.read_calendar_review(other, request=changed, source_pin=source_pin)
+    with pytest.raises(ValueError, match="SEAL"):
+        reader.read_calendar_review(other, request=request, source_pin=source_pin)
+    altered = s.sealed(dict(offer["body"], status="PLAN_ONLY"))
+    with pytest.raises(ValueError, match="SEAL"):
+        reader.read_calendar_review(altered, request=request, source_pin=source_pin)
+    with pytest.raises(ValueError, match="OPERATIONS_CALENDAR_SOURCE"):
+        reader.read_calendar_review(offer, request=request, source_pin=original["sha256"])
+
+
+def test_changed_calendar_source_not_delivered(calendar_request):
+    request, _ = calendar_request
+    checks = []
+
+    def veto():
+        checks.append(True)
+        if len(checks) == 2:
+            request["terms"]["generation"] += 1
+        return False
+
+    with pytest.raises(ValueError, match="OPERATIONS_CALENDAR_CHANGED"):
+        ops.Operations(veto).poll(calendar_request=request)
+
+
+def test_calendar_guard_and_timing(calendar_request, monkeypatch):
+    request, _ = calendar_request
+    op = ops.Operations(lambda: False)
+    with pytest.raises(ValueError, match="OPERATIONS_CALENDAR_REQUEST"):
+        op.poll(calendar_request=request, targets={})
+    with pytest.raises(ValueError, match="OPERATIONS_CALENDAR_REQUEST"):
+        replace(op, custody=ops.Custody({}, "unused")).poll(calendar_request=request)
+    for stops in ([True], [False, True]):
+        with pytest.raises(ValueError, match="OPERATIONS_VETO"):
+            replace(op, veto=iter(stops).__next__).poll(calendar_request=request)
+    times = request["terms"]
+    deadline = times["start_ns"] - times["limits"]["start_reserve_ns"]
+    for now in (times["known_ns"] - 1, deadline):
+        monkeypatch.setattr(duty, "now", lambda: now)
+        with pytest.raises(ValueError, match="OPERATIONS_CALENDAR_TIME"):
+            op.poll(calendar_request=request)
+    monkeypatch.setattr(duty, "now", lambda: deadline - 1)
+    assert op.poll(calendar_request=request)["body"]["authority"] == "NONE"
 
 
 def test_no_self_assignment_or_start():
