@@ -234,6 +234,16 @@ def audit_funding(row, bars, policy, obs, calendar):
         "FUNDING_SOURCE",
     )
     events = calendar["events"]
+    status = evidence.funding_status(calendar)
+    if status not in (None, "MATCHED"):
+        _check(
+            trace["status"] == status
+            and trace["events"] == []
+            and "funding" not in obs["cost_stress"]
+            and "funding_sensitivity" not in obs["metrics"],
+            "FUNDING_CALENDAR",
+        )
+        return [0.0] * len(bars)
     _check(
         len(events) == 1 + len(trace["events"])
         and events[0]["at_ns"] == bars.index[0].value - minute,

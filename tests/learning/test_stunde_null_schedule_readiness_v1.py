@@ -238,6 +238,12 @@ def test_cold(registered, monkeypatch, tmp_path):
     row, work, vault, history, worker = cold()
     assert row["status"] == "MEASURED" and work == t.work
     hand = work / "stunde-null-handoff"
+    assert row["measurement"] == s.dg(subject.read(hand, "measurement.json"))
+    with (
+        _substitute(hand / "measurement.json", difference=True),
+        pytest.raises(ValueError, match="COLD_LINEAGE"),
+    ):
+        cold()
     jobs = worker.receiver / f"receiver/s4-roles/{row['run']}"
     # This fixture starts at registration. Supply only that earlier boundary.
     # The public reader must reject every loss before attempting study replay.

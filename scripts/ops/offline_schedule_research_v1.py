@@ -436,7 +436,17 @@ class _Judge:
         reason = decision["next_question"]
         funding = replay["funding"][facts["experiment"]]
         if funding != "MEASURED":
-            _check(funding in ("NO_EVENT", "NO_EXPOSURE", "UNCONFIRMED"), "FUNDING_STATUS")
+            _check(
+                funding
+                in (
+                    "NO_EVENT",
+                    "NO_EXPOSURE",
+                    "UNCONFIRMED",
+                    "CALENDAR_UNVERIFIED",
+                    "CALENDAR_MISMATCH",
+                ),
+                "FUNDING_STATUS",
+            )
             reason = "FUNDING_" + funding
         elif decision["status"] == s.master.candidate.decisions.AWAITING:
             limit = context._at(self.terms["first_close"]) - s.MIN

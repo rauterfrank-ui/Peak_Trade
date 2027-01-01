@@ -29,7 +29,17 @@ check, read, now, NS = ready.check, ready.read, watch._now, ready.NS
 signals = supply.signals
 _identity = supply.custody._identity
 _VERSION = "s4.schedule.continuity.v1"
+_CLOSURE = "VERIFIED_DEFERRED_DAYS_V1"
+_DEFERRED = ("HOLD_RESEARCH", "RESEARCH_UNMEASURABLE", "RESEARCH_INVALID")
 _ROLES = ("supervisor", "author", "witness", "reader")
+
+
+def _is_deferred(plan, end):
+    return bool(
+        plan.get("closure") == _CLOSURE
+        and end
+        and (end["status"] in _DEFERRED or (end["status"] == "EXPIRED" and "obstruction" in end))
+    )
 
 
 def _conditional(p):
@@ -109,6 +119,7 @@ def propose(office, vault, entries, *, revision, operator):
     return s.sealed(
         dict(
             schema=_VERSION,
+            closure=_CLOSURE,
             revision=revision,
             operator=operator,
             office=_identity(office),
@@ -205,7 +216,10 @@ def review(packet, *, trusted, keeper):
     h.attribution._offline()
     plan = s.read(packet, trusted)
     check(
-        plan["schema"] == _VERSION and plan["authority"] == "NONE" and len(plan["days"]) >= 2,
+        plan["schema"] == _VERSION
+        and plan.get("closure") == _CLOSURE
+        and plan["authority"] == "NONE"
+        and len(plan["days"]) >= 2,
         "DUTY_BINDING",
     )
     office, vault = (Path(plan[k][0]) for k in ("office", "vault"))
@@ -230,6 +244,7 @@ def _retain(keeper, entry, pin, guard):
 def _reopen(plan, entry, keeper, *, full=False):
     pin = qualification.verify(plan, entry, keeper, full=full)
     check(keeper.lookup("qualified/" + entry["preview"]["sha256"]) == pin, "DUTY_QUALIFICATION")
+    return pin
 
 
 def register(packet, *, trusted, revision, approval, veto, keeper):
@@ -326,6 +341,7 @@ class Programme:
             and self.keeper.lookup("programme") == self.trusted
             and s.dg(plan) == self.trusted
             and plan["schema"] == _VERSION
+            and plan.get("closure") in (None, _CLOSURE)
             and plan["authority"] == "NONE"
             and _identity(self.office) == plan["office"]
             and _identity(self.vault) == plan["vault"]
@@ -584,6 +600,89 @@ class Programme:
             ),
         )
 
+    def _final(self, entry, end):
+        preview = entry["preview"]
+        p = preview["body"]
+        root = Path(p["root"])
+        key = str(p["open_ns"])
+        check(
+            self._get(key + "/manifest") == end["manifest"]
+            and self._get(key + "/claim") == preview["sha256"],
+            "DUTY_ORIGINAL",
+        )
+        manifest, supervisor = ready._open(
+            root, preview, preview["sha256"], end["manifest"], self.veto
+        )
+        _, worker, history, _ = supervisor._bind(
+            manifest["series"], manifest["series"]["sha256"], manifest["copy"]
+        )
+        final = history.load(full=True, repair=False)
+        row = final["days"][0]
+        request = None
+        if row["status"] == "HOLD_RESEARCH":
+            request = watch._verify_files(worker, supervisor.windows.handoff.read_pin, row)
+        if "obstruction" in end or "obstruction" in row:
+            check(
+                all(
+                    row[k] == end[k]
+                    for k in ("reason", "obstruction", "known_ns", "deadline_ns", "source")
+                ),
+                "DUTY_OBSTRUCTION",
+            )
+            watch._verify_files(worker, supervisor.windows.handoff.read_pin, row)
+            saved = self._get(key + "/obstruction")
+            check(saved and saved["pin"] == end["obstruction"], "DUTY_MEMORY")
+        check(
+            s.dg(final) == end["report"]
+            and len(final["days"]) == 1
+            and final["status"] == "SERIES_ENDED"
+            and final["authority"] == "NONE"
+            and row["open_ns"] == p["open_ns"]
+            and row["due_ns"] == p["due_ns"]
+            and row["status"] == end["status"]
+            and row.get("reason") == end.get("reason"),
+            "DUTY_FINAL",
+        )
+        return row, request
+
+    def _deferred(self, entry, plan, end):
+        """Only proven research stops can replace the missing predecessor in the day ledger."""
+        p = entry["preview"]["body"]
+        key = str(p["open_ns"])
+
+        def guard():
+            _guard(plan, self.veto, p)
+
+        guard()
+        _reopen(plan, entry, self.keeper, full=True)
+        check(
+            _is_deferred(plan, end) and "report" in end and self._get(key + "/readback") is None,
+            "DUTY_DEFERRED",
+        )
+        row, request = self._final(entry, end)
+        learning = history.Day(self, plan, p, guard).deferred(row, request)
+        packet = s.sealed(
+            dict(
+                status=row["status"],
+                reason=row["reason"],
+                programme=self.trusted,
+                open_ns=p["open_ns"],
+                preview=entry["preview"]["sha256"],
+                manifest=end["manifest"],
+                report=end["report"],
+                end=s.dg(end),
+                learning=learning,
+                authority="NONE",
+            )
+        )
+        guard()
+        check(
+            self._get(key + "/end") == end
+            and self._get(key + "/deferred") in (None, packet["sha256"]),
+            "DUTY_DEFERRED_CHANGED",
+        )
+        return packet
+
     def _one(self, plan, entry, role, approval, sign):
         preview = entry["preview"]
         p = preview["body"]
@@ -603,35 +702,15 @@ class Programme:
 
         end = self._get(key + "/end")
         if end is not None:
-            if "report" in end:
-                check(
-                    self._get(key + "/manifest") == end["manifest"]
-                    and self._get(key + "/claim") == preview["sha256"],
-                    "DUTY_ORIGINAL",
-                )
-                manifest, supervisor = ready._open(
-                    root, preview, preview["sha256"], end["manifest"], self.veto
-                )
-                _, worker, history, _ = supervisor._bind(
-                    manifest["series"], manifest["series"]["sha256"], manifest["copy"]
-                )
-                final = history.load(full=True, repair=False)
-                if "obstruction" in end or "obstruction" in final["days"][0]:
-                    row = final["days"][0]
-                    check(
-                        all(
-                            row[k] == end[k]
-                            for k in ("reason", "obstruction", "known_ns", "deadline_ns", "source")
-                        ),
-                        "DUTY_OBSTRUCTION",
+            if _is_deferred(plan, end):
+                packet = self._deferred(entry, plan, end)
+                if role == "reader" and self._get(key + "/deferred") is None:
+                    self._put(
+                        key + "/deferred", packet["sha256"], lambda: _guard(plan, self.veto, p)
                     )
-                    watch._verify_files(worker, supervisor.windows.handoff.read_pin, row)
-                    saved = self._get(key + "/obstruction")
-                    check(saved and saved["pin"] == end["obstruction"], "DUTY_MEMORY")
-                check(
-                    s.dg(final) == end["report"] and final["days"][0]["status"] == end["status"],
-                    "DUTY_FINAL",
-                )
+                return end
+            if "report" in end:
+                self._final(entry, end)
             if role == "reader" and end["status"] == "MEASURED":
                 packet = self.readback(p["open_ns"])
                 proof = s.read(packet, packet["sha256"])
@@ -919,22 +998,172 @@ class Programme:
                     "DUTY_WAKE",
                 )
 
+    def day_close(self, opening):
+        """Read a final disposition. Missing, unresolved and active cases stay blocked."""
+        plan = self._plan()
+        [entry] = [e for e in plan["days"] if e["preview"]["body"]["open_ns"] == opening]
+        end = self._get(f"{opening}/end")
+        if _is_deferred(plan, end):
+            return self._deferred(entry, plan, end)
+        return self.readback(opening)
+
     def readback(self, opening):
-        """The second and subsequent v3 receipts include the actual shared originals."""
+        """A missing predecessor comparison never becomes a positive overlap."""
         plan = self._plan()
         packet = self._single_readback(opening, plan)
         first = plan["days"][0]
         if not _original_contract(first) or first["preview"]["body"]["open_ns"] == opening:
             return packet
-        evidence = self._originals(opening - s.DAY, plan, packet)
+        previous = opening - s.DAY
+        end = self._get(f"{previous}/end")
+        if _is_deferred(plan, end):
+            [entry] = [e for e in plan["days"] if e["preview"]["body"]["open_ns"] == previous]
+            parent = self._deferred(entry, plan, end)
+            body = s.read(packet, packet["sha256"])
+            origin = self._get("learning-origin")
+            check(
+                origin
+                and origin["scope"]["revision"] == plan["revision"]
+                and body["learning"]["origin"]
+                == s.dg(origin)
+                == parent["body"]["learning"]["origin"]
+                and all(body["day"][k] == origin["scope"][k] for k in ("native", "instrument"))
+                and body["day"]["status"] == "MEASURED"
+                and body["day"]["open_ns"] == opening
+                and self._plan() == plan,
+                "DUTY_PAIR",
+            )
+            gap = dict(
+                status="NOT_COMPARABLE",
+                previous=previous,
+                current=opening,
+                reason=end["reason"],
+                status_before=end["status"],
+                parent=parent["sha256"],
+                authority="NONE",
+            )
+            return s.sealed(dict(body, pair_gap=gap))
+        evidence = self._originals(previous, plan, packet)
         return s.sealed(dict(s.read(packet, packet["sha256"]), originals=evidence))
+
+    def series_close(self):
+        """Reconcile every commissioned day with its independently retained reader receipt."""
+        plan = self._plan()
+        check(plan.get("closure") == _CLOSURE, "DUTY_CLOSURE")
+        days = []
+        pairs = []
+        prior = None
+        for entry in plan["days"]:
+            p = entry["preview"]["body"]
+            opening = p["open_ns"]
+            key = str(opening)
+            packet = self.day_close(opening)
+            proof = s.read(packet, packet["sha256"])
+            end = self._get(key + "/end")
+            measured = end["status"] == "MEASURED"
+            check(
+                proof["authority"] == "NONE"
+                and proof["preview"] == entry["preview"]["sha256"]
+                and proof["report"] == end["report"]
+                and proof["manifest"] == end["manifest"],
+                "DUTY_CLOSURE",
+            )
+            if measured:
+                check(
+                    proof["status"] == "READBACK_ONLY"
+                    and proof["day"]["open_ns"] == opening
+                    and proof["day"]["status"] == "MEASURED"
+                    and self._get(key + "/deferred") is None
+                    and self._get(key + "/readback")
+                    == dict(
+                        status="READBACK_ONLY",
+                        report=end["report"],
+                        readback=packet["sha256"],
+                        wake_ns=None,
+                    ),
+                    "DUTY_READBACK",
+                )
+            else:
+                check(
+                    _is_deferred(plan, end)
+                    and proof["status"] == end["status"]
+                    and proof["open_ns"] == opening
+                    and self._get(key + "/deferred") == packet["sha256"],
+                    "DUTY_DEFERRED",
+                )
+            comparison = {}
+            if measured:
+                comparison["edge"] = proof["edge"]
+                if prior is not None:
+                    comparison["replication"] = qualification.replicate(prior, proof)
+            prior = proof if measured else None
+            if days and _original_contract(entry):
+                left = days[-1]
+                pair = dict(previous=left["open_ns"], current=opening)
+                if measured and left["status"] == "MEASURED":
+                    originals = proof["originals"]
+                    result = s.read(originals, originals["sha256"])
+                    check(
+                        result["minutes"] == 720
+                        and result["programme"] == self.trusted
+                        and result["replication"] == comparison["replication"]
+                        and result["authority"] == "NONE"
+                        and result["status"] == "READBACK_ONLY"
+                        and "pair_gap" not in proof,
+                        "DUTY_PAIR",
+                    )
+                    pair.update(
+                        status="VERIFIED", minutes=result["minutes"], originals=originals["sha256"]
+                    )
+                else:
+                    check(
+                        "originals" not in proof
+                        and (not measured or proof["pair_gap"]["parent"] == left["receipt"]),
+                        "DUTY_PAIR",
+                    )
+                    pair.update(
+                        status="NOT_COMPARABLE",
+                        missing=[
+                            d
+                            for d, valid in (
+                                (left["open_ns"], left["status"] == "MEASURED"),
+                                (opening, measured),
+                            )
+                            if not valid
+                        ],
+                    )
+                pairs.append(pair)
+            days.append(
+                dict(
+                    open_ns=opening,
+                    status=end["status"],
+                    reason=end.get("reason"),
+                    report=end["report"],
+                    receipt=packet["sha256"],
+                    **comparison,
+                )
+            )
+        check(self._plan() == plan, "DUTY_CHANGED")
+        return s.sealed(
+            dict(
+                policy=_CLOSURE,
+                programme=self.trusted,
+                authority="NONE",
+                status="MEASURED_SERIES"
+                if all(d["status"] == "MEASURED" for d in days)
+                else "INCOMPLETE",
+                days=days,
+                pairs=pairs,
+                learning_effect_confirmed=False,
+            )
+        )
 
     def _single_readback(self, opening, plan):
         """Consume the three retained originals only. Never infer a measured day."""
         [entry] = [e for e in plan["days"] if e["preview"]["body"]["open_ns"] == opening]
         p = entry["preview"]["body"]
         _guard(plan, self.veto, p)
-        _reopen(plan, entry, self.keeper, full=True)
+        qualification_pin = _reopen(plan, entry, self.keeper, full=True)
         key = str(opening)
         end = self._get(key + "/end")
         pin = self._get(key + "/manifest")
@@ -967,17 +1196,14 @@ class Programme:
             veto=stop,
         )
 
+        body = s.read(packet, packet["sha256"])
+        edge = qualification.assess(
+            entry, self.keeper.original(qualification_pin), qualification_pin, body["day"], learning
+        )
         if _original_contract(entry):
-            body = s.read(packet, packet["sha256"])
-            check(
-                learning["run_id"] == body["day"]["run"]
-                and learning["comparison"]["slot"] == body["day"]["slot"]
-                and learning["authority"] == "NONE"
-                and learning["forward"]["campaign"],
-                "DUTY_LEARNING",
-            )
-            return s.sealed(dict(body, learning=learning))
-        return packet
+            check(learning["forward"]["campaign"], "DUTY_LEARNING")
+            return s.sealed(dict(body, learning=learning, edge=edge))
+        return s.sealed(dict(body, edge=edge))
 
     def originals(self, opening):
         """Cold cross-check of one measured A/B pair against the next complete 08c grid."""
@@ -1040,6 +1266,7 @@ class Programme:
                 programme=self.trusted,
                 origin=s.dg(origin),
                 days=[packet["sha256"] for packet in packets],
+                replication=qualification.replicate(left, right),
                 **evidence,
             )
         )

@@ -1,5 +1,6 @@
 """One bounded research chain per reverified scheduled observation, never live apply."""
 
+from base64 import b64encode
 from contextlib import nullcontext
 from dataclasses import replace
 from hashlib import sha256
@@ -113,6 +114,76 @@ def _fresh_page(role, endpoint, params, limiter):
     return page
 
 
+def _check_funding_page(path, pages, params, raw):
+    """Only the bound offline copy retains rejected responses, outside its admitted market."""
+    from src.experiments import scheduled_research_family_v1 as family
+
+    active = family._active.get()
+    if active is None or active[0] is None:
+        return
+    work, design, pin, stop = active
+    doc = family.strict_json_v1(raw)
+    if doc["code"] != "0" or not family.funding_fault(doc["data"], params["instId"]):
+        return
+    require(work == path.parent and stop() is False, "RESEARCH_SOURCE_STOP")
+    prefix = "settlement_" if params["limit"] == "1" else "funding_"
+    records = []
+    for name in sorted(n for n in pages if n.startswith(prefix)):
+        ref = pages[name]
+        records.append(
+            dict(
+                request=dict(endpoint=ref["endpoint"], params=ref["params"]),
+                requested=ref["requested"],
+                received=ref["received"],
+                sha256=ref["sha256"],
+                payload=b64encode(review._regular(path / name).read_bytes()).decode("ascii"),
+            )
+        )
+    origin = read_v1(review._regular(work / "s4-schedule/origin.json"))
+    record = dict(
+        design=pin, origin=digest_v1(origin), limit=params["limit"], pages=records, authority="NONE"
+    )
+    issue = family.rejection(record, design, origin)
+    require(stop() is False, "RESEARCH_SOURCE_STOP")
+    publish_v1(work / family.REJECTED_FUNDING, record)
+    raise family.StudyIssue(issue["reason"], "funding", request=issue["request"])
+
+
+def _settlement_pages(path, pages, original, native, first, stop, limiter, fresh):
+    """Walk single settlements before seeing the bulk page. Replay never refetches."""
+    endpoint = public.SERIES["funding"][0]
+    cursor = stop + 1
+    # At most one distinct event per minute, including both boundaries.
+    for i in range((stop - first) // 60000 + 1):
+        name = f"settlement_{i:04d}.json"
+        params = dict(instId=native, limit="1", after=str(cursor))
+        if fresh:
+            requested = scheduled.now()
+            raw, _ = _fresh_page("funding", endpoint, params, limiter)
+            received = scheduled.now()
+            (path / name).write_bytes(raw)
+        else:
+            raw = review._regular(path / name).read_bytes()
+            requested, received = original[name]["requested"], original[name]["received"]
+        pages[name] = dict(
+            endpoint=endpoint,
+            params=params,
+            requested=requested,
+            received=received,
+            sha256=sha256(raw).hexdigest(),
+        )
+        if fresh:
+            _check_funding_page(path, pages, params, raw)
+        page = json.loads(raw)
+        require(page["code"] == "0" and len(page["data"]) == 1, "SETTLEMENT_PAGE")
+        stamp = int(page["data"][0]["fundingTime"])
+        require(stamp < cursor and stamp % 60000 == 0, "SETTLEMENT_CURSOR")
+        if stamp <= first:
+            return
+        cursor = stamp
+    raise ValueError("SETTLEMENT_WINDOW_INCOMPLETE")
+
+
 def _dataset(root, venue, run, *, archived_only=False):
     # The previous UTC day is a historical research sample, never a later observation
     # of the frozen challenger. Auction/expiry gaps must not be filled synthetically.
@@ -132,6 +203,7 @@ def _dataset(root, venue, run, *, archived_only=False):
         pages = {}
         original = {} if fresh else read_v1(review._regular(path / "source.json"))["pages"]
         active = family._active.get()
+        missing_anchor = False
         for role, (endpoint, _) in public.SERIES.items():
             inst = venue["uly"] if role == "index" else native
             # OKX after is exclusive. New scheduled corpora also request the final midnight.
@@ -141,6 +213,8 @@ def _dataset(root, venue, run, *, archived_only=False):
                     not fresh and original["funding_p0000.json"]["params"]["after"] == str(stop + 1)
                 )
             )
+            if include_close and (fresh or "settlement_0000.json" in original):
+                _settlement_pages(path, pages, original, native, first, stop, limiter, fresh)
             cursor = stop + int(include_close)
             seen = set()
             for n in range(40):
@@ -150,6 +224,8 @@ def _dataset(root, venue, run, *, archived_only=False):
                 filename = f"{role}_p{n:04d}.json"
                 file = path / filename
                 if fresh:
+                    if include_close:
+                        requested = scheduled.now()
                     body, _ = _fresh_page(role, endpoint, params, limiter)
                     if include_close:
                         received = scheduled.now()
@@ -161,9 +237,15 @@ def _dataset(root, venue, run, *, archived_only=False):
                     endpoint=endpoint, params=params, sha256=sha256(raw).hexdigest()
                 )
                 if include_close:
+                    if fresh or "requested" in original[filename]:
+                        pages[filename]["requested"] = (
+                            requested if fresh else original[filename]["requested"]
+                        )
                     pages[filename]["received"] = (
                         received if fresh else original[filename]["received"]
                     )
+                if fresh and include_close:
+                    _check_funding_page(path, pages, params, raw)
                 stamps = []
                 for row in obj["data"]:
                     if role == "funding":
@@ -190,7 +272,7 @@ def _dataset(root, venue, run, *, archived_only=False):
                     "INCOMPLETE_MINUTES",
                 )
             else:
-                require(first in seen, "MISSING_INITIAL_FUNDING")
+                missing_anchor = first not in seen
         manifest = dict(venue=venue, run=run.identity(), pages=pages)
         if fresh:
             publish_v1(path / "source.json", dict(**manifest, known=scheduled.now()))
@@ -200,15 +282,27 @@ def _dataset(root, venue, run, *, archived_only=False):
             and {p.name for p in path.iterdir()} == set(pages) | {"source.json"},
             "MARKET_BINDING_CHANGED",
         )
-        bars, checks = scheduled.normalize_economic_research_bars(
-            raw_dir=path,
-            start_utc=public.utc_text(start),
-            end_utc=public.utc_text(end - pd.Timedelta(minutes=1)),
-        )
-        require(
-            checks.passed and bars.index.equals(pd.date_range(start, periods=1440, freq="min")),
-            "INCOMPLETE_RESEARCH_GRID",
-        )
+        try:
+            require(not missing_anchor, "MISSING_INITIAL_FUNDING")
+            bars, checks = scheduled.normalize_economic_research_bars(
+                raw_dir=path,
+                start_utc=public.utc_text(start),
+                end_utc=public.utc_text(end - pd.Timedelta(minutes=1)),
+            )
+            require(
+                checks.passed and bars.index.equals(pd.date_range(start, periods=1440, freq="min")),
+                "INCOMPLETE_RESEARCH_GRID",
+            )
+        except ValueError:
+            # An omitted settlement can invalidate the minute join itself. Keep
+            # that immutable evidence, without inventing a job or filling a gap.
+            if active is not None and "settlement_0000.json" in pages:
+                reason, calendar = family.early_funding_issue(path, native, start.value, end.value)
+                if reason:
+                    if fresh:
+                        path.rename(directory)
+                    raise family.StudyIssue(reason, "funding", request=calendar["manifest"])
+            raise
         bars.index = bars.index + pd.Timedelta(minutes=1)
         bars["decision_time"] = bars.index
         bars["bar_interval"] = "1min"

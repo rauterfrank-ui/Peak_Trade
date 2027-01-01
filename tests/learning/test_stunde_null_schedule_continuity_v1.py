@@ -941,9 +941,8 @@ def test_originals_refuse_missing_days(pair):
         t.host.originals(int(t.key) + s.DAY)
 
 
-def test_same_instrument_originals_across_all_closes():
+def overlap_inputs(start):
     minute = s.MIN
-    start = 1893456000 * NS + minute
     second = dict(minutes=960, lock_before_ns=start - minute, ready_after_ns=start + 960 * minute)
     first = dict(windows={})
     grid = {k: {} for k in ("ohlcv", "mark", "index", "funding")}
@@ -990,6 +989,11 @@ def test_same_instrument_originals_across_all_closes():
             lambda: guards.append(True),
         )
 
+    return run, guards, other, proof, first
+
+
+def test_same_instrument_originals_across_all_closes():
+    run, guards, other, proof, first = overlap_inputs(1893456000 * NS + s.MIN)
     result = run()
     assert result["minutes"] == len(guards) == 720
     assert all(

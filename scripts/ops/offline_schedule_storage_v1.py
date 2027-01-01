@@ -333,6 +333,34 @@ def complete(ticket, *, keeper, trusted, programme=None):
             and effect["evidence"] == record["evidence"],
             "STORAGE_EFFECT",
         )
+    elif record["status"] == "INCOMPLETE":
+        from scripts.ops import offline_schedule_continuity_v1 as continuity
+
+        check(
+            set(record) == {"status", "programme", "ticket", "evidence", "authority", "quiescent"}
+            and s.pin(record["programme"]),
+            "STORAGE_INCOMPLETE",
+        )
+        series = s.read(keeper.original(record["evidence"]), record["evidence"])
+        check(
+            series["policy"] == continuity._CLOSURE
+            and series["programme"] == record["programme"]
+            and series["status"] == "INCOMPLETE"
+            and series["authority"] == "NONE"
+            and series["learning_effect_confirmed"] is False
+            and [str(d["open_ns"]) for d in series["days"]] == [d["day"] for d in body["days"]]
+            and any(d["status"] != "MEASURED" for d in series["days"]),
+            "STORAGE_INCOMPLETE",
+        )
+        if not os.path.lexists(closed):
+            check(
+                type(programme) is continuity.Programme
+                and programme.keeper is keeper
+                and programme.trusted == record["programme"]
+                and check_programme(programme._plan()) == ticket,
+                "STORAGE_PROGRAMME",
+            )
+            check(programme.series_close()["sha256"] == record["evidence"], "STORAGE_INCOMPLETE")
     else:
         check(record["status"] == "STOP" and record["abandoned"] is True, "STORAGE_TERMINAL")
     return _access(ticket, terminal=lambda: keeper.lookup(address) == trusted, terminal_pin=trusted)

@@ -519,11 +519,35 @@ def address(plan, entry):
     )
 
 
+def comparison_criteria(minimum):
+    """Prospective B-window policy. No implicit economic threshold or permission."""
+    check(type(minimum) in (float, int) and 0 < minimum < float("inf"), "QUAL_COMPARISON")
+    strategy = json.loads(s.CONFIG.read_bytes())["engine"]["economic_evaluation_v1"][
+        "strategy_params"
+    ]
+    return dict(
+        minimum_edge=dict(
+            metric="B_PROPOSED_MINUS_PRIMARY",
+            unit="ENGINE_PRE_FUNDING_RETURN_ON_BEGINNING_EQUITY_V1",
+            direction="AT_LEAST",
+            minimum=minimum,
+        ),
+        comparison=dict(
+            reference=s.dg(strategy),
+            selection=s.evaluation.TRAIN_SELECTION,
+            control="TRAIN_SELECTED_PRIMARY",
+        ),
+        uncertainty=dict(method="OBSERVED_RANGE_LOWER_ENDPOINT"),
+        replication=dict(method="TWO_ADJACENT_MATCHED_B_WINDOWS"),
+    )
+
+
 def _comparison(series, comparison):
     engine = json.loads(s.CONFIG.read_bytes())["engine"]
     terms = series["days"][0]
-    rules = comparison["criteria"]
-    edge = rules["minimum_edge"]
+    rules = comparison.get("criteria")
+    check(type(rules) is dict and type(rules.get("minimum_edge")) is dict, "QUAL_COMPARISON")
+    expected = comparison_criteria(rules["minimum_edge"].get("minimum"))
     check(
         s.dg(comparison["strategy"]) == s.dg(engine["economic_evaluation_v1"]["strategy_params"])
         and s.dg(comparison["costs"]) == s.dg(engine["backtest"])
@@ -532,14 +556,86 @@ def _comparison(series, comparison):
         and s.dg(comparison["stress"]) == s.dg(terms["stress"])
         and s.dg(comparison["baseline"]) == series["baseline"]
         and {k: s.dg(v) for k, v in rules.items()} == terms["criteria"]
-        and rules["comparison"]["reference"] == s.dg(comparison["strategy"])
-        and rules["comparison"]["selection"] == s.evaluation.TRAIN_SELECTION
-        and all(rules[k]["method"].strip() for k in ("uncertainty", "replication"))
-        and edge["metric"].strip()
-        and edge["unit"].strip()
-        and type(edge["minimum"]) in (int, float)
-        and math.isfinite(edge["minimum"]),
+        and rules == expected,
         "QUAL_COMPARISON",
+    )
+
+
+def assess(entry, original, pin, day, learning):
+    """Use only the registered question and the independently reopened measurement."""
+    bound = s.read(original, pin)["comparison"]
+    preview = entry["preview"]["body"]
+    series = s.read(entry["proposal"], preview["proposal"])["series"]
+    _comparison(series, bound)
+    rules = bound["criteria"]
+    edge = rules["minimum_edge"]
+    row = learning["comparison"]
+    value = row["difference"]
+    check(
+        day["status"] == "MEASURED"
+        and day["open_ns"] == preview["open_ns"]
+        and day["run"] == learning["run_id"]
+        and day["slot"] == row["slot"] == series["days"][0]["slot"]
+        and day["measurement"] == row["measurement"]
+        and learning["authority"] == "NONE"
+        and row["unit"] == edge["unit"]
+        and row["reference"] != row["proposed"]
+        and type(value) in (float, int)
+        and math.isfinite(value),
+        "QUAL_MEASUREMENT",
+    )
+    return dict(
+        qualification=pin,
+        criteria=rules,
+        scope=s.dg(
+            dict(
+                origin=learning["origin"],
+                instrument=day["instrument"],
+                native=day["native"],
+                slot=row["slot"],
+                reference=row["reference"],
+                proposed=row["proposed"],
+                costs=row["costs"],
+                risk=bound["risk"],
+                stress=bound["stress"],
+                rules=rules,
+            )
+        ),
+        measurement=row["measurement"],
+        known=row["known"],
+        difference=value,
+        status="BELOW_MINIMUM" if value < edge["minimum"] else "AWAITING_REPLICATION",
+        authority="NONE",
+        economic_acceptance=False,
+        productive_apply_authorized=False,
+    )
+
+
+def replicate(left, right):
+    """Descriptive range of two actual effects. Never substitute an older success."""
+    a, b = left["edge"], right["edge"]
+    check(
+        right["day"]["open_ns"] == left["day"]["open_ns"] + s.DAY
+        and a["measurement"] != b["measurement"]
+        and ctx._at(a["known"]) < ctx._at(b["known"]),
+        "QUAL_REPLICATION",
+    )
+    result = dict(
+        days=[s.dg(a), s.dg(b)],
+        authority="NONE",
+        economic_acceptance=False,
+        productive_apply_authorized=False,
+    )
+    if a["scope"] != b["scope"]:
+        return dict(result, status="NOT_COMPARABLE", reason="CHANGED_QUESTION")
+    low, high = sorted((a["difference"], b["difference"]))
+    minimum = b["criteria"]["minimum_edge"]["minimum"]
+    return dict(
+        result,
+        lower=low,
+        upper=high,
+        minimum=minimum,
+        status="REPLICATED_MINIMUM" if low >= minimum else "BELOW_MINIMUM",
     )
 
 

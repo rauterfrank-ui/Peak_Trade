@@ -236,7 +236,7 @@ def test_independent_stop_and_no_restart(cycle):
     assert not t.history
 
 
-def test_registration_and_actual_controller_veto(pair, pressure, monkeypatch):
+def _register_pair(pair):
     t = pair
     items = []
     rows = []
@@ -276,6 +276,12 @@ def test_registration_and_actual_controller_veto(pair, pressure, monkeypatch):
     t.packet = t.propose()
     t.host = chain.replace(t.host, trusted=t.packet["sha256"])
     t.start()
+    return ticket, days, profile
+
+
+def test_registration_and_actual_controller_veto(pair, pressure, monkeypatch):
+    t = pair
+    ticket, days, profile = _register_pair(t)
     pressure.free = 10 * GIB
     with pytest.raises(ValueError, match="STORAGE_STOP"):
         t.step()
@@ -401,3 +407,100 @@ def test_unpriced_day_and_ticket_replacement(cycle):
         space.check_programme(plan)
     with pytest.raises(ValueError, match="STORAGE_GUARD"):
         space.Guard(lambda: None, s.dg("other"), t.packet["body"])
+
+
+@pytest.mark.parametrize("held", [(0,), (1,), (0, 1)])
+def test_incomplete_requires_all_cold_receipts(pair, pressure, monkeypatch, held):
+    t = pair
+    ticket, days, profile = _register_pair(t)
+    keeper = t.keeper
+    address = space.VERSION + "/" + profile["cycle"] + "/terminal"
+    host = t.host
+    packets = {}
+    # Substitute only single-day source checks, not the programme or the reservation.
+    for i, (key, entry) in enumerate(zip(days, host._plan()["days"], strict=True)):
+        stamp = dict(manifest=s.dg([key, "manifest"]), report=s.dg([key, "report"]))
+        status = "HOLD_RESEARCH" if i in held else "MEASURED"
+        host._put(key + "/end", dict(stamp, status=status), lambda: None)
+        body = dict(stamp, authority="NONE", preview=entry["preview"]["sha256"])
+        if i not in held:
+            packet = s.sealed(
+                dict(
+                    body,
+                    status="READBACK_ONLY",
+                    day=dict(open_ns=int(key), status=status),
+                    edge=dict(status="AWAITING_REPLICATION", authority="NONE"),
+                )
+            )
+            host._put(
+                key + "/readback",
+                dict(
+                    status="READBACK_ONLY",
+                    report=stamp["report"],
+                    readback=packet["sha256"],
+                    wake_ns=None,
+                ),
+                lambda: None,
+            )
+        else:
+            packet = s.sealed(dict(body, open_ns=int(key), status=status))
+            host._put(key + "/deferred", packet["sha256"], lambda: None)
+        packets[int(key)] = packet
+    monkeypatch.setattr(
+        chain.subject.Programme, "day_close", lambda self, opening: packets[opening]
+    )
+    ledger = host.series_close()
+    assert ledger["body"]["status"] == "INCOMPLETE"
+    for i, row in enumerate(ledger["body"]["days"]):
+        assert ("edge" in row) == (i not in held)
+        assert "replication" not in row
+    assert [
+        i for i, d in enumerate(ledger["body"]["days"]) if d["status"] == "HOLD_RESEARCH"
+    ] == list(held)
+
+    def bind(proof, **changes):
+        record = dict(
+            ticket=ticket["sha256"],
+            status="INCOMPLETE",
+            authority="NONE",
+            programme=host.trusted,
+            quiescent=True,
+            evidence=proof["sha256"],
+        )
+        record.update(changes)
+        end = s.sealed(record)
+        keeper.original = {p["sha256"]: p for p in (proof, end)}.__getitem__
+        t.retained[address] = end["sha256"]
+        return end["sha256"]
+
+    def finish(pin, programme=host):
+        return space.complete(ticket, keeper=keeper, trusted=pin, programme=programme)
+
+    for change in (
+        dict(learning_effect_confirmed=True),
+        dict(days=ledger["body"]["days"][1:]),
+        dict(days=ledger["body"]["days"][::-1]),
+        dict(pairs=["fabricated"]),
+    ):
+        with pytest.raises(ValueError, match="STORAGE_INCOMPLETE"):
+            finish(bind(s.sealed(dict(ledger["body"], **change))))
+        assert space.monitor(ticket) == "OK"
+    with pytest.raises(ValueError, match="STORAGE_INCOMPLETE"):
+        finish(bind(ledger, next_effect=s.dg("fake")))
+    with pytest.raises(ValueError, match="STORAGE_TERMINAL"):
+        finish(bind(ledger, quiescent=False))
+    pin = bind(ledger)
+    with pytest.raises(ValueError, match="STORAGE_PROGRAMME"):
+        finish(pin, None)
+    key = list(days)[held[-1]]
+    receipt = t.vault / key / "deferred.json"
+    original = receipt.read_bytes()
+    receipt.unlink()
+    with pytest.raises(ValueError, match="DUTY_LOST"):
+        finish(pin)
+    assert space.monitor(ticket) == "OK"
+    receipt.write_bytes(original)
+    assert finish(pin) == "RELEASED"
+    assert finish(pin, None) == "RELEASED"
+    with pytest.raises(ValueError, match="CYCLE_CLOSED"):
+        space.monitor(ticket)

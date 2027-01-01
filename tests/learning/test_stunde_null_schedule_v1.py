@@ -117,6 +117,20 @@ def setup(mp, slot=5):
     )
     (work / "market").mkdir(parents=True, exist_ok=True)
     (work / "market/funding_p0000.json").write_bytes(funding)
+    cursor = start + 86400001
+    source["pages"]["funding_p0000.json"]["requested"] = source["known"]
+    for i, record in enumerate(json.loads(funding)["data"]):
+        name = f"settlement_{i:04d}.json"
+        raw = json.dumps(dict(code="0", data=[record])).encode()
+        source["pages"][name] = dict(
+            endpoint="/api/v5/public/funding-rate-history",
+            params=dict(instId=native, limit="1", after=str(cursor)),
+            requested=source["known"],
+            received=source["known"],
+            sha256=sha256(raw).hexdigest(),
+        )
+        (work / "market" / name).write_bytes(raw)
+        cursor = int(record["fundingTime"])
     worker.publish_v1(work / "market/source.json", source)
     (work / "market" / page).write_bytes(payload)
     return run, row, work, bars
@@ -586,3 +600,83 @@ def test_funding_source_binding(case, monkeypatch):
         manifest.write_text(json.dumps(dict(body=source, sha256=worker.digest_v1(source))))
         with pytest.raises(ValueError, match="FUNDING_"):
             read()
+
+
+def test_settlement_comparison(case, monkeypatch):
+    from scripts.ops import offline_trial_evidence_v1 as evidence
+
+    _, row, work, bars = setup(monkeypatch)
+    folder = work / "market"
+    manifest = folder / "source.json"
+    initial = worker.read_v1(manifest)
+    original = {
+        n: json.loads((folder / n).read_bytes())
+        for n in initial["pages"]
+        if n.startswith(("funding_", "settlement_"))
+    }
+    bulk = "funding_p0000.json"
+    single = "settlement_0001.json"
+    when = int(original[single]["data"][0]["fundingTime"]) * 1000000
+
+    def compare(change, *, xperp=False):
+        data, source = deepcopy(original), deepcopy(initial)
+        refs = source["pages"]
+        native = row["native"]
+        if xperp:
+            native = "ADA-USD_UM_XPERP-310919"
+            source["venue"].update(instId=native, instType="FUTURES", settleCcy="USD")
+            for n, page in data.items():
+                refs[n]["params"]["instId"] = native
+                for event in page["data"]:
+                    event.update(instId=native, instType="FUTURES")
+        change(data, refs)
+        for n, page in data.items():
+            raw = json.dumps(page).encode()
+            (folder / n).write_bytes(raw)
+            refs[n]["sha256"] = sha256(raw).hexdigest()
+        manifest.write_text(json.dumps(dict(body=source, sha256=worker.digest_v1(source))))
+        return family.funding_calendar(work, bars, native)
+
+    def equivalent(data, refs):
+        data[single]["data"][0]["realizedRate"] = "0.000100"
+
+    assert evidence.funding_status(compare(equivalent, xperp=True)) == "MATCHED"
+    gap = compare(lambda d, r: d[bulk]["data"].pop(0))
+    assert gap["reconciliation"]["missing_ns"] == [bars.index[-1].value]
+
+    def skip(data, refs):
+        for i in (1, 2):
+            data[f"settlement_{i:04d}.json"] = data[f"settlement_{i + 1:04d}.json"]
+        refs["settlement_0002.json"]["params"] = refs["settlement_0003.json"]["params"]
+        del data["settlement_0003.json"], refs["settlement_0003.json"]
+
+    extra = compare(skip)
+    assert extra["reconciliation"]["unexpected_ns"] == [when]
+    for different in (
+        dict(realizedRate="0"),
+        dict(realizedRate=""),
+        dict(fundingRate="0.0001000000000000000001"),
+    ):
+        result = compare(lambda d, r: d[single]["data"][0].update(different))
+        assert result["reconciliation"]["conflicting_ns"] == [when]
+        assert evidence.funding_status(result) == "CALENDAR_MISMATCH"
+        result["reconciliation"].update(status="MATCHED", conflicting_ns=[])
+        with pytest.raises(ValueError, match="FUNDING_CALENDAR"):
+            evidence.funding_status(result)
+
+    def absent(data, refs):
+        for n in list(data):
+            if n.startswith("settlement_"):
+                del data[n], refs[n]
+
+    unknown = compare(absent)
+    assert evidence.funding_status(unknown) == "CALENDAR_UNVERIFIED"
+    for corrupt in (
+        lambda d, r: r[single]["params"].update(limit="100"),
+        lambda d, r: r[single].update(requested="2001-01-01T00:00:00Z"),
+        lambda d, r: d[single]["data"][0].update(instId="OTHER"),
+        lambda d, r: d[single]["data"].append(d[single]["data"][0]),
+        lambda d, r: d[single]["data"][0].update(fundingTime=d[bulk]["data"][0]["fundingTime"]),
+    ):
+        with pytest.raises(ValueError, match="FUNDING_"):
+            compare(corrupt)

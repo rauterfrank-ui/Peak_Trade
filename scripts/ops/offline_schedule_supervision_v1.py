@@ -298,7 +298,9 @@ def _verify_files(worker, owner, row):
         run = _run(folder, row)
         work = h._safe(worker.learning, f"{run.session(row['slot'])}/{entry['selected']}/research")
         _check(type(row["attempt_no"]) is int and row["attempt_no"] > 0, "WATCH_RETRY")
-        attempt = _read(work, f"s4-schedule/retries/{row['attempt_no']}.json")
+        attempts = s.read_retries(work, pins["design_pin"], row["deadline_ns"])
+        _check(len(attempts) >= row["attempt_no"], "WATCH_RETRY")
+        attempt = attempts[row["attempt_no"] - 1]
         _check(
             s.dg(attempt) == row["retry_pin"]
             and attempt["design"] == pins["design_pin"]
@@ -346,7 +348,42 @@ def _verify_files(worker, owner, row):
             "WATCH_OBSTRUCTION",
         )
     if "verdict" in row:
-        _check(s.dg(_read(vault, "verdict.json")) == row["verdict"], "WATCH_VERDICT")
+        verdict = _read(vault, "verdict.json")
+        _check(s.dg(verdict) == row["verdict"], "WATCH_VERDICT")
+        if row["status"] == "HOLD_RESEARCH":
+            complete = _read(worker.receiver, f"receiver/s4-roles/{row['run']}/complete.json")
+            entry = complete["returns"][str(row["slot"])]
+            run = _run(folder, row)
+            work = h._safe(
+                worker.learning, f"{run.session(row['slot'])}/{entry['selected']}/research"
+            )
+            request = _read(vault, "research.json")
+            _check(
+                s.dg(complete) == _read(vault, "closed.json")["complete"]
+                and verdict["request"] == s.dg(request)
+                and verdict["status"] == row["status"]
+                and verdict["reason"] == row["reason"]
+                and verdict["authority"] == request["authority"] == "NONE"
+                and request["complete"] == s.dg(complete)
+                and request["run"] == run.identity()
+                and request["attempt"] == run.attempt
+                and request["request"] == row["request"]
+                and request["term"] == row["pins"]["term"]
+                and request["witness"] == s.dg(_read(vault, "answers.json"))
+                and "windows" not in row
+                and "cycle" not in row
+                and verdict["approval"] is None
+                and request["archive"] == research._archive(work),
+                "WATCH_FUNDING_ARCHIVE"
+                if row["reason"].startswith("FUNDING_")
+                else "WATCH_RESEARCH_ARCHIVE",
+            )
+            _check(
+                _read(work, "s4-schedule/reviewed.json")
+                == dict(verdict=row["verdict"], request=s.dg(request), authority="NONE"),
+                "WATCH_REVIEWED",
+            )
+            return request
     if "windows" in row:
         final = _read(vault, "windows.json")
         _check(s.dg(final) == row["windows"] and final["cycle"] == row["cycle"], "WATCH_WINDOWS")
