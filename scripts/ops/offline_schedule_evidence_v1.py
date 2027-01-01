@@ -45,6 +45,64 @@ def _time(value):
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
 
 
+def _owner_run(runs, pr, head):
+    """Allow one superseded run only if it never produced a job or a decision."""
+    rows = runs["workflow_runs"]
+    check(
+        s.stamp(runs["total_count"]) and runs["total_count"] == len(rows) in (1, 2),
+        "EVIDENCE_RUN",
+    )
+    for row in rows:
+        check(
+            s.stamp(row["id"])
+            and row["head_sha"] == head
+            and row["head_branch"] == pr["head"]["ref"]
+            and row["event"] == "pull_request"
+            and row["path"] == ".github/workflows/" + WORKFLOW
+            and row["repository"]["full_name"] == row["head_repository"]["full_name"] == REPOSITORY
+            and row["status"] == "completed"
+            and _time(pr["created_at"])
+            <= _time(row["created_at"])
+            <= _time(row["updated_at"])
+            <= _time(pr["merged_at"]),
+            "EVIDENCE_WORKFLOW",
+        )
+    if len(rows) == 1:
+        check(rows[0]["conclusion"] == "success", "EVIDENCE_WORKFLOW")
+        return rows[0]
+
+    old, run = sorted(rows, key=lambda row: _time(row["created_at"]))
+    check(
+        old["conclusion"] == "cancelled"
+        and run["conclusion"] == "success"
+        and old["id"] != run["id"]
+        and all(
+            s.stamp(row.get(field))
+            for row in rows
+            for field in ("run_attempt", "run_number", "workflow_id")
+        )
+        and old["workflow_id"] == run["workflow_id"]
+        and old["run_attempt"] == run["run_attempt"] == 1
+        and old["run_number"] < run["run_number"]
+        and _time(old["created_at"])
+        < _time(run["created_at"])
+        <= _time(old["updated_at"])
+        <= _time(run["updated_at"]),
+        "EVIDENCE_RUN",
+    )
+    prior = f"actions/runs/{old['id']}"
+    jobs = _github(prior + "/jobs?per_page=100&filter=all")
+    check(
+        isinstance(jobs, dict)
+        and type(jobs.get("total_count")) is int
+        and jobs["total_count"] == 0
+        and jobs.get("jobs") == []
+        and _github(prior + "/approvals") == [],
+        "EVIDENCE_RUN",
+    )
+    return run
+
+
 def _owner(merge, base, head):
     pulls = _github(f"commits/{merge}/pulls?per_page=100")
     matches = [p for p in pulls if p["merge_commit_sha"] == merge]
@@ -63,25 +121,9 @@ def _owner(merge, base, head):
     runs = _github(
         f"actions/workflows/{WORKFLOW}/runs?head_sha={head}&event=pull_request&per_page=100"
     )
-    check(runs["total_count"] == len(runs["workflow_runs"]) == 1, "EVIDENCE_RUN")
-    run = runs["workflow_runs"][0]
+    run = _owner_run(runs, pr, head)
     rid = run["id"]
     merged = _time(pr["merged_at"])
-    check(
-        s.stamp(rid)
-        and run["head_sha"] == head
-        and run["head_branch"] == pr["head"]["ref"]
-        and run["event"] == "pull_request"
-        and run["path"] == ".github/workflows/" + WORKFLOW
-        and run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPOSITORY
-        and run["status"] == "completed"
-        and run["conclusion"] == "success"
-        and _time(pr["created_at"])
-        <= _time(run["created_at"])
-        <= _time(run["updated_at"])
-        <= merged,
-        "EVIDENCE_WORKFLOW",
-    )
     jobs = _github(f"actions/runs/{rid}/jobs?per_page=100&filter=latest")
     rows = jobs["jobs"]
     required = {"Owner-Go für " + head, "Live and Learning owner scope", "scope"}

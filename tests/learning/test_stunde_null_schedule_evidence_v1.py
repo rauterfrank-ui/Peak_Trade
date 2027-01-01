@@ -176,6 +176,105 @@ def test_observation_chain(monkeypatch, change):
     assert paths[0] == paths[-1] == "git/ref/heads/main" and not replies
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "reverse",
+        "second_success",
+        "failed",
+        "pending",
+        "other_branch",
+        "other_head",
+        "other_repo",
+        "other_workflow",
+        "duplicate_id",
+        "newer",
+        "after_merge",
+        "retry",
+        "partial",
+        "nonempty",
+        "missing_jobs",
+        "approved",
+        "rejected",
+        "missing_decisions",
+        "winner_rejected",
+        "winner_job_skipped",
+    ],
+)
+def test_empty_cancelled_predecessor(monkeypatch, change):
+    replies = responses("a" * 40, "b" * 40, "c" * 40, 71, 22)
+    pr, runs, jobs, decisions = replies
+    pr[0]["created_at"] = "2026-01-02T03:04:00Z"
+    run = runs["workflow_runs"][0]
+    run.update(workflow_id=7, run_number=12, created_at="2026-01-02T03:04:03Z")
+    old = dict(
+        run,
+        id=21,
+        run_number=11,
+        conclusion="cancelled",
+        created_at="2026-01-02T03:04:01Z",
+        updated_at="2026-01-02T03:04:04Z",
+    )
+    runs.update(total_count=2, workflow_runs=[run, old])
+    prior_jobs = dict(total_count=0, jobs=[])
+    prior_decisions = []
+    changes = {
+        "second_success": dict(conclusion="success"),
+        "failed": dict(conclusion="failure"),
+        "pending": dict(status="in_progress"),
+        "other_branch": dict(head_branch="other"),
+        "other_head": dict(head_sha="d" * 40),
+        "other_repo": dict(head_repository=dict(full_name="different/repo")),
+        "other_workflow": dict(workflow_id=8),
+        "duplicate_id": dict(id=22),
+        "newer": dict(created_at=run["created_at"]),
+        "after_merge": dict(updated_at="2026-01-02T03:04:06Z"),
+        "retry": dict(run_attempt=2),
+    }
+    old.update(changes.get(change, {}))
+    if change == "reverse":
+        runs["workflow_runs"].reverse()
+    elif change == "partial":
+        runs["total_count"] = 3
+    elif change == "nonempty":
+        prior_jobs.update(total_count=1, jobs=[dict(id=1)])
+    elif change == "missing_jobs":
+        prior_jobs = {}
+    elif change in ("approved", "rejected"):
+        prior_decisions = [dict(state=change)]
+    elif change == "missing_decisions":
+        prior_decisions = None
+    elif change == "winner_rejected":
+        decisions[0]["state"] = "rejected"
+    elif change == "winner_job_skipped":
+        jobs["jobs"][1]["conclusion"] = "skipped"
+    paths = []
+
+    def get(path):
+        paths.append(path)
+        if path == "actions/runs/21/jobs?per_page=100&filter=all":
+            return prior_jobs
+        if path == "actions/runs/21/approvals":
+            return prior_decisions
+        return replies.pop(0)
+
+    monkeypatch.setattr(evidence, "_github", get)
+    args = ("c" * 40, "b" * 40, "a" * 40)
+    if change not in ("none", "reverse"):
+        with pytest.raises(ValueError, match="EVIDENCE_"):
+            evidence._owner(*args)
+        return
+    receipt = evidence._owner(*args)
+    assert receipt["run"] == 22 and receipt["approval"]["head"] == args[2]
+    assert paths[2:] == [
+        "actions/runs/21/jobs?per_page=100&filter=all",
+        "actions/runs/21/approvals",
+        "actions/runs/22/jobs?per_page=100&filter=latest",
+        "actions/runs/22/approvals",
+    ]
+
+
 def test_absent_or_untrusted_pair():
     result = evidence.custody(trusted=None, origin=None, veto=lambda: False)
     assert result["body"] == dict(
