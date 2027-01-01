@@ -70,7 +70,8 @@ def _future(name):
 def project(entries, timing, profile):
     """Price all options before choice, then one set of five roles for each scheduled day."""
     check(
-        set(profile) == {"cycle", "basis", "budget", "office", "vault", "effects", "days", "bytes"}
+        set(profile) - {"custody"}
+        == {"cycle", "basis", "budget", "office", "vault", "effects", "days", "bytes"}
         and s.pin(profile["cycle"])
         and s.pin(profile["basis"])
         and set(profile["days"]) == {r["day"] for r in timing["days"]},
@@ -103,6 +104,16 @@ def project(entries, timing, profile):
         ("effects", sum(b[k] for k in LEARNING)),
     ):
         add(profile[k], n * cost + scratch)
+    if "custody" in profile:
+        # Whole-commission bounds include checkpoints and both receipt streams.
+        escrow = profile["custody"]
+        check(
+            set(escrow) == {"primary", "witness", "primary_bytes", "witness_bytes"}
+            and all(s.stamp(escrow[k + "_bytes"]) for k in ("primary", "witness")),
+            "STORAGE_CUSTODY",
+        )
+        for role in ("primary", "witness"):
+            add(escrow[role], escrow[role + "_bytes"] + scratch)
     if "handoff" in timing:
         # Private claim, terminal references and the optional initial evidence list.
         marker = timing["handoff"]

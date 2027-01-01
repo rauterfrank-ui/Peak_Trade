@@ -194,3 +194,20 @@ def wait(deadline, guard, clock, *, channel="http", retry=False):
                     if not _busy(exc):
                         raise
                     # A concurrent writer holds the database. The heartbeat will expire.
+
+
+def verify(office, trusted, keeper, *, unused=False):
+    """Reopen the original queue, never re-create it after an uncertain registration."""
+    path = office / _FILE
+    identity = _identity(path)
+    pin = keeper.lookup(_KEY)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+        [(generation, last)] = db.execute("SELECT generation, last_ns FROM pacing")
+        if _pin(trusted, identity, generation) != pin or _identity(path) != identity:
+            raise ValueError("REQUEST_CUSTODY")
+        if unused and (
+            last != -1
+            or db.execute("SELECT 1 FROM totals LIMIT 1").fetchone()
+            or db.execute("SELECT 1 FROM queue LIMIT 1").fetchone()
+        ):
+            raise ValueError("REQUEST_ALREADY_USED")
