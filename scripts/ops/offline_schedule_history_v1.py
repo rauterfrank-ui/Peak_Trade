@@ -566,6 +566,57 @@ class Day:
         receipt = dual.delivered_term(self._receiver(self.day), order["term"], run, cutoff)
         return order, dict(plan=pin, confirmed=stamp, receipt=receipt, attempt=run.attempt)
 
+    def _holds(self, cut, *, verified=None):
+        """Only completed research holds visible before this forecast, never a later answer."""
+        held = []
+        for day, refs in cut["previous"].items():
+            if "held" not in refs:
+                continue
+            end = self.owner._get(day + "/end")
+            check(
+                day in self.earlier
+                and self._load(day, "end") == refs["held"]
+                and end["status"] == "HOLD_RESEARCH"
+                and "comparison" not in refs
+                and "obstruction" not in refs
+                and self._load(day, "research") == refs["research"]
+                and refs["research"]["at_ns"] <= refs["held"]["at_ns"] < cut["at_ns"],
+                "HOLD_TIME",
+            )
+            [entry] = [
+                e for e in self.programme["days"] if e["preview"]["body"]["open_ns"] == int(day)
+            ]
+            # Reuse only within this single cold read of overlapping forecast prefixes.
+            if verified is None or day not in verified:
+                row, request = self.owner._final(entry, end)
+                if verified is not None:
+                    verified[day] = (row, request)
+            else:
+                row, request = verified[day]
+            source = self.owner._get(day + "/research")
+            origin = self.owner._get("learning-origin")
+            check(
+                request
+                and source["archive"] == request["archive"]
+                and dg(origin) == source["origin"] == cut["origin"]
+                and all(row[k] == origin["scope"][k] for k in ("native", "instrument")),
+                "HOLD_ORIGIN",
+            )
+            held.append(
+                dict(
+                    day=day,
+                    slot=row["slot"],
+                    pin=refs["held"]["digest"],
+                    reason=end["reason"],
+                    source="research",
+                    verdict=row["verdict"],
+                    request=dg(request),
+                    decision=request["decision"],
+                    funding=request["replay"]["funding"],
+                )
+            )
+        return sorted(held, key=lambda item: int(item["day"]))
+
     def before(self, store, run, case, *, starting):
         check(
             store == self.store
@@ -601,6 +652,10 @@ class Day:
                 for k in ("outcomes", "research", "comparison", "obstruction")
                 if (v := self._load(day, k)) is not None
             }
+            if self.programme.get("closure") and "research" in previous[day]:
+                end = self.owner._get(day + "/end")
+                if end and end["status"] == "HOLD_RESEARCH":
+                    previous[day]["held"] = self._load(day, "end")
         cut = dict(
             origin=dg(origin),
             case=dg(case),
@@ -609,6 +664,8 @@ class Day:
             at_ns=_clock(),
             authority="NONE",
         )
+        if any("held" in refs for refs in previous.values()):
+            cut["deferred"] = self._holds(cut)
         order, binding = self._binding(run, cut["at_ns"])
         if order:
             check(cut["origin"] == order["origin"], "PLAN_ORIGIN")
@@ -755,12 +812,24 @@ class Day:
             ),
         )
 
-    def research_inputs(self, design):
+    def research_inputs(self, design, *, verify_only=False):
         """Resolve only previously confirmed, same-role research incidents at the frozen cut."""
         from src.learning import stunde_null_schedule_v1 as schedule
 
         cut = self._cut()
         parents = []
+        for item in cut.get("deferred", []):
+            if item["slot"] != design["slot"]:
+                continue
+            origin = self.owner._get("learning-origin")
+            check(
+                design["open_ns"] == int(self.key)
+                and dg(origin) == cut["origin"]
+                and all(design[k] == origin["scope"][k] for k in ("native", "instrument"))
+                and self._load(item["day"], "end") == cut["previous"][item["day"]]["held"],
+                "HOLD_PARENT",
+            )
+            parents.append(item)
         for day, old, at in self._prior(cut, "obstruction"):
             if old["slot"] != design["slot"]:
                 continue
@@ -781,18 +850,39 @@ class Day:
             parents.append(
                 dict(day=day, pin=old["pin"], reason=old["reason"], source=item["detail"]["source"])
             )
+        expected = None
         if parents:
-            self._save(
-                "research-inputs",
-                dict(
-                    forecast=dg(cut),
-                    parents=parents,
-                    design=dg(design),
-                    requirement="NEW_ORIGINAL_DAY",
-                    authority="NONE",
-                ),
+            parents.sort(key=lambda item: int(item["day"]))
+            expected = dict(
+                forecast=dg(cut),
+                parents=parents,
+                design=dg(design),
+                requirement="NEW_ORIGINAL_DAY",
+                authority="NONE",
             )
+        if verify_only:
+            check(self.owner._get(self.key + "/research-inputs") == expected, "INPUTS")
+        elif expected is not None:
+            self._save("research-inputs", expected)
         return parents
+
+    def _verify_inputs(self, cut, case):
+        from src.learning import stunde_null_schedule_v1 as schedule
+
+        if not cut.get("deferred") and not any(
+            "obstruction" in v for v in cut["previous"].values()
+        ):
+            return
+        work = _case(self.store, case) / "research"
+        plan = _file(work, "s4-schedule/design.json")
+        design = schedule.read(plan, plan["sha256"])
+        parents = self.research_inputs(design, verify_only=True)
+        if parents:
+            received = self._load(self.key, "research-inputs")["at_ns"]
+            check(self._load(self.key, "forecast")["at_ns"] <= received, "INPUT_TIME")
+            for kind in ("research", "obstruction"):
+                ref = self._load(self.key, kind)
+                check(ref is None or received <= ref["at_ns"], "INPUT_TIME")
 
     def researched(self, work, evidence, state):
         cut = self._cut()
@@ -873,6 +963,7 @@ class Day:
         """Rebuild each frozen history, using only receipts known at its own cutoff."""
         roles = {str(k): [] for k in SLOTS}
         verified = {}
+        holds = {}
         chain = [
             *self._prior(cut, "outcomes"),
             (self.key, returns, self._load(self.key, "outcomes")["at_ns"]),
@@ -896,6 +987,9 @@ class Day:
                 self
                 if day == self.key
                 else Day(self.owner, self.programme, self.earlier[day], self.guard)
+            )
+            check(
+                reader_day._holds(plan, verified=holds) == plan.get("deferred", []), "HOLD_REPLAY"
             )
             order, binding = reader_day._binding(run, plan["at_ns"])
             check(binding == plan.get("holdout"), "PLAN_BINDING")
@@ -1070,6 +1164,49 @@ class Day:
             authority="NONE",
         )
 
+    def deferred(self, row, request):
+        """Reopen actual roles and the full research verdict without creating a comparison."""
+        cut = self._cut()
+        returns, research, incident, comparison = (
+            self.owner._get(self.key + "/" + k)
+            for k in ("outcomes", "research", "obstruction", "comparison")
+        )
+        check(returns and comparison is None and int(self.key) == row["open_ns"], "DEFERRED")
+        roles = self._effects(cut, returns)
+        origin = self.owner._get("learning-origin")
+        sample = returns["roles"][str(row["slot"])]["sample"]
+        check(all(origin["scope"][k] == row[k] for k in ("native", "instrument")), "ORIGIN")
+        self._verify_inputs(cut, sample["case"])
+        source = dict(origin=dg(origin), forecast=dg(cut), case=sample["case"], authority="NONE")
+        if row["status"] == "HOLD_RESEARCH":
+            check(
+                request
+                and incident is None
+                and request["complete"] == returns["complete"]
+                and research == dict(source, archive=request["archive"]),
+                "DEFERRED_RESEARCH",
+            )
+            evidence = dict(
+                verdict=row["verdict"],
+                request=dg(request),
+                archive=request["archive"],
+                decision=request["decision"],
+                funding=request["replay"]["funding"],
+            )
+        else:
+            check(
+                request is None
+                and research is None
+                and incident
+                == dict(source, slot=row["slot"], pin=row["obstruction"], reason=row["reason"]),
+                "DEFERRED_INCIDENT",
+            )
+            evidence = dict(
+                obstruction=incident["pin"], source=row["source"], known_ns=row["known_ns"]
+            )
+        self._index()
+        return dict(**source, outcomes=dg(returns), roles=dg(roles), evidence=evidence)
+
     def readback(self, *, campaign=False):
         """Cold verification only. Never repair missing receipts on the reader path."""
         from scripts.ops.offline_schedule_research_v1 import _archive
@@ -1079,6 +1216,7 @@ class Day:
             self.owner._get(self.key + "/" + k) for k in ("outcomes", "research", "comparison")
         )
         check(returns and research and comparison and dg(cut) == returns["forecast"], "CUSTODY")
+        self._verify_inputs(cut, research["case"])
         roles = self._effects(cut, returns)
         previous = [
             self._comparison(day, row, at) for day, row, at in self._prior(cut, "comparison")

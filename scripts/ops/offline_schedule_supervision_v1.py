@@ -348,9 +348,7 @@ def _verify_files(worker, owner, row):
     if "verdict" in row:
         verdict = _read(vault, "verdict.json")
         _check(s.dg(verdict) == row["verdict"], "WATCH_VERDICT")
-        if verdict["status"] == "HOLD_RESEARCH" and (verdict.get("reason") or "").startswith(
-            "FUNDING_"
-        ):
+        if row["status"] == "HOLD_RESEARCH":
             complete = _read(worker.receiver, f"receiver/s4-roles/{row['run']}/complete.json")
             entry = complete["returns"][str(row["slot"])]
             run = _run(folder, row)
@@ -361,10 +359,29 @@ def _verify_files(worker, owner, row):
             _check(
                 s.dg(complete) == _read(vault, "closed.json")["complete"]
                 and verdict["request"] == s.dg(request)
+                and verdict["status"] == row["status"]
+                and verdict["reason"] == row["reason"]
+                and verdict["authority"] == request["authority"] == "NONE"
+                and request["complete"] == s.dg(complete)
+                and request["run"] == run.identity()
+                and request["attempt"] == run.attempt
+                and request["request"] == row["request"]
+                and request["term"] == row["pins"]["term"]
+                and request["witness"] == s.dg(_read(vault, "answers.json"))
+                and "windows" not in row
+                and "cycle" not in row
                 and verdict["approval"] is None
                 and request["archive"] == research._archive(work),
-                "WATCH_FUNDING_ARCHIVE",
+                "WATCH_FUNDING_ARCHIVE"
+                if row["reason"].startswith("FUNDING_")
+                else "WATCH_RESEARCH_ARCHIVE",
             )
+            _check(
+                _read(work, "s4-schedule/reviewed.json")
+                == dict(verdict=row["verdict"], request=s.dg(request), authority="NONE"),
+                "WATCH_REVIEWED",
+            )
+            return request
     if "windows" in row:
         final = _read(vault, "windows.json")
         _check(s.dg(final) == row["windows"] and final["cycle"] == row["cycle"], "WATCH_WINDOWS")

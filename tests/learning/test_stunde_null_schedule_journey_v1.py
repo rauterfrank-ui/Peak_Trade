@@ -68,7 +68,24 @@ def observe(t, mp, point):
     assert poll(t, "witness")["status"] == "OBSERVED"
 
 
-def prepare(t, mp):
+def _offer_third(t):
+    proposal = s.sealed(prior.later(t, 2))
+
+    def offer(day, previous):
+        packet = s.sealed(
+            dict(
+                previous=previous,
+                root=str(t.folder.parent / "third"),
+                operator="fixture",
+                proposal=proposal,
+            )
+        )
+        return packet, packet["sha256"]
+
+    assert t.host.follow(offer, approval=t.approval)
+
+
+def prepare(t, mp, *, third=False):
     def forbidden(*args, **kw):
         pytest.fail("network")
 
@@ -81,6 +98,8 @@ def prepare(t, mp):
     t.step()
     t.clock.now += 2
     assert [r["status"] for r in t.step()] == ["WAIT_SIGNAL"] * 2
+    if third:
+        _offer_third(t)
     t.opening = t.p["lock_before_ns"] // NS
     points = list(observer.prior.single.schedule(t.rule))
     assert len(points) == 12 and points[-4][-1] < source.NOW < points[-3][-1]
@@ -521,10 +540,21 @@ def test_admission_scope_and_rejection(pair, monkeypatch):
     assert not list(t.store.rglob("candidate-shadow/plan.json"))
     assert not (t.private / "context.json").exists()
     assert poll(t) == held
+    assert poll(t, "reader") == held
+    proof = replace(t.host).day_close(int(t.key))
+    assert proof["body"]["learning"]["evidence"]["decision"]["missing_metrics"] == ["sortino"]
+    assert t.host._get(t.key + "/deferred") == proof["sha256"]
+    assert t.host._get(t.key + "/comparison") is None
     with pytest.raises(ValueError, match="DUTY_UNMEASURED"):
         t.host.readback(int(t.key))
     t.clock.now = t.q["due_ns"] / NS + 1
     assert poll(t, day=t.q["open_ns"])["status"] == "WAIT_SIGNAL"
+
+    _handover(t, proof)
+    (t.private / "answers.json").unlink()
+    [lost] = replace(t.host).poll("reader", opening=int(t.key))["body"]["days"]
+    assert lost["status"] == "FAULT"
+    assert not (t.private / "answers.json").exists()
 
 
 @pytest.mark.parametrize("defect", ["timeout", "expiry", "unknown", "zero", "units"])
@@ -573,6 +603,14 @@ def test_obstruction(pair, monkeypatch, defect):
     assert (row["status"], row.get("reason")) == expected, row
     count = len(attempts)
     assert poll(t) == row and poll(t, "reader")["obstruction"] == row["obstruction"]
+    if defect == "unknown":
+        assert t.host._get(t.key + "/deferred") is None
+        with pytest.raises(ValueError, match="DUTY_UNMEASURED"):
+            t.host.day_close(int(t.key))
+    else:
+        proof = replace(t.host).day_close(int(t.key))
+        assert proof["body"]["learning"]["evidence"]["obstruction"] == row["obstruction"]
+        assert t.host._get(t.key + "/deferred") == proof["sha256"]
     assert len(attempts) == count and len(t.starts) == 4
     (path,) = t.store.rglob("s4-schedule/obstruction.json")
     item = s.read_v1(path)
@@ -621,7 +659,7 @@ def test_calendar_hold_checks_archives_without_fetch(pair, monkeypatch):
     import json
 
     t = pair
-    prepare(t, monkeypatch)
+    prepare(t, monkeypatch, third=True)
     t.funding_minutes = [1440, 1200, 960, 720, 480, 240, 0]
     reader = research.research.public
     original = reader.read_page
@@ -653,3 +691,187 @@ def test_calendar_hold_checks_archives_without_fetch(pair, monkeypatch):
         path.write_bytes(raw)
         assert poll(t, "reader")["status"] == "HOLD_RESEARCH"
     assert len(t.pages) == count
+
+    held = replace(t.host).day_close(int(t.key))
+    assert held["body"]["status"] == "HOLD_RESEARCH"
+    assert (
+        held["body"]["learning"]["evidence"]["decision"]
+        == s.read_v1(t.private / "research.json")["decision"]
+    )
+    assert t.host._get(t.key + "/deferred") == held["sha256"]
+    assert t.host._get(t.key + "/readback") is None
+    _handover(t, held)
+    _two_later_days(t, monkeypatch, held)
+    assert len(t.pages) == count
+
+
+def _handover(t, held):
+    host = replace(t.host)
+    origin = host._get("learning-origin")
+    run = s.journal.Run(t.run.id + 1, t.run.sha, t.run.created + 86400, 1)
+    t.clock.now = run.created + 1
+    case = dict(run=run.identity(), attempt=run.attempt, authority="NONE", **origin["scope"])
+    from pathlib import Path
+
+    receiver, store = subject.signals._layout(Path(t.q["root"]) / "copy")[:2]
+    with (
+        subject.history.bind(host, host._plan(), t.q, lambda: None),
+        s.offline_copy(receiver, store),
+    ):
+        tomorrow = s.evaluation.core._day_history.get()
+        assert tomorrow is not None and tomorrow.store == store
+        with pytest.raises(ValueError, match="HISTORY_INSTRUMENT"):
+            tomorrow.before(tomorrow.store, run, dict(case, native="OTHER"), starting=True)
+        cut = tomorrow.before(tomorrow.store, run, case, starting=True)
+        assert tomorrow.before(tomorrow.store, run, case, starting=False) == cut
+    [parent] = cut["deferred"]
+    assert parent["day"] == t.key and parent["reason"] == held["body"]["reason"]
+    assert parent["decision"] == held["body"]["learning"]["evidence"]["decision"]
+    assert cut["comparisons"] == [] and set(cut["readers"]) == {"1", "2", "4", "5"}
+    assert tomorrow._holds(cut) == [parent]
+    bad = dict(cut, at_ns=cut["previous"][t.key]["held"]["at_ns"])
+    with pytest.raises(ValueError, match="HOLD_TIME"):
+        tomorrow._holds(bad)
+    plan = dict(origin["scope"], slot=parent["slot"], open_ns=t.q["open_ns"])
+    assert tomorrow.research_inputs(dict(plan, slot=3)) == []
+    with pytest.raises(ValueError, match="HOLD_PARENT"):
+        tomorrow.research_inputs(dict(plan, native="OTHER"))
+    assert tomorrow.research_inputs(plan) == [parent]
+    assert host._get(tomorrow.key + "/research-inputs")["parents"] == [parent]
+
+    key = "synthetic"
+    path = tomorrow.store / key / "research/s4-schedule/design.json"
+    path.parent.mkdir(parents=True)
+    s.publish_v1(path, s.sealed(plan))
+    tomorrow._verify_inputs(cut, key)
+    witness = t.vault / tomorrow.key / "research-inputs.json"
+    raw = witness.read_bytes()
+    witness.unlink()
+    with pytest.raises(ValueError, match="DUTY_LOST"):
+        tomorrow._verify_inputs(cut, key)
+    assert not witness.exists()
+    witness.write_bytes(raw)
+    tomorrow._verify_inputs(cut, key)
+
+
+def _two_later_days(t, mp, held):
+    """Real held day, custody and pair orchestration. Simulate later single-day measurements."""
+    entries = t.host._plan()["days"]
+    day = int(t.key)
+    second = day + s.DAY
+    third = second + s.DAY
+    origin = t.host._get("learning-origin")
+    single = subject.Programme._single_readback
+    calls = []
+    original_final = subject.Programme._final
+
+    def final(host, entry, end):
+        if entry["preview"]["body"]["open_ns"] == day:
+            return original_final(host, entry, end)
+        assert end["status"] == "MEASURED"
+
+    mp.setattr(subject.Programme, "_final", final)
+
+    def measured(host, opening, plan):
+        if opening == day:
+            return single(host, opening, plan)
+        entry = entries[1 if opening == second else 2]
+        end = host._get(f"{opening}/end")
+        return s.sealed(
+            dict(
+                authority="NONE",
+                status="READBACK_ONLY",
+                preview=entry["preview"]["sha256"],
+                manifest=end["manifest"],
+                report=end["report"],
+                funding=s.dg([opening, "funding"]),
+                learning=dict(origin=s.dg(origin)),
+                day=dict(status="MEASURED", open_ns=opening, **origin["scope"]),
+            )
+        )
+
+    run, guards, grid, _, _ = prior.overlap_inputs(
+        entries[2]["preview"]["body"]["lock_before_ns"] + s.MIN
+    )
+
+    def joint(left, right, first, last, work, guard):
+        calls.append((left["open_ns"], right["open_ns"]))
+        guard()
+        return run()
+
+    mp.setattr(subject, "_original_contract", lambda e: True)
+    mp.setattr(subject.Programme, "_single_readback", measured)
+    mp.setattr(subject.ready, "originals", joint)
+    from types import SimpleNamespace
+
+    def publish(opening):
+        t.clock.now += 86400
+        host = replace(t.host)
+        key = str(opening)
+        if opening == third:
+            host._put(key + "/claim", entries[2]["preview"]["sha256"], lambda: None)
+            host._put(key + "/manifest", s.dg(key), lambda: None)
+        host._put(
+            key + "/end",
+            dict(
+                status="MEASURED",
+                manifest=host._get(key + "/manifest"),
+                report=s.dg([key, "report"]),
+            ),
+            lambda: None,
+        )
+        host._put(key + "/research", dict(case="synthetic", origin=s.dg(origin)), lambda: None)
+        packet = host.readback(opening)
+        body = packet["body"]
+        if opening == second:
+            assert (
+                not calls
+                and "originals" not in body
+                and body["pair_gap"]["parent"] == held["sha256"]
+            )
+            with pytest.raises(ValueError, match="DUTY_UNMEASURED"):
+                host.originals(day)
+        else:
+            assert body["originals"]["body"]["minutes"] == len(guards) == 720
+        with pytest.raises(ValueError, match="DUTY_READBACK"):
+            host.series_close()
+        return packet["sha256"]
+
+    expected = [publish(second)]
+    notices = []
+
+    def resume(seconds):
+        assert 0 < seconds <= 60 and len(expected) == 1
+        assert t.host._get(f"{second}/readback")["readback"] == expected[0]
+        expected.append(publish(third))
+        return True
+
+    report = replace(t.host).drive(
+        "reader",
+        event=SimpleNamespace(clear=lambda: None, wait=resume),
+        notify=lambda key, item: notices.append(item) or key,
+        retry_ns=NS // 2,
+    )
+    first, following, last = report["body"]["days"]
+    assert notices and first["status"] == "HOLD_RESEARCH"
+    assert [following["readback"], last["readback"]] == expected
+    assert len(expected) == 2
+    host = replace(t.host)
+    ledger = host.series_close()
+    assert ledger == replace(host).series_close()
+    proof = ledger["body"]
+    assert proof["status"] == "INCOMPLETE" and not proof["learning_effect_confirmed"]
+    assert [r["status"] for r in proof["days"]] == ["HOLD_RESEARCH", "MEASURED", "MEASURED"]
+    gap, valid = proof["pairs"]
+    assert gap["status"] == "NOT_COMPARABLE" and gap["missing"] == [day] and "minutes" not in gap
+    assert valid["minutes"] == 720 and set(calls) == {(second, third)}
+    grid["index"][min(grid["index"])][4] = "1.01"
+    with pytest.raises(ValueError, match="ORIGINAL_CANDLE"):
+        host.series_close()
+    grid["index"][min(grid["index"])][4] = "1"
+    (t.vault / t.key / "deferred.json").unlink()
+    with pytest.raises(ValueError, match="DUTY_LOST"):
+        host.readback(second)
+    assert host.readback(third)["body"]["originals"]["body"]["minutes"] == 720
+    with pytest.raises(ValueError, match="DUTY_LOST"):
+        host.series_close()
