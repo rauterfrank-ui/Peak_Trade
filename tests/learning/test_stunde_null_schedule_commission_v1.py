@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 import pytest
+from nacl.signing import SigningKey
 from scripts.ops import offline_schedule_commission_v1 as api
 from tests.learning import test_stunde_null_schedule_qualification_v1 as fixture
 from tests.learning.test_stunde_null_schedule_qualification_v1 import (
@@ -29,6 +30,53 @@ from tests.learning.test_stunde_null_schedule_storage_v1 import pressure as pres
 pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 s, q, duty = api.s, api.q, api.duty
 Archive = api.custody.Archive
+
+
+def fake_keys(existing=None):
+    return {
+        role: (existing or {}).get(role) or SigningKey.generate() for role in api.mandates.ROLES
+    }
+
+
+def public(keys):
+    return {role: [bytes(key.verify_key).hex()] for role, key in keys.items()}
+
+
+def confirmations(case, keys, at):
+    m = api.mandates
+    proofs = {}
+    for role in m.ROLES:
+        key = public(keys)[role][0]
+        msg = m.trace.message(case, m.VERSION, role, m.content(role, key, proofs), at)
+        proofs[role] = {key: dict(at_ns=at, signature=keys[role].sign(msg).signature.hex())}
+    return proofs
+
+
+def confirmed(archive, packet, keys):
+    m = api.mandates
+    now = duty.now()
+    case = m.challenge(
+        packet["body"],
+        archive,
+        generation=1,
+        origin=s.dg("test"),
+        known_ns=now,
+        until_ns=now + 10 * s.DAY,
+        inputs_until_ns=now + s.DAY,
+        keys=public(keys),
+    )
+    proof = s.sealed(dict(case=case, proofs=confirmations(case, keys, now)))
+    pin = s.dg(case)
+    ref = m.bind(
+        archive,
+        packet,
+        proof,
+        current=lambda cycle: pin,
+        latest=lambda cycle: s.dg("test"),
+        clock=duty.now,
+        veto=lambda: False,
+    )
+    return api.Commission(archive, packet["sha256"], lambda: False, ref)
 
 
 def make(parent, cycle):
@@ -126,6 +174,8 @@ def commissioned(prepared, pressure, monkeypatch):
         rows = [dict(day=key, estimate=dict(packets=2)) for key in terms]
         body = dict(
             status="PLAN_ONLY",
+            start_ns=duty.now(),
+            latest_start_ns=duty.now() + s.DAY,
             finish_ns=duty.now(),
             authority="NONE",
             inputs=s.dg(entries),
@@ -170,8 +220,8 @@ def commissioned(prepared, pressure, monkeypatch):
         archive=t.archive,
         timing=dict(storage_profile=profile),
     )
-    t.archive.retain(packet, trusted=packet["sha256"])
-    t.owner = api.Commission(t.archive, packet["sha256"], lambda: False)
+    t.signers = fake_keys(t.keys)
+    t.owner = confirmed(t.archive, packet, t.signers)
 
     def provide(request, missing):
         assert request["body"]["request"] == t.owner.trusted
@@ -263,6 +313,12 @@ def test_real_joint_provision_restart(lab, pressure, monkeypatch):
     _, _, observations, wake = lab
     monkeypatch.setattr(duty, "now", capacity.p.clock)
     items = capacity.entries(lab)
+    keys = fake_keys()
+    for entry in items:
+        entry["draft"]["journal"]["keys"] = {
+            channel: {r: public(keys)[r][0] for r in ("author", "witness")}
+            for channel in q.ready.study.CHANNELS
+        }
     profile = capacity.profile(items)
     archive = make(Path(profile["office"]).parent, profile["cycle"])
     roles = {k: k for k in ("author", "witness", "supervisor", "reader", "custodian")}
@@ -316,8 +372,7 @@ def test_real_joint_provision_restart(lab, pressure, monkeypatch):
             storage_profile=profile,
         ),
     )
-    archive.retain(packet, trusted=packet["sha256"])
-    owner = api.Commission(archive, packet["sha256"], lambda: False)
+    owner = confirmed(archive, packet, keys)
     monkeypatch.setattr(q, "_release", lambda r, v: None)
 
     class Stop(Exception):

@@ -12,6 +12,7 @@ import unicodedata
 
 from scripts.ops import offline_schedule_bootstrap_v1 as boot
 from scripts.ops import offline_schedule_continuity_v1 as duty
+from scripts.ops import offline_schedule_mandate_v1 as mandates
 from scripts.ops import offline_schedule_programme_custody_v1 as custody
 
 s, check, q = duty.s, duty.check, duty.qualification
@@ -340,9 +341,17 @@ class Commission:
     archive: custody.Archive
     trusted: str
     veto: object
+    mandate: mandates.Mandate
+
+    def _stop(self):
+        if self.veto() is not False:
+            return True
+        check(type(self.mandate) is mandates.Mandate, "MANDATE_MISSING")
+        self.mandate.active(self.archive, duty.now)
+        return self.veto() is not False
 
     def _guard(self):
-        check(self.veto() is False, "COMMISSION_VETO")
+        check(self._stop() is False, "COMMISSION_VETO")
         self.archive.verify()
 
     def _request(self):
@@ -350,6 +359,14 @@ class Commission:
         self._guard()
         order = s.read(self.archive.original(self.trusted), self.trusted)
         profile = _layout(order, self.archive)
+        case = self.mandate.reopen(self.archive, order, duty.now)
+        if self.archive.lookup("commission/previews") is None:
+            first = str(order["calendar"]["days"][0]["open_ns"])
+            if self.archive.heads(first)[0] == 0:
+                plan = order["plan"]["body"]
+                self.mandate.initial(self.archive, case, duty.now)
+                check(plan["start_ns"] < case["inputs_until_ns"], "MANDATE_INPUT_TIME")
+                check(duty.now() <= plan["latest_start_ns"], "MANDATE_LATE")
         check(self.archive.lookup("commission/request") in (None, self.trusted), "COMMISSION_REUSE")
         for key in ("office", "vault", "budget", "effects"):
             duty.storage._identity(profile[key])
@@ -362,13 +379,17 @@ class Commission:
         plan = order["plan"]
         priced, grid = calendar(order["entries"], order["terms"])
         deadline = grid["latest_preview_ns"]
+        case = self.mandate.reopen(self.archive, order, duty.now)
+        tips = {key: self.archive.heads(key) for key in profile["days"]}
+        first = str(grid["days"][0]["open_ns"])
 
         def before_development():
             self._guard()
             check(duty.now() <= deadline, "COMMISSION_DEVELOPMENT")
+            if tips[first][0] == 0:
+                self.mandate.initial(self.archive, case, duty.now)
 
         before_development()
-        tips = {key: self.archive.heads(key) for key in profile["days"]}
 
         def checkpoint(day, pin):
             before_development()
@@ -430,6 +451,7 @@ class Commission:
                     if self.archive.lookup(row["address"]) is None
                 ]
                 if missing:
+                    self._guard()
                     provide(request, tuple(missing))
                     self._guard()
                     missing = [key for key in missing if self.archive.lookup(key) is None]
@@ -457,7 +479,7 @@ class Commission:
         for entry in plan["days"]:
             p = entry["preview"]["body"]
             self._guard()
-            duty._guard(plan, self.veto, p)
+            duty._guard(plan, self._stop, p)
             check((duty.now() // duty.NS + 1) * duty.NS < p["development_ns"], "DUTY_LATE")
 
     def _assignment(self, packet, order):
@@ -580,7 +602,7 @@ class Commission:
                     trusted=approved,
                     revision=order["revision"],
                     approval=approval,
-                    veto=self.veto,
+                    veto=self._stop,
                     keeper=journal,
                     resume=True,
                 )
@@ -591,11 +613,11 @@ class Commission:
             and consent["body"]["operator"] == approval.operator,
             "COMMISSION_APPROVAL",
         )
-        host = duty.Programme(office, vault, approved, self.veto, journal)
+        host = duty.Programme(office, vault, approved, self._stop, journal)
         check(host._plan() == plan, "COMMISSION_PLAN")
         duty.dispatch.verify(office, approved, journal)
         for entry in plan["days"]:
-            duty._guard(plan, self.veto, entry["preview"]["body"])
+            duty._guard(plan, self._stop, entry["preview"]["body"])
             duty._reopen(plan, entry, journal, full=True)
         self._guard()
         self.archive._store("commission/registered", packet)
