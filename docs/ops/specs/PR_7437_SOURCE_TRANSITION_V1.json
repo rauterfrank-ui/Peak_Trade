@@ -1,22 +1,14 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7898,
-  "candidate_source_commit": "82b7570ea32cdf392f4cf8db187a8f4cdfbd55c4",
+  "pull_request": 7900,
+  "candidate_source_commit": "e958bdb0ea531a17cc88efa75f16ddfedd08c3f1",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "5122d797dfe2c90d1f95fee0cb37c54039a6a61ace2758a36948d809bd5c5c7a",
+  "operating_delta_sha256": "31c3bd28a7f435103f67b4b31667d8f92cd799e460e181e790aab62bab0c05c9",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/ops/specs/learning_stunde_null_v1/Schutzfragen.md",
-    "scripts/ops/admit_scheduled_learning_v1.py",
-    "scripts/ops/offline_schedule_history_v1.py",
-    "src/experiments/scheduled_learning_cycle_v1.py",
-    "src/experiments/scheduled_shadow_feedback_v1.py",
-    "src/learning/stunde_null_protection_review_v1.py",
-    "src/learning/stunde_null_protection_v1.py",
-    "tests/learning/test_stunde_null_protection_review_v1.py",
-    "tests/learning/test_stunde_null_protection_v1.py",
-    "tests/learning/test_stunde_null_schedule_journey_v1.py",
-    "tests/ops/test_scheduled_learning_research_v1.py"
+    "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
+    "tests/learning/test_stunde_null_schedule_custodian_v1.py",
+    "tests/learning/test_stunde_null_schedule_operations_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
