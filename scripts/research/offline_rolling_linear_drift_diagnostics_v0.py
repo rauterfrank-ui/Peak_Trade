@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-from src.research.longer_chronological_pit_acquisition_v1.archive_root import (
-    located_runtime_evidence_20260520,
-)
 
 import argparse
 import json
@@ -25,6 +22,9 @@ from research.linear_evidence.drift import (  # noqa: E402
 from scripts.ops.primary_evidence_retention_v0 import (  # noqa: E402
     verify_manifest_sha256,
     write_manifest_sha256,
+)
+from src.research.longer_chronological_pit_acquisition_v1.archive_root import (  # noqa: E402
+    located_runtime_evidence_20260520,
 )
 from src.research.offline_parameter_sensitivity_productive_input_join_materializer_v0 import (  # noqa: E402
     MaterializationStatus,
