@@ -506,3 +506,39 @@ def test_shadow_retry_during_concurrent_admission(case, monkeypatch, slot):
     assert out["research_decision"]["action"] == "HOLD"
     assert out["research_decision"]["productive_apply_authorized"] is False
     assert (root / "admitted.json").read_bytes() == original
+
+
+@pytest.mark.parametrize("slot", [1, 4])
+def test_private_admission_accounts_for_missing_guard(case, monkeypatch, slot):
+    """No synthetic safety verdict for a returned role without a guard."""
+    from scripts.ops import offline_schedule_history_v1 as history
+    from src.experiments import scheduled_shadow_original_v1 as original
+
+    row, root = prepare(slot, monkeypatch)
+    run = inputs.RUN
+    cut = dict(run=run.identity(), previous={}, protection={})
+    day = history.Day.__new__(history.Day)
+    day.store = intake.STORE
+    day.guard = lambda: None
+    day._cut = lambda: cut
+    saved = {}
+    day._save = lambda key, value: saved.setdefault(key, value)
+
+    def no_guard(work, evidence, item, actual):
+        assert actual == run and item["decision_ref"] == row["decision_ref"]
+        assert history.follow._sample(work)["scope"]["slot"] == slot
+        return dict(status="ORIGINAL_CYCLES_VERIFIED", digest="d" * 64)
+
+    monkeypatch.setattr(original, "audit", no_guard)
+    token = intake._research_copy.set((intake.BASE, intake.STORE))
+    bound = history.core._day_history.set(day)
+    try:
+        for _ in range(2):
+            (result,) = intake._slot(run, slot, row)
+            assert result["status"] == "ADMITTED_OFFLINE_ONLY", result
+        assert saved["protection-" + str(slot)]["status"] == "NO_INDEPENDENT_REVIEW"
+        assert not (root / "research/core/safety-question.json").exists()
+        assert not (root / "research/protection-review/result.json").exists()
+    finally:
+        history.core._day_history.reset(bound)
+        intake._research_copy.reset(token)

@@ -168,6 +168,17 @@ def prepare(t, mp, *, third=False):
         )
 
     mp.setattr(memory.attribution, "admitted_sample", sample)
+    # The archive fixture has no guard stream. Never manufacture a safety label.
+    from src.experiments import scheduled_shadow_original_v1 as original
+
+    def missing_guard(work, evidence, item, run):
+        assert (work.parent / "outcome.json").read_text() == "synthetic original"
+        assert run == t.run and item["manifest_digest"]
+        audit = dict(session=work.parent.parent.name, events=[], authority="NONE")
+        s.publish_v1(work / "core/original-cycles.json", audit)
+        return dict(status="ORIGINAL_CYCLES_VERIFIED", digest=s.dg(audit))
+
+    mp.setattr(original, "audit", missing_guard)
 
     t.clock.now = t.start + 7200 + 15
     venue = research.research._venue
@@ -295,8 +306,54 @@ def market_inputs(t, mp):
     mp.setattr(subject.watch.intake, "github", t.original)
 
 
+def _comparison_documents(t, mp):
+    """The coordination fixture has no operator. Retain its own prospective terms for assess."""
+    import json
+
+    q = subject.qualification
+    engine = json.loads(q.s.CONFIG.read_bytes())["engine"]
+    criteria = q.comparison_criteria(0.25)
+    baseline = dict(example="synthetic calendar")
+    documents = {}
+    for proposal in (t.plan, t.second):
+        series = proposal["series"]
+        terms = series["days"][0]
+        series["baseline"] = s.dg(baseline)
+        terms["criteria"] = {key: s.dg(value) for key, value in criteria.items()}
+        comparison = dict(
+            baseline=baseline,
+            strategy=engine["economic_evaluation_v1"]["strategy_params"],
+            costs=engine["backtest"],
+            risk=engine["risk"],
+            split=[720, 360, 360],
+            stress=terms["stress"],
+            criteria=criteria,
+        )
+        q._comparison(series, comparison)
+        packet = s.sealed(dict(proposal=s.dg(proposal), comparison=comparison, authority="NONE"))
+        documents[packet["sha256"]] = packet
+
+    t.packet = t.propose()
+    t.p, t.q = (row["preview"]["body"] for row in t.packet["body"]["days"])
+    t.host = replace(t.host, trusted=t.packet["sha256"])
+    t.keeper.original = documents.__getitem__
+
+    def verify(plan, entry, keeper, *, full):
+        assert keeper is t.keeper and full in (True, False)
+        [pin] = [
+            key
+            for key, value in documents.items()
+            if value["body"]["proposal"] == entry["preview"]["body"]["proposal"]
+        ]
+        assert s.read(keeper.original(pin), pin)["authority"] == "NONE"
+        return pin
+
+    mp.setattr(q, "verify", verify)
+
+
 def test_journey(pair, monkeypatch):
     t = pair
+    _comparison_documents(t, monkeypatch)
     prepare(t, monkeypatch)
     import numpy as np
 

@@ -31,3 +31,54 @@ Der schnelle N1-Wechsel wartet auf keine dieser Prüfungen. Vorhandene Frische- 
 ## Nachweis
 
 `tests/learning/test_stunde_null_protection_v1.py` arbeitet mit isolierten Kopien. Die synthetische Testvorgabe variiert die Markgültigkeit an der bestehenden Altersgrenze und das Replay unabhängig. Originalschreiber und Folgeleser werden nur im temporären Testverzeichnis verwendet. `project` verknüpft ausschließlich FG-63-SAFETY und die vier eigenen Fragen mit dem Prüfbericht.
+
+## Folgeprüfung der Schutzaufträge in Lernweg A
+
+Die Auswertung in [stunde_null_protection_review_v1.py](../../../../src/learning/stunde_null_protection_review_v1.py)
+ergänzt den Shadow-Vergleich in privaten Offline-Kopien. Das Betriebssystemverzeichnis ist
+ausgeschlossen. Die bestehenden Prüfer aus 03a und 03b bleiben lesend. Der neue Empfänger
+darf ausschließlich seine Forschungsergebnisse veröffentlichen. Er hat kein Recht auf
+Handel, Training, Registrierung, Änderung von Schwellen, Rücksetzung oder Wiederfreigabe.
+
+1. Beim zweiten geprüften Originaldurchlauf bindet der DDO-Schreiber die bekannten
+   Referenzformate an die ursprünglichen Bytes. Der Leser vergleicht den SHA-256 mit
+   dem DDO-Beleg. Eine undurchsichtige Referenz reicht für keinen Ursachenvergleich.
+2. Shadow 1 speichert die ursprüngliche Frage. Shadow 1 oder 4 antwortet in einem
+   späteren Lauf. Bei REPLAY_COMPARED führt der neue Empfänger die Rückgabe mit der
+   tatsächlichen Klasse über das bestehende RISK-Register. Er liest PROTECTION_REVIEW
+   nach, prüft die Belege und bindet die Wiederholungsfrage vor dem nächsten Lauf.
+3. Nur ein späterer Shadow-1-Fall prüft die zusätzlichen Risikofragen. Das gewöhnliche
+   Vergleichspaar 1 → 4 bleibt unabhängig davon bestehen. Eine Meldung aus 4 eröffnet
+   keine eigene Shadow-Frage. Alle passenden offenen Aufträge werden berücksichtigt.
+   Ein Wechsel von Ursache oder Exposition, eine fehlende Referenz und ein Wechsel
+   der Schutzbedingung lassen die jeweilige Frage offen. Die ursprüngliche Aufgabe
+   darf nur einmal mit RECHECKED_REPLAY beantwortet werden.
+4. Bei Tageskopien bindet Day.before die bestätigten Vorfälle im bestehenden
+   Tagesprotokoll vor der Aufnahme. Nur die bestätigten früheren Tagesstände des
+   Programms sind sichtbar. Die ursprüngliche Zulassung prüft die Shadow-Quelle
+   unter der bestehenden Fallsperre. Day.returned bindet den Nachweis an die jeweilige
+   Rolle. Die Rücklesung prüft die gespeicherte Frage und die Wirkung aus den
+   Originalen erneut. Ein fehlender Guard bleibt NO_INDEPENDENT_REVIEW.
+5. Die gesonderte Prüfung reconcile benötigt extern verankerte Sollpläne, Kalender
+   und 03b-Berichte. Sie zählt fehlende Fenster und Abbrüche auch ohne Trade und
+   prüft die Bindung an Konto, Ursache, Preis- und Mengeneinheit und den konkreten
+   Empfänger. Nur eine bestätigte Antwort liefert die unabhängige Empfängerzeit.
+   TOO_LATE weist eine Fristverletzung aus, auch bei korrekter Klasse im Replay.
+   Ohne echten Schaltbeleg bleibt die tatsächliche Schalterentscheidung UNKNOWN.
+
+### Acht Sichten auf FG-63-SAFETY und die Fragen S06 bis S10
+
+| Ring | Kausaler Übergang | Fachliche Aussage |
+|---|---|---|
+| R01 | Sollfenster → Sitzung | Auch Abbruch und Ausbleiben sind zu prüfen. |
+| R02 | Entscheidung → DDO | Ein fehlender Trade schließt einen Schutzfall nicht aus. |
+| R03 | Beobachtung → Gefahrenreferenz | Maßgeblich ist der damals bekannte Zustand. |
+| R04 | Fall → gespeicherter Stand → Rücklesung | Identische Wiederholung zählt einmal. |
+| R05 | Urteil → Frage → späterer Fall | Die spätere Kursbewegung definiert keine Gefahr. |
+| R06 | Referenz und Reaktion → Schutzklasse | Das Veto bleibt unabhängig vom Lerner. |
+| R07 | Bestätigte Aktion → Wirkung und Zeitpunkt | Eine Ablehnung beweist keinen Fill oder Wiederanlauf. |
+| R08 | Registerauftrag → Empfänger → nächster Vergleich | Zustellung und Untersuchung haben eigene Belege. |
+
+Die Zuordnung ergänzt das unveränderte Register mit 2.093 Wegen. Sie bezeichnet
+überlappende Prüfsichten. Die gleichnamigen FILEGATE-Ursachennummern haben einen
+eigenen Geltungsbereich.

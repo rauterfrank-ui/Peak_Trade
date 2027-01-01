@@ -351,7 +351,14 @@ def test_wrong_exposure_or_resealed_start_is_rejected(tmp_path, monkeypatch):
         evaluate(args, work)
     args["observations"]["1"]["contracts"] = 0
     bind(work, args, False)
-    x.feedback.review(work, "safety", run.created - 1)
+    with pytest.raises(ValueError, match="START"):
+        x.feedback.review(work, "safety", run.created - 1)
+    effect = work / "core/safety-effect.json"
+    assert not effect.exists() and not (work / "core/safety-question.json").exists()
+    x.feedback.review(work, "safety", run.created)
+    record = x.feedback.read_v1(effect)
+    effect.unlink()
+    x.feedback.publish_v1(effect, dict(record, run_created=run.created - 1))
     with pytest.raises(ValueError, match="START"):
         evaluate(args, work)
 

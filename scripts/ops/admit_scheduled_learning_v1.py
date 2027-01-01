@@ -372,6 +372,13 @@ def _consume(run, slot, row, item, root, prepared, *, research=False, lease=None
     publish_v1(root / "admitted.json", packet)
     with replay_point("admission_readback"):
         require(read_v1(root / "admitted.json") == packet, "ADMISSION_READBACK_CHANGED")
+    if slot in (1, 4) and _research_copy.get() is not None:
+        from src.experiments import scheduled_core_learning_v1 as core
+
+        history = core._day_history.get()
+        if history is not None:
+            with exclusive_v1(root / ".research.lock"):
+                history.protect(run, root, packet, case)
     return dict(
         status="ADMITTED_OFFLINE_ONLY",
         review_key=item["review_key"],
