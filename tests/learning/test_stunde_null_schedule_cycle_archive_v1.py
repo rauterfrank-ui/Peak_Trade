@@ -94,10 +94,8 @@ def lab(tmp_path, monkeypatch):
 
     def terminal(**changes):
         p = s.sealed(dict(record, **changes))
-        keeper.lookup = (
-            lambda address: p["sha256"]
-            if address == store.VERSION + "/" + profile["cycle"] + "/terminal"
-            else None
+        keeper.lookup = lambda address: (
+            p["sha256"] if address == store.VERSION + "/" + profile["cycle"] + "/terminal" else None
         )
         keeper.original = lambda pin: effect if pin == effect["sha256"] else p
 
