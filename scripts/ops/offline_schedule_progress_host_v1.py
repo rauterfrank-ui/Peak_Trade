@@ -32,7 +32,7 @@ HEAD = "current.json"
 def _policy(packet, trusted):
     p = s.read(packet, trusted)
     check(
-        set(p)
+        set(p) - {"calendar"}
         == {
             "schema",
             "binding",

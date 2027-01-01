@@ -3,12 +3,14 @@
 from dataclasses import dataclass, replace
 from typing import Callable
 
+from scripts.ops import offline_schedule_admission_v1 as admission
+from scripts.ops import offline_schedule_measurement_v1 as meter
 from scripts.ops import offline_schedule_inputs_v1 as inputs
 from scripts.ops import offline_schedule_confirmations_v1 as auth
 
 s, duty, check, q = inputs.s, inputs.duty, inputs.check, inputs.q
 VERSION = "s4.schedule.providers.v1"
-COSTS = ("primary_bytes", "witness_bytes", "overhead_ns", "replay_ns")
+COSTS = admission.COSTS
 
 
 def comparison(value):
@@ -76,6 +78,80 @@ def calendar(value):
     )
 
 
+def prebind(*, schedule, eligible, **terms):
+    """Project a draft from day grids and eligible lists before the archive has inodes."""
+    grid = calendar(schedule)
+    days = []
+    for row in schedule["openings"]:
+        opening = row["open_ns"]
+        key = str(opening)
+        roster = eligible[key]
+        check(roster and len(set(roster)) == len(roster), "CALENDAR_ROSTER")
+        draft = row["draft"]
+        window = row["window"]
+        observation = draft["windows"][key]
+        development = opening - grid["lead_ns"]
+        days.append(
+            dict(
+                open_ns=opening,
+                start_ns=development - grid["advance_ns"],
+                development_ns=development,
+                journal_lead_ns=draft["journal"]["lead_ns"],
+                observation_start_ns=q.ctx._at(observation["start"]),
+                observation_end_ns=q.ctx._at(observation["end"]),
+                first_close_ns=q.ctx._at(window["first_close"]),
+                second_close_ns=q.ctx._at(window["second_close"]),
+                search_ns=q.ctx._at(window["search_at"]),
+                slot=row["slot"],
+                universe=s.dg(sorted(roster)),
+            )
+        )
+    check(set(eligible) == {str(d["open_ns"]) for d in days}, "CALENDAR_ROSTER")
+    return admission.propose(days=days, **terms)
+
+
+def measure(*, archive, roster, targets, timing, specimens, veto):
+    """Capture registered units for every day. Return an unsigned capacity original only."""
+    duty.h.attribution._offline()
+    check(veto() is False and archive.progress.reservation is not None, "METER_VETO")
+    grant = s.read(archive.progress.grant, archive.progress.reservation["grant"])
+    approved = admission.bound(grant)
+    deadline = approved["start_ns"] - approved["limits"]["start_reserve_ns"]
+
+    def stopped():
+        return veto() is not False or not grant["known_ns"] <= duty.now() <= deadline
+
+    check(not stopped(), "METER_VETO")
+    profile = timing["storage_profile"]
+    scope = inputs.scope(archive, targets, profile, roster)
+    days = {str(d["open_ns"]): d["universe"] for d in approved["days"]}
+    check(
+        set(days) == set(targets) == set(roster) == set(specimens) == set(profile["days"])
+        and all(s.dg(sorted(roster[k]["universe"])) == v for k, v in days.items())
+        and all(s.dg(timing[k]) == s.dg(approved[k]) for k in ("occupied", "start_ns")),
+        "METER_SCOPE",
+    )
+    samples = []
+    for day in days:
+        check(specimens[day], "METER_DAYS")
+        for spec in specimens[day]:
+            samples.append(meter.capture(scope=scope, day=int(day), veto=stopped, **spec))
+    check(
+        not stopped() and inputs.scope(archive, targets, profile, roster) == scope,
+        "METER_CHANGED",
+    )
+    meter.observations(
+        samples,
+        approved,
+        scope,
+        min(duty.now(), deadline),
+        grant,
+    )
+    return dict(
+        targets=targets, timing=timing, scope=scope, samples=samples, reserve=approved["reserve"]
+    )
+
+
 def capacity(value, archive, roster, cutoff, source):
     """Scope-specific observed peaks plus explicit owner reserves. No extrapolation."""
     check(
@@ -88,19 +164,15 @@ def capacity(value, archive, roster, cutoff, source):
     previous = 0
     bounds = set(duty.storage.BOUNDS)
 
-    def numbers(row, lower):
-        check(
-            set(row) == {"bytes", *COSTS}
-            and set(row["bytes"]) == bounds
-            and all(
-                type(v) is int and v >= lower
-                for v in [*row["bytes"].values(), *(row[k] for k in COSTS)]
-            ),
-            "SUPPLIER_UNITS",
-        )
-
-    numbers(value["reserve"], 0)
-    for sample in value["samples"]:
+    admission.units(value["reserve"], 0)
+    samples = value["samples"]
+    if archive.progress.reservation is not None:
+        grant = s.read(archive.progress.grant, archive.progress.reservation["grant"])
+        approved = admission.bound(grant)
+        check(s.dg(value["reserve"]) == s.dg(approved["reserve"]), "METER_RESERVE")
+        deadline = approved["start_ns"] - approved["limits"]["start_reserve_ns"]
+        samples = meter.observations(samples, approved, scope, min(cutoff, deadline), grant)
+    for sample in samples:
         check(
             set(sample) == {"known_ns", "scope", "observed"}
             and sample["scope"] == scope
@@ -109,13 +181,13 @@ def capacity(value, archive, roster, cutoff, source):
             "SUPPLIER_SAMPLE",
         )
         previous = sample["known_ns"]
-        numbers(sample["observed"], 1)
+        admission.units(sample["observed"], 1)
 
     def peak(key, unit=None):
         def read(row):
             return row[unit][key] if unit else row[key]
 
-        return max(read(v["observed"]) for v in value["samples"]) + read(value["reserve"])
+        return max(read(v["observed"]) for v in samples) + read(value["reserve"])
 
     measurement = dict(
         source=source,
@@ -231,6 +303,8 @@ class Suppliers:
                 and row["known_ns"] <= header["known_ns"] <= duty.now() < row["until_ns"],
                 "SUPPLIER_SOURCE",
             )
+            if name == "capacity" and self.archive.progress.reservation is not None:
+                retained = (*retained, item)
             raw[name] = row
         if missing:
             return inputs._pending("AWAITING_ORIGINALS", missing)
@@ -256,6 +330,9 @@ class Suppliers:
         )
         self._guard(pin)
         order = inputs._assemble(index, values, self.archive, history)
+        if self.archive.progress.reservation is not None:
+            grant = s.read(self.archive.progress.grant, self.archive.progress.reservation["grant"])
+            admission.match(order["body"], grant, q.ctx._at)
         plan = order["body"]["plan"]["body"]
         expiry = min(header["until_ns"], *(v["until_ns"] for v in raw.values()))
         # Validate all role/channel and time bindings before the first publication.

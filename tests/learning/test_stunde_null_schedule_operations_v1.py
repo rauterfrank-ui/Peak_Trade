@@ -9,6 +9,7 @@ import pytest
 from nacl.signing import SigningKey
 
 from scripts.ops import offline_schedule_operations_v1 as ops
+from tests.learning import test_stunde_null_schedule_measurement_v1 as measurements
 from tests.learning import test_stunde_null_supervision_v1 as supervisor
 from tests.learning import test_stunde_null_schedule_providers_v1 as fixture
 from tests.learning.test_stunde_null_schedule_continuity_v1 import (
@@ -64,6 +65,9 @@ def separate(monkeypatch, lab, request):
         t.p.update(
             revision="f" * 40, until_ns=f.capacity.p.clock() + 10 * s.DAY, timeout_ns=5 * duty.NS
         )
+        t.p["calendar"] = measurements.confirmation(
+            cycle, t.p, f.capacity.p.clock(), f.capacity.entries(lab)[0]["universe"]
+        )
         service.connect(t)
         t.reserve(True)
         t.host.provision()
@@ -88,6 +92,31 @@ def configure(t):
         )
         draft["preparation"]["freshness"]["xperp_source"] = ops.evidence.q.prep.fresh.BOOK_FIRST
         draft["windows"][str(day)] = dict(start=iso(a - s.DAY), end=iso(a - s.DAY + 959 * s.MIN))
+    cap = t.source["capacity"]
+    specs = {}
+    for day in t.source["calendar"]["openings"]:
+        key = str(day["open_ns"])
+        spec = measurements.specimens(
+            t.raw.root.parent / ("measure-" + key), cap["scope"], int(key)
+        )
+        specs[key] = [{k: spec[k] for k in ("roots", "readers", "expected")}]
+    provider = ops.evidence.providers
+    grant = t.archive.progress.grant["body"]
+    fields = grant["calendar"]["body"]
+    draft = provider.prebind(
+        schedule=t.source["calendar"],
+        eligible={k: v["eligible"] for k, v in t.source["candidates"].items()},
+        **{k: v for k, v in fields.items() if k not in ("days", "schema", "authority")},
+    )
+    assert draft == grant["calendar"]
+    t.source["capacity"] = provider.measure(
+        archive=t.archive,
+        roster=provider.candidates(t.source["candidates"]),
+        targets=cap["targets"],
+        timing=cap["timing"],
+        specimens=specs,
+        veto=lambda: t.veto,
+    )
     t.issue()
     t.row["originals"] = t.raw(t.catalogue)["body"]["originals"]
     t.register()
@@ -231,7 +260,24 @@ def test_mac_to_idle_handoff(run, separate):
         cold.advance(lookup=lambda *_: next(versions), inbox=box)
     if "external" in next(iter(bundle["body"].values()))["body"]:
         order, _ = owner._request()
+        grant = deepcopy(t.connection.grant["body"])
+        approved = grant["calendar"]["body"]
+        for reason, key, value in [
+            ("MISMATCH", "occupied", [[1, 2]]),
+            ("CAPACITY", "ceiling", dict(approved["ceiling"], overhead_ns=1)),
+            ("VOLUME", "volumes", dict.fromkeys(approved["volumes"], 1)),
+        ]:
+            grant["calendar"] = s.sealed(dict(approved, **{key: value}))
+            with pytest.raises(ValueError, match="CALENDAR_" + reason):
+                ops.admission.match(order, grant, ops.evidence.q.ctx._at)
         target = next(iter(bundle["body"].values()))["body"]
+        with pytest.raises(ValueError, match="CALENDAR_LIMITS"):
+            ops.admission.match(
+                order,
+                t.connection.grant["body"],
+                ops.evidence.q.ctx._at,
+                dict(target, stop_reserve_ns=1),
+            )
         assert (
             ops.drill.external_locations(order["plan"]["body"], target["root"])
             == target["external"]

@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4e36f63f9765f5bd74f0efe3d2a911aeb8b58784f8b961f8f0724d02942a5321"
+      "sha256": "f4ff9e6ef7e62d6ada15cda51050b7d40b353bf72d0b634df7d6ea3f05f8af90"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2404,7 +2404,7 @@
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
       "before_sha256": null,
-      "sha256": "50aa5c28de9c7c6d5243aa2ef128ec22f5252e344d02a45acd601643896d5f9a"
+      "sha256": "6950a38b7c5f591f34b166a76b41f250c0c4dd5c1833b5ba5445469052d7d169"
     },
     {
       "path": "docs/ops/specs/learning_stunde_null_v1/Schedule-Rollen.md",
@@ -3247,6 +3247,11 @@
       "sha256": "185b91a32c499f795f53f042038b41ac1f726a723c1e955da62886fc844a1a73"
     },
     {
+      "path": "scripts/ops/offline_schedule_admission_v1.py",
+      "before_sha256": null,
+      "sha256": "7e5a285e2dff2e9c24d6f16c356a430c9c05ae19abb1d93594c61fb9789f55a9"
+    },
+    {
       "path": "scripts/ops/offline_schedule_archive_v1.py",
       "before_sha256": null,
       "sha256": "27221351e58dc70d56c90002d58c9182e24de9f41fe32bfbc89998fb809f54ea"
@@ -3304,7 +3309,7 @@
     {
       "path": "scripts/ops/offline_schedule_evidence_v1.py",
       "before_sha256": null,
-      "sha256": "b5f44f0f6ea6d5101bce431e6b5cfab44513e6cb63ccf411b19bd7324b27fc0b"
+      "sha256": "e055b97ac1feb71b5891b86e047498c868af1b299c2017cdf405abb63eee30d5"
     },
     {
       "path": "scripts/ops/offline_schedule_execution_v1.py",
@@ -3372,6 +3377,11 @@
       "sha256": "69d6dbc0b840345b523683b2db6d2695681d0f278810d196e05040924efd3798"
     },
     {
+      "path": "scripts/ops/offline_schedule_measurement_v1.py",
+      "before_sha256": null,
+      "sha256": "21ea30a22c182cfe0189643a1c140ec4a096c8d3d2ed56f9b1acf4007259fcd8"
+    },
+    {
       "path": "scripts/ops/offline_schedule_observer_v1.py",
       "before_sha256": null,
       "sha256": "e494332dcfda10afdca3cd26406137ddde98b5fb18e143595bf5f82ef3e0bab3"
@@ -3379,7 +3389,7 @@
     {
       "path": "scripts/ops/offline_schedule_operations_v1.py",
       "before_sha256": null,
-      "sha256": "0417d06f8249c428aaa8cc5ebd4b266f93d6d0bcda5dd4142c94b59f406a4163"
+      "sha256": "de29518c3fd85e1de024aa79d27dcf82265e10b8285c9f288e29ee7da07899dc"
     },
     {
       "path": "scripts/ops/offline_schedule_planner_v1.py",
@@ -3399,7 +3409,7 @@
     {
       "path": "scripts/ops/offline_schedule_progress_host_v1.py",
       "before_sha256": null,
-      "sha256": "5742843ca2b662b2ea366c0fa05707e2d4733f5d4bcbaf2342925f47db45300b"
+      "sha256": "7a1c6397c3a44e9d2a257037ae886428d33cdbd79c72961363a1d6e1e977f501"
     },
     {
       "path": "scripts/ops/offline_schedule_progress_v1.py",
@@ -3419,7 +3429,7 @@
     {
       "path": "scripts/ops/offline_schedule_providers_v1.py",
       "before_sha256": null,
-      "sha256": "15355bdcb600c012d0b7ddbe803e533e06957302c5e30dc04fb1cc62d4d3ba83"
+      "sha256": "0c37337affd239b7b1d6e4d957a11848782ed6f0360fdd234a70eb4de1827898"
     },
     {
       "path": "scripts/ops/offline_schedule_public_custody_v1.py",
@@ -3454,7 +3464,7 @@
     {
       "path": "scripts/ops/offline_schedule_rehearsal_v1.py",
       "before_sha256": null,
-      "sha256": "7b55f450f95f6ac0e197e925fb8a3ad88a0d90e5a003aa72debf8bacfa81a6eb"
+      "sha256": "573aaa161eacf9cb1016e64527604bfb547eef54d18267daea873ee407a26b4e"
     },
     {
       "path": "scripts/ops/offline_schedule_requests_v1.py",
@@ -3469,7 +3479,7 @@
     {
       "path": "scripts/ops/offline_schedule_service_control_v1.py",
       "before_sha256": null,
-      "sha256": "83813e552f683143dffb34e25ff357be733b300a199f33c0353c03bdc2341fbc"
+      "sha256": "6280ce6800d88badf928a4b4b3fbcda4fbace6c14c1b3e24ede99444568ae5dd"
     },
     {
       "path": "scripts/ops/offline_schedule_signal_v1.py",
@@ -10154,7 +10164,7 @@
     {
       "path": "tests/learning/test_stunde_null_schedule_custodian_v1.py",
       "before_sha256": null,
-      "sha256": "9f4bf206af8c195060e132610494ebf60ed3343c76b06e529e1356a89e3fc300"
+      "sha256": "c887997eb774abfffbd12d6d316ca0608371f136c0019a1a50ea912ee3c44555"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_cycle_v1.py",
@@ -10222,6 +10232,11 @@
       "sha256": "d5802145e271c6b8f8f2898f5d02d5d6a3ba24c06dd517071b5d215588e46932"
     },
     {
+      "path": "tests/learning/test_stunde_null_schedule_measurement_v1.py",
+      "before_sha256": null,
+      "sha256": "95c3ee7b49a07be474e5cd912ee2d03a2caabb98117f12c1776ce3bf49b03c92"
+    },
+    {
       "path": "tests/learning/test_stunde_null_schedule_measurement_windows_v1.py",
       "before_sha256": null,
       "sha256": "d24e67e4882280b59b41f2e37ef9604223737a77a69ff9c0dc7e03165ac37c39"
@@ -10234,7 +10249,7 @@
     {
       "path": "tests/learning/test_stunde_null_schedule_operations_v1.py",
       "before_sha256": null,
-      "sha256": "1da2582fa6c64f34d93b3e91f6d9d5a5c77a7affce3b7fb7907d8a4a55b82324"
+      "sha256": "8820ed1f51f71abcc11952ab75f5c637c9baa237db08c5ce4daaf85917d5e7c6"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_planner_v1.py",

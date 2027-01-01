@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from scripts.ops import offline_schedule_admission_v1 as admission
 from scripts.ops import offline_schedule_inputs_v1 as inputs
 from scripts.ops import offline_schedule_progress_host_v1 as mac
 from scripts.ops import offline_schedule_confirmations_v1 as auth
@@ -38,7 +39,7 @@ def calendar_end(grant, case):
     return end
 
 
-def _calendar(owner, case, limits):
+def _calendar(owner, order, case, limits):
     progress = owner.archive.progress
     claim = progress.reservation
     if claim is None:
@@ -60,6 +61,7 @@ def _calendar(owner, case, limits):
         and duty.now() < end,
         "DRILL_GRANT",
     )
+    admission.match(order, grant, q.ctx._at, limits)
 
 
 def external_locations(plan, identity):
@@ -161,7 +163,7 @@ def prepare(owner, target, *, trusted, directory):
         and all(row["original"] for row in grid["days"]),
         "DRILL_SCOPE",
     )
-    _calendar(owner, case, limits)
+    _calendar(owner, order, case, limits)
     _locations(order["plan"]["body"], limits)
     for role in ("auditor", "directory"):
         key = limits[role]
@@ -229,7 +231,7 @@ def prepare(owner, target, *, trusted, directory):
     duty.storage._access(ticket, preview=True)
     owner._guard()
     _locations(order["plan"]["body"], limits)
-    _calendar(owner, case, limits)
+    _calendar(owner, order, case, limits)
     check(duty.now() + limits["start_reserve_ns"] <= start, "DRILL_TIMING")
     return s.sealed(
         dict(
@@ -269,7 +271,7 @@ def reopen(intake, plan, *, trusted, programme):
     order, profile = owner._request()
     archive = owner.archive
     case = archive._load("commission/mandate")["body"]["case"]
-    _calendar(owner, case, scope["target"])
+    _calendar(owner, order, case, scope["target"])
     _locations(order["plan"]["body"], scope["target"])
     check(
         s.pin(programme)
@@ -296,7 +298,7 @@ def reopen(intake, plan, *, trusted, programme):
     duty.dispatch.verify(host.office, programme, keeper)
     owner._guard()
     _locations(order["plan"]["body"], scope["target"])
-    _calendar(owner, case, scope["target"])
+    _calendar(owner, order, case, scope["target"])
     return host
 
 
