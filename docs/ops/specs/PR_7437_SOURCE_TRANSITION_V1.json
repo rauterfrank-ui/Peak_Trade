@@ -1,22 +1,17 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7904,
-  "candidate_source_commit": "f94bb24c23713dcbae9a220979a6e28ff46f0df5",
+  "pull_request": 7906,
+  "candidate_source_commit": "1a7201a5a5226b020a5712428d0488496f0ac5b8",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "f85975ba514caba9d4b97e4a225e3ced864a76b7a87406b319612f5f3abc978d",
+  "operating_delta_sha256": "d720b7c607dbc3e3b4579d02defd6700299609dbd141915508c39ec596c838c2",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
-    "scripts/ops/offline_schedule_evidence_v1.py",
     "scripts/ops/offline_schedule_operations_v1.py",
-    "scripts/ops/offline_schedule_progress_host_v1.py",
-    "scripts/ops/offline_schedule_progress_v1.py",
-    "scripts/ops/offline_schedule_providers_v1.py",
-    "scripts/ops/offline_schedule_rehearsal_v1.py",
-    "scripts/ops/offline_schedule_service_control_v1.py",
-    "tests/learning/test_stunde_null_schedule_custodian_v1.py",
-    "tests/learning/test_stunde_null_schedule_measurement_v1.py",
-    "tests/learning/test_stunde_null_schedule_operations_v1.py"
+    "scripts/ops/offline_schedule_programme_custody_v1.py",
+    "scripts/ops/offline_schedule_storage_v1.py",
+    "tests/learning/test_stunde_null_schedule_archive_keys_v1.py",
+    "tests/learning/test_stunde_null_schedule_cycle_archive_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
