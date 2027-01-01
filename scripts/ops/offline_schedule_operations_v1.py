@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Callable
 
+from scripts.ops import offline_schedule_admission_v1 as admission
 from scripts.ops import offline_schedule_evidence_v1 as evidence
 from scripts.ops import offline_schedule_progress_host_v1 as mac
 from scripts.ops import offline_schedule_rehearsal_v1 as drill
@@ -28,6 +29,7 @@ class Custody:
     def open(self, directory, veto):
         policy = s.read(self.origin, self.trusted)
         grant = mac._policy(self.grant, self.grant_pin)
+        admission.bound(grant)
         check(
             grant["binding"] == mac.proof.scope(policy["cycle"], self.trusted, policy["progress"])
             and type(directory) is drill.auth.Directory
@@ -79,6 +81,10 @@ def _mapping():
 def _prepare(owner, grant, directory, targets, expected):
     order, _ = owner._request()
     check(order["revision"] == grant["revision"], "OPERATIONS_REVISION")
+    case = owner.archive._load("commission/mandate")["body"]["case"]
+    end = drill.calendar_end(grant, case)
+    check(duty.now() < end, "OPERATIONS_EXPIRED")
+    admission.match(order, grant, evidence.q.ctx._at)
     roster = _roster(order)
     request = dict(
         schema=VERSION,
@@ -113,7 +119,7 @@ def _prepare(owner, grant, directory, targets, expected):
         check(
             shared == common
             and limits["generation_pin"] not in generations
-            and limits["calendar_end_ns"] < grant["until_ns"]
+            and limits["calendar_end_ns"] == end
             and limits["auditor"]
             not in (grant["client"], grant["reader"], grant["binding"]["public"])
             and body["selection"] == request["mapping"]["selection"]
@@ -187,6 +193,7 @@ class Operations:
                 if packet is not None:
                     row = s.read(packet, reference)
                     check(row["revision"] == grant["revision"], "OPERATIONS_REVISION")
+                    drill.calendar_end(grant, row)
                     checked.add(reference)
             return reference
 

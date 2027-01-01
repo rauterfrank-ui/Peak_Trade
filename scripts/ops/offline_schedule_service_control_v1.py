@@ -17,6 +17,7 @@ import time
 
 from nacl.signing import VerifyKey
 
+from scripts.ops import offline_schedule_admission_v1 as admission
 from scripts.ops import offline_schedule_progress_host_v1 as host
 
 s, check = host.s, host.check
@@ -227,6 +228,7 @@ def _binding(assignment, allocation, p):
         and routes["registrar"]["public"] == packet["registrar"],
         "CONTROL_GRANT",
     )
+    admission.confirm(grant, p.get("calendar_pin"))
     return dict(
         schema=VERSION,
         client_uid=allocation["client_uid"],

@@ -3,11 +3,13 @@
 from dataclasses import replace
 from types import SimpleNamespace
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from nacl.signing import SigningKey
 
 from scripts.ops import offline_schedule_operations_v1 as ops
+from tests.learning import test_stunde_null_schedule_measurement_v1 as measurements
 from tests.learning import test_stunde_null_supervision_v1 as supervisor
 from tests.learning import test_stunde_null_schedule_providers_v1 as fixture
 from tests.learning.test_stunde_null_schedule_continuity_v1 import (
@@ -39,12 +41,33 @@ pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 
 @pytest.fixture
-def separate(monkeypatch, lab):
+def separate(monkeypatch, lab, request):
     hosts = []
+    split = getattr(request, "param", False)
+    if split:
+        original = f.capacity.profile
+
+        def profile(items):
+            result = original(items)
+            budget = Path(result["budget"])
+            result["budget"] = str(budget.rename(budget.parent.parent / "ledger"))
+            return result
+
+        monkeypatch.setattr(f.capacity, "profile", profile)
 
     def make(parent, cycle):
-        t = service.setup(parent, parent / "budget", cycle)
-        t.p.update(revision="f" * 40, until_ns=f.capacity.p.clock() + 20 * s.DAY)
+        budget = parent / "budget"
+        if split:
+            budget = parent.parent / "ledger"
+            parent = parent.parent / "custody"
+            parent.mkdir(mode=0o700)
+        t = service.setup(parent, budget, cycle)
+        t.p.update(
+            revision="f" * 40, until_ns=f.capacity.p.clock() + 10 * s.DAY, timeout_ns=5 * duty.NS
+        )
+        t.p["calendar"] = measurements.confirmation(
+            cycle, t.p, f.capacity.p.clock(), f.capacity.entries(lab)[0]["universe"]
+        )
         service.connect(t)
         t.reserve(True)
         t.host.provision()
@@ -69,19 +92,46 @@ def configure(t):
         )
         draft["preparation"]["freshness"]["xperp_source"] = ops.evidence.q.prep.fresh.BOOK_FIRST
         draft["windows"][str(day)] = dict(start=iso(a - s.DAY), end=iso(a - s.DAY + 959 * s.MIN))
+    cap = t.source["capacity"]
+    specs = {}
+    for day in t.source["calendar"]["openings"]:
+        key = str(day["open_ns"])
+        spec = measurements.specimens(
+            t.raw.root.parent / ("measure-" + key), cap["scope"], int(key)
+        )
+        specs[key] = [{k: spec[k] for k in ("roots", "readers", "expected")}]
+    provider = ops.evidence.providers
+    grant = t.archive.progress.grant["body"]
+    fields = grant["calendar"]["body"]
+    draft = provider.prebind(
+        schedule=t.source["calendar"],
+        eligible={k: v["eligible"] for k, v in t.source["candidates"].items()},
+        **{k: v for k, v in fields.items() if k not in ("days", "schema", "authority")},
+    )
+    assert draft == grant["calendar"]
+    t.source["capacity"] = provider.measure(
+        archive=t.archive,
+        roster=provider.candidates(t.source["candidates"]),
+        targets=cap["targets"],
+        timing=cap["timing"],
+        specimens=specs,
+        veto=lambda: t.veto,
+    )
     t.issue()
     t.row["originals"] = t.raw(t.catalogue)["body"]["originals"]
     t.register()
 
 
-def targets(t, request):
+def targets(t, request, **changes):
     now = duty.now()
     auditor = SigningKey.generate()
+    profile = t.values["capacity"]["timing"]["storage_profile"]
+    root = Path(profile["office"]).parent
     limits = dict(
         cycle=t.archive.cycle,
         generation=1,
         request=request["request"],
-        root=duty.storage._identity(str(t.archive.root.parent)),
+        root=duty.storage._identity(str(root)),
         directory=t.directory.public,
         auditor=bytes(auditor.verify_key).hex(),
         ready_ns=now,
@@ -89,9 +139,16 @@ def targets(t, request):
         stop_reserve_ns=s.MIN,
         archive_reserve_ns=s.MIN,
         shutdown_ns=now + 8 * s.DAY,
-        calendar_end_ns=now + 9 * s.DAY,
+        calendar_end_ns=t.connection.grant["body"]["until_ns"] - 5 * duty.NS,
         authority="NONE",
     )
+    if t.archive.root.parent != root:
+        limits["external"] = dict(
+            primary=duty.storage._identity(str(t.archive.root)),
+            witness=duty.storage._identity(str(t.archive.witness)),
+            budget=duty.storage._identity(profile["budget"]),
+        )
+    limits.update(changes)
     result = {}
     for native in request["roster"]:
         challenge = dict(limits, generation_pin=s.dg(["isolated", native]))
@@ -138,7 +195,8 @@ def test_no_self_assignment_or_start():
         replace(op, veto=lambda: True).poll()
 
 
-def test_mac_to_idle_handoff(run):
+@pytest.mark.parametrize("separate", [False, True], indirect=True)
+def test_mac_to_idle_handoff(run, separate):
     t = run
     op = t.ops
     assert replace(op, custody=ops.Custody(t.pair, t.archive.trusted)).poll()["body"][
@@ -200,6 +258,55 @@ def test_mac_to_idle_handoff(run):
     versions = iter([state, None])
     with pytest.raises(ValueError, match="OPERATIONS_CHANGED"):
         cold.advance(lookup=lambda *_: next(versions), inbox=box)
+    if "external" in next(iter(bundle["body"].values()))["body"]:
+        order, _ = owner._request()
+        grant = deepcopy(t.connection.grant["body"])
+        approved = grant["calendar"]["body"]
+        for reason, key, value in [
+            ("MISMATCH", "occupied", [[1, 2]]),
+            ("CAPACITY", "ceiling", dict(approved["ceiling"], overhead_ns=1)),
+            ("VOLUME", "volumes", dict.fromkeys(approved["volumes"], 1)),
+        ]:
+            grant["calendar"] = s.sealed(dict(approved, **{key: value}))
+            with pytest.raises(ValueError, match="CALENDAR_" + reason):
+                ops.admission.match(order, grant, ops.evidence.q.ctx._at)
+        target = next(iter(bundle["body"].values()))["body"]
+        with pytest.raises(ValueError, match="CALENDAR_LIMITS"):
+            ops.admission.match(
+                order,
+                t.connection.grant["body"],
+                ops.evidence.q.ctx._at,
+                dict(target, stop_reserve_ns=1),
+            )
+        assert (
+            ops.drill.external_locations(order["plan"]["body"], target["root"])
+            == target["external"]
+        )
+        chosen = next(iter(report["plans"].values()))
+
+        def resume():
+            ops.drill.reopen(
+                t.reopen(), chosen, trusted=chosen["sha256"], programme=s.dg("missing")
+            )
+
+        with pytest.raises(ValueError, match="DRILL_REGISTERED"):
+            resume()
+        progress = t.archive.progress
+        without_original = replace(t.archive, progress=replace(progress, grant=None))
+        with pytest.raises(ValueError, match="DRILL_GRANT"):
+            ops.drill.reopen(
+                replace(t.reopen(), archive=without_original),
+                chosen,
+                trusted=chosen["sha256"],
+                programme=s.dg("missing"),
+            )
+        for delta in (-1, 1, 5 * duty.NS - 1):
+            mismatch = targets(t, request, calendar_end_ns=t.row["until_ns"] - 5 * duty.NS + delta)
+            with pytest.raises(ValueError, match="DRILL_GRANT"):
+                cold.poll(targets=mismatch, expected=mismatch["sha256"])
+        bad = targets(t, request, external={})
+        with pytest.raises(ValueError, match="DRILL_EXTERNAL"):
+            cold.poll(targets=bad, expected=bad["sha256"])
     assert owner.trusted == report["request"]
     assert t.archive.lookup("commission/request") is None and not t.observations
     changed = deepcopy(result["body"])
@@ -387,3 +494,85 @@ def test_correlated_review_uses_only_bound_generation(pair, monkeypatch):
     seen["generation"] = s.dg("other")
     with pytest.raises(ValueError, match="OPERATIONS_EXERCISE"):
         review()
+
+
+def test_grant_covers_entire_mandate_before_publication(run):
+    t = run
+    grant = t.connection.grant["body"]
+    end = grant["until_ns"] - grant["timeout_ns"]
+    for k, v in (
+        ("known_ns", grant["known_ns"] - 1),
+        ("until_ns", end),
+        ("until_ns", grant["until_ns"] + 1),
+    ):
+        prior = t.row[k]
+        t.row[k] = v
+        t.register()
+        with pytest.raises(ValueError, match="DRILL_GRANT_INTERVAL"):
+            t.ops.poll()
+        t.row[k] = prior
+        assert t.archive.lookup("commission/mandate") is None
+        assert t.archive.lookup("commission/request") is None
+        assert not t.observations
+    assert ops.drill.calendar_end(grant, dict(known_ns=grant["known_ns"], until_ns=end + 1)) == end
+
+
+def test_separated_checkpoint_and_exact_locations(tmp_path):
+    base = tmp_path.resolve()
+
+    def private(name):
+        p = base / name
+        p.mkdir(mode=0o700)
+        return duty.storage._identity(str(p))
+
+    root = private("study")
+    ids = {
+        k: private(k)
+        for k in ("budget", "primary", "witness", "handoff", "failure_custody", "checkpoints")
+    }
+    study = private("study/office")
+    ticket = dict(
+        locations={v[0]: [False, v] for v in [study, *ids.values()]},
+        profile=dict(
+            budget=ids["budget"][0], custody={k: ids[k][0] for k in ("primary", "witness")}
+        ),
+    )
+    plan = dict(
+        storage=s.sealed(ticket),
+        handoff=dict(
+            location=ids["handoff"],
+            custody=dict(root=ids["failure_custody"], checkpoints=ids["checkpoints"]),
+        ),
+    )
+    limits = dict(root=root, external=ids)
+    ops.drill._locations(plan, limits)
+    for k in ids:
+        changed = deepcopy(ids)
+        changed[k][1] += 1
+        for bad in (changed, {label: v for label, v in ids.items() if label != k}):
+            with pytest.raises(ValueError, match="DRILL_EXTERNAL"):
+                ops.drill._locations(plan, dict(limits, external=bad))
+    for bad in (dict(ids, extra=study), dict(ids, primary=ids["witness"], witness=ids["primary"])):
+        with pytest.raises(ValueError, match="DRILL_EXTERNAL"):
+            ops.drill._locations(plan, dict(limits, external=bad))
+    other = private("unpriced")
+    extra = deepcopy(ticket)
+    extra["locations"][other[0]] = [False, other]
+    with pytest.raises(ValueError, match="DRILL_ISOLATION"):
+        ops.drill._locations(dict(plan, storage=s.sealed(extra)), limits)
+    checkpoint = Path(ids["checkpoints"][0])
+    original = checkpoint.rename(base / "retained")
+    checkpoint.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="DRILL_IDENTITY"):
+        ops.drill._locations(plan, limits)
+    checkpoint.rmdir()
+    checkpoint.symlink_to(original, target_is_directory=True)
+    with pytest.raises(ValueError, match="STORAGE_PATH"):
+        ops.drill._locations(plan, limits)
+    checkpoint.unlink()
+    original.rename(checkpoint)
+    checkpoint.chmod(0o750)
+    with pytest.raises(ValueError, match="STORAGE_PATH"):
+        ops.drill._locations(plan, limits)
+    checkpoint.chmod(0o700)
+    ops.drill._locations(plan, limits)

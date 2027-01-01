@@ -278,6 +278,29 @@ def supply(archive, *, directory, originals, destination, signatures, current, v
         stored = destination(address)
         check(stored is not None, "EVIDENCE_CATALOGUE_LOST")
         prior = s.read(stored, address)
+        if archive.progress.reservation is not None:
+            # Reopen the exact registered raw receipts, even after input expiry.
+            pin = prior["originals"]["capacity"]
+            original = destination(pin)
+            check(original is not None, "EVIDENCE_METER_LOST")
+            source = s.read(original, pin)
+            order, _ = owner._request()
+            profile = order["plan"]["body"]["storage"]["body"]["profile"]
+            saved_index = s.read(index, case["origin"])
+            roster_pin = saved_index["sources"]["candidates"]
+            roster_packet = destination(roster_pin)
+            check(roster_packet is not None, "EVIDENCE_METER_LOST")
+            roster = s.read(roster_packet, roster_pin)["value"]
+            rebuilt = providers.capacity(source["value"], archive, roster, source["known_ns"], pin)
+            pin = saved_index["sources"]["capacity"]
+            derived = destination(pin)
+            check(derived is not None, "EVIDENCE_METER_LOST")
+            measured = s.read(derived, pin)["value"]["measurement"]
+            check(
+                s.dg(rebuilt) == s.dg(derived["body"]["value"])
+                and s.dg(measured) == profile["basis"],
+                "EVIDENCE_METER_BINDING",
+            )
         proof = prior.pop("evidence")
         check(
             prior.pop("schema") == providers.VERSION and proof["directory"] == directory.public,

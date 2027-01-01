@@ -15,6 +15,7 @@ import pytest
 from nacl.signing import SigningKey
 
 from scripts.ops import offline_schedule_custodian_v1 as c
+from tests.learning import test_stunde_null_schedule_measurement_v1 as measurements
 from tests.learning import test_stunde_null_schedule_commission_v1 as fixture
 from tests.learning.test_stunde_null_schedule_storage_v1 import (
     pressure as pressure,
@@ -133,6 +134,7 @@ def public_records(t):
         schema="peaktrade.s4.offline.assignment-rules.v1",
         scope="OFFLINE_THROUGH_12A_RULES_ONLY",
         state="ISSUED",
+        calendar_pin=grant["calendar"]["sha256"],
         issuance=True,
         live=False,
         release_sha256=r["sha256"],
@@ -263,9 +265,10 @@ def lab(tmp_path, pressure, monkeypatch):
         journal_bytes=2**20,
         scratch_bytes=2**16,
         known_ns=now,
-        until_ns=now + 3600 * 10**9,
+        until_ns=now + 10 * s.DAY,
         timeout_ns=5 * 10**9,
     )
+    t.policy["calendar"] = measurements.confirmation(t.cycle, t.policy, now, ["a", "b"])
     t.assignment = c.proposal(
         t.origin,
         origin_pin=t.origin["sha256"],
@@ -749,6 +752,10 @@ def test_progress_signer_must_be_separate_and_bound(lab, kind):
 def test_independent_grant_policy_and_calendar(lab):
     t = lab
     allocation, p = ctl.inspect_rules(ctl._files())
+
+    for pin in (None, s.dg("other")):
+        with pytest.raises(ValueError, match="CONTROL_CALENDAR"):
+            ctl._binding(t.a, allocation, dict(p, calendar_pin=pin))
 
     def change(**values):
         packet = c.proposal(

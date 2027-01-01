@@ -810,3 +810,40 @@ Die [Gegenproben](../../../../tests/learning/test_stunde_null_schedule_custodian
 * Die Referenz der gesperrten lokalen Rollenprogramme ist der SHA-256-Prüfwert `2a98c6d658879d796093496eb9ef98a7dbac60fe623d147689bcef15e313d3ab` des Quelltexts. Er bindet die überprüfte Fassung für die Nachprüfung. Er ersetzt weder die Freigabe der Betriebsrevision noch den Nachweis der Prozessidentitäten.
 
 Die Schnittstelle erzeugt keine Verbindungen oder Rechte. Ohne echte getrennte Kanäle, geprüften höheren Verwaltungsstand, gültige Vergabe und Zugriff je Rolle bleibt sie gesperrt. Die [Vertragsprüfungen](../../../../tests/learning/test_stunde_null_schedule_progress_host_v1.py) sind kein Betriebsnachweis.
+
+### Getrennte Archivorte und Gültigkeit vor 12a
+
+Die [Planprüfung](../../../../scripts/ops/offline_schedule_rehearsal_v1.py) behält eine private Studienwurzel für die Arbeitsdaten. Außerhalb dieser Wurzel sind ausschließlich die bereits berechneten, festen Verwahrorte zulässig. Die unabhängige Gegenstelle vergleicht die Ausgabe von `external_locations(plan, identity)` mit ihren eigenen Originalen. Sie bindet jede externe Zuordnung vor den fünf Erreichbarkeitsbestätigungen im Zielfeld `external`. Für rein interne Ablagen darf das Feld fehlen.
+
+| Schlüssel | Beleg für die Verzeichnisidentität |
+| --- | --- |
+| `budget` | Speicherbuch der Zuweisung und der Registerreservierung |
+| `primary`, `witness` | Auftragsarchiv und getrennte Quittungen aus dem bestätigten Ursprung |
+| `handoff`, `failure_custody`, `checkpoints` | Übernahme, Fehlerverwahrung und unabhängiger Prüfstand aus der gebundenen Vorgeschichte, soweit vorhanden |
+
+Jeder Eintrag enthält den kanonischen absoluten Pfad, das Gerät und die Inode in dieser Reihenfolge. Die Zuordnung muss genau dem externen Teil des Speicherplans entsprechen. Die Prüfungen für Eigentum, privaten Modus, Trennung, Speicherbedarf und Wiederaufnahme bleiben bestehen. Die Gegenstelle darf weder weitere Pfade hinzufügen noch Studienordner auslagern. Alle Optionen müssen dieselben gemeinsamen Grenzen und Zuordnungen bestätigen. Das Ergebnis des Lesers ist keine eigene Freigabe.
+
+Der [Fortschrittsleser](../../../../scripts/ops/offline_schedule_progress_host_v1.py) behält den öffentlichen Vergabebeleg zum Vergleich mit dem Prüfwert der Reservierung. Die [Auftragssteuerung](../../../../scripts/ops/offline_schedule_operations_v1.py) prüft den Zeitraum vor Weitergabe der Registrierung und erneut am bestätigten Mandat. Der Mandatsbeginn liegt ab Vergabebeginn und vor dem Arbeitsende. Das Mandatsende liegt nach dem Arbeitsende und höchstens beim Vergabeende. Für jedes Ziel muss das Kalenderende dem Vergabeende abzüglich der gebundenen Antwortfrist exakt entsprechen. Bei der Mac-Vergabe beträgt diese fünf Sekunden. Der Nachlauf verlängert weder Plan noch Arbeitszeit.
+
+Auch beim erneuten Öffnen werden die gebundenen Orte und Fristen geprüft. Eine frühere Übungsplanung ohne Mac-Reservierung bleibt getrennt. Sie kann keine Vergabe ersetzen. Die [Vertragsproben](../../../../tests/learning/test_stunde_null_schedule_operations_v1.py) verwenden nur temporäre Belege und erteilen keine Betriebsrechte.
+
+## Unabhängige Kalenderbestätigung und vollständige Kapazitätsmessung
+
+Der [Lieferant](../../../../scripts/ops/offline_schedule_providers_v1.py) kann vor der Vergabe mit `prebind` aus Tagesrastern und den vollständigen Zulassungslisten einen Entwurf bilden. Der Entwurf hat keine Freigabewirkung. Er enthält keine künftige Inode und keinen Prüfwert der noch ausstehenden Vergabe. Die [Kalenderprüfung](../../../../scripts/ops/offline_schedule_admission_v1.py) verlangt Zyklus, Generation, Revision, Kenntniszeit, Studienbeginn, belegte Fremdzeiten, Tagesfolge, Slot, Vorläufe, Beobachtungen, Vergleichs- und Suchzeiten. Je Folgetag müssen beide 360-Minuten-Fenster in die 960 Beobachtungsminuten passen. Maßgeblich bleiben die Untergrenze der Rollenrückgabe und anschließend die wirkliche Rückgabe.
+
+Die unabhängige Systemseite hinterlegt den bestätigten Prüfwert als `calendar_pin` in der geschützten Vergaberegel. Die Vergabe trägt das vollständige Paket `calendar`. Die [Gegenstelle](../../../../scripts/ops/offline_schedule_service_control_v1.py) verlangt bei Ausgabe Übereinstimmung mit der Regel und eine Bestätigung vor Vergabebeginn. Der Planer kann den Prüfwert der Systemseite nicht setzen. Der ruhende Zustand braucht keinen Prüfwert und bleibt gesperrt. Kein automatischer Aufschub, falls Originale oder Bestätigung zu spät eintreffen.
+
+Die unabhängige Vorgabe umfasst die Grenzen für jede Messgröße, die Zuschläge, die maximalen Gesamtbytes je Gerät und die Fristen für Start, Stopp und Archiv. Je Messgröße muss Platz für einen positiven Befund zusätzlich zur Reserve bleiben. Die genaue Zielbindung folgt mit dem bestätigten Ursprung. `measure` benötigt die endgültigen Archiv- und Zielidentitäten, den gesamten Kandidatenbestand, die Registerreservierung und für jeden vorgesehenen Tag mindestens einen vollständigen Satz von Messobjekten. Es erzeugt nur das unsignierte Kapazitätsoriginal. Das Bezugsdatum bezeichnet den geplanten Tag. Alle Messobjekte müssen bereits rechtzeitig vor Studienbeginn vorliegen. Zukünftige Ausführungen sind keine Vorabbelege.
+
+| Messobjekt im [Leser](../../../../scripts/ops/offline_schedule_measurement_v1.py) | Einheit für die [Hochrechnung](../../../../scripts/ops/offline_schedule_storage_v1.py) |
+|---|---|
+| `packet`, `fit_row`, `qualification` | Ein Paket, eine Tabellenzeile bzw. eine Qualifikation je Option |
+| `calibration`, `records`, `register`, `originals`, `witness`, `office`, `vault`, `ledger` | Jeweils vollständige Tagesmenge einschließlich Erweiterungen |
+| Fünf Rollen und 20 Lernbereiche | Tagesmenge je Rolle bzw. Bereich für beide Lernwege, Meta, GVEF, Modelle, Folgefall, sechs Universen und acht Außenringe |
+| `staging`, `recovery` | Gleichzeitig benötigter Spitzenbedarf je Ziel |
+| `primary_bytes`, `witness_bytes` | Gesamter Auftrag je Archiv einschließlich Quittungen |
+| `overhead_ns`, `replay_ns` | Zusatzaufwand je Vorgang bzw. Wiederlesen eines Pakets, jeweils in Nanosekunden |
+
+Der Bereitsteller muss getrennte private Messverzeichnisse in den genannten Einheiten, zwei lesende Vorgänge und deren erwartete Rückgabewerte als Prüfwerte liefern. Die Messung erfasst je Datei mindestens die größere von logischer und belegter Größe sowie die Verzeichnisbelegung. Sie kontrolliert Identitäten und Bestand vor und nach den zeitlich getrennt gemessenen Vorgängen. Leere Mengen, Mehrfachzählung über Links, falsche Rückgaben, Widerruf, ein unvollständiges Raster und spätere Änderungen des Messumfangs sperren die Übernahme. Die Herkunft und fachliche Repräsentativität der Messobjekte muss der unabhängige Originalgeber belegen. Die Messung allein kann das nicht feststellen.
+
+Der registrierte Originalbeleg bindet alle Einzelmessungen. Die Verarbeitung nimmt je Größe das Maximum zuzüglich des vorab bestätigten Zuschlags. Erst der Speicherplan skaliert auf alle Tage, Pakete, Versuche und Optionen. Die Registerreservierung zählt in der Gerätegrenze einmal zusätzlich zum Studienbedarf. Die bestehende Prüfung der freien Kapazität samt Warn- und Sicherheitsreserve bleibt notwendig. Der [Wiederanlauf](../../../../scripts/ops/offline_schedule_evidence_v1.py) berechnet die Werte aus den aufbewahrten Originalen erneut und vergleicht sie mit dem gebundenen Speicherplan. Die [Prüfbeispiele](../../../../tests/learning/test_stunde_null_schedule_measurement_v1.py) erteilen weder eine Vergabe noch eine Betriebsabnahme.
