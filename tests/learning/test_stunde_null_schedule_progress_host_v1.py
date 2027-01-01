@@ -101,10 +101,29 @@ def local(tmp_path, pressure):
     return t
 
 
+def register_only(monkeypatch):
+    # This suite isolates the SQLite host. Account, policy and observer are tested in the
+    # custodian suite with the real gate. No production transport is connected.
+    class Boundary:
+        end = 2**63 - 1
+
+        def signer(self, channel):
+            pass
+
+        def restrict(self, until):
+            pass
+
+        def signed(self, sign, query, state, at):
+            return sign(h.proof.trace.message(query, h.proof.VERSION, "progress", state, at))
+
+    monkeypatch.setattr(h, "_service", lambda p: None)
+    monkeypatch.setattr(h, "_require_control", lambda *args: Boundary())
+
+
 @pytest.fixture
 def allocated(local, monkeypatch):
     t = local
-    monkeypatch.setattr(h, "_service", lambda p: None)
+    register_only(monkeypatch)
     t.claim = t.reserve(True)
     t.host.provision()
     t.archive = t.start()
@@ -314,7 +333,7 @@ def test_wrong_mandate_revision(local, monkeypatch):
     t = local
     t.p["revision"] = "c" * 40
     connect(t)
-    monkeypatch.setattr(h, "_service", lambda p: None)
+    register_only(monkeypatch)
     t.reserve(True)
     t.host.provision()
     a = t.start()

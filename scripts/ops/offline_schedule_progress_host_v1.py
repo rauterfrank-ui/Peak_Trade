@@ -112,7 +112,7 @@ def reservation(packet, trusted):
 
 def _live(p, veto):
     now = time.time_ns()
-    check(veto() is False and p["known_ns"] <= now < p["until_ns"], "HOST_STOP")
+    check(veto() is False and p["known_ns"] <= now <= time.time_ns() < p["until_ns"], "HOST_STOP")
     return now
 
 
@@ -188,8 +188,13 @@ def _peer(channel, uid):
 
 
 def _frame(channel, until, limit, send=None):
+    wall, tick = time.time_ns(), time.monotonic_ns()
+
     def deadline():
-        remaining = until - time.time_ns()
+        now = time.time_ns()
+        elapsed = time.monotonic_ns() - tick
+        check(now >= wall and elapsed >= 0, "HOST_EXPIRED")
+        remaining = until - max(now, wall + elapsed)
         check(remaining > 0, "HOST_EXPIRED")
         channel.settimeout(remaining / 10**9)
 
@@ -239,8 +244,15 @@ def readback(packet, *, trusted, root, witness, sign, veto, message, state):
     )
     _verify(p, query, "client", trusted, message["client"])
     check(custody.inspect(root, witness, state, query["change"]) is True, "HOST_READBACK")
-    _live(p, veto)
-    return _signed(query, "reader", trusted, sign)
+    wall, tick = _live(p, veto), time.monotonic_ns()
+    check(wall < query["until_ns"], "HOST_EXPIRED")
+    result = _signed(query, "reader", trusted, sign)
+    end = min(query["until_ns"], wall + 10**9)
+    check(
+        wall <= _live(p, veto) < end and 0 <= time.monotonic_ns() - tick < end - wall,
+        "HOST_EXPIRED",
+    )
+    return result
 
 
 def _service(p):
@@ -328,6 +340,13 @@ def _open(path, p, *, read=False):
         raise
 
 
+def _require_control(veto, trusted):
+    from scripts.ops import offline_schedule_service_control_v1 as control
+
+    check(type(veto) is control.Guard and veto.binding["grant"] == trusted, "HOST_CONTROL")
+    return veto
+
+
 @dataclass(frozen=True)
 class Host:
     """One custodian process per operation. All dependencies come from outside the request."""
@@ -337,12 +356,13 @@ class Host:
     veto: Callable
     authorize: Callable
     inspect: Callable
-    sign: Callable
+    sign: socket.socket
 
     @contextmanager
     def _lock(self):
         p = _policy(self.packet, self.trusted)
         _service(p)
+        _require_control(self.veto, self.trusted).signer(self.sign)
         root, backup = [Path(p[k][0]) for k in ("primary", "recovery")]
         custody.files._separate(root, backup)
 
@@ -356,6 +376,7 @@ class Host:
             check(
                 snapshot["status"] == "OK" and snapshot["load_per_cpu"] is not None, "HOST_CAPACITY"
             )
+            _live(p, self.veto)
 
         guard()
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -428,6 +449,7 @@ class Host:
                 _stage(draft, next(f for f in valid if f.exists()))
                 _sync(draft)
             check(_digest(draft, limit) == head["image"], "HOST_COPY")
+            guard()
             os.replace(draft, current)
             valid.append(current)
             _sync(current.parent)
@@ -449,12 +471,15 @@ class Host:
     def serve_one(self, channel):
         p = _policy(self.packet, self.trusted)
         _service(p)
+        gate = _require_control(self.veto, self.trusted)
         _peer(channel, p["client_uid"])
         until = _live(p, self.veto) + p["timeout_ns"]
         limit = p["pages"] * PAGE
+        until = min(until, gate.end)
         msg = _frame(channel, until, limit)
         result = self.handle(msg)
-        _frame(channel, min(until, msg["query"]["until_ns"]), limit, result)
+        _live(p, self.veto)
+        _frame(channel, min(until, gate.end, msg["query"]["until_ns"]), limit, result)
 
     def handle(self, message):
         message = deepcopy(message)
@@ -471,12 +496,15 @@ class Host:
                 and time.time_ns() < q["until_ns"] <= time.time_ns() + p["timeout_ns"],
                 "HOST_REQUEST",
             )
+            gate = _require_control(self.veto, self.trusted)
+            gate.restrict(q["until_ns"])
             _verify(p, q, "client", self.trusted, message["client"])
 
             def still():
                 guard()
                 check(time.time_ns() < q["until_ns"], "HOST_EXPIRED")
 
+            still()
             check(self.authorize(self.trusted, None, "open", None) is True, "HOST_DENIED")
             still()
             state, image = self._recover(p, root, backup, still)
@@ -491,14 +519,16 @@ class Host:
                 return before == state and self.authorize(self.trusted, before, phase, item) is True
 
             def physical(before, item):
+                still()
                 response = self.inspect(deepcopy(message), before)
+                still()
                 _verify(p, q, "reader", self.trusted, response)
                 return True
 
             def response(state):
                 still()
                 at = time.time_ns()
-                signature = self.sign(proof.trace.message(q, proof.VERSION, "progress", state, at))
+                signature = gate.signed(self.sign, q, state, at)
                 still()
                 return dict(state=state, proof=dict(at_ns=at, signature=signature))
 
@@ -512,7 +542,9 @@ class Host:
             journal = root / (NEXT + "-journal")
             if os.path.lexists(journal):
                 _regular(journal)
+                still()
                 journal.unlink()
+            still()
             _stage(work, root / DB)
             check(_digest(work, p["pages"] * PAGE) == image, "HOST_COPY")
             with closing(_open(work, p)) as db:
