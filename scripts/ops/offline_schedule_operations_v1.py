@@ -224,9 +224,90 @@ class Operations:
         check(type(connection) is escrow.Connection, "OPERATIONS_ARCHIVE")
         return connection.handle(self)
 
-    def poll(self, *, targets=None, expected=None, history=None):
-        """Return the native pending offer (including signable case) or a plan, never approval."""
+    def _calendar_review(self, request):
+        """Project untrusted inputs before issuance. No registration or approval."""
+        duty.h.attribution._offline()
+        self._guard()
+        check(
+            self.custody is None
+            and type(request) is dict
+            and set(request) == {"calendar", "candidates", "terms"},
+            "OPERATIONS_CALENDAR_REQUEST",
+        )
+        source = s.dg(request)
+        # Keep the draft independent of subsequent edits to the supplied dictionaries.
+        snapshot = s.read(dict(body=request, sha256=source), source)
+        terms = snapshot["terms"]
+        check(
+            type(terms) is dict
+            and set(terms)
+            == {
+                "cycle",
+                "generation",
+                "revision",
+                "known_ns",
+                "start_ns",
+                "occupied",
+                "limits",
+                "ceiling",
+                "reserve",
+                "volumes",
+            }
+            and type(terms["revision"]) is str
+            and len(terms["revision"]) == 40
+            and all(c in "0123456789abcdef" for c in terms["revision"]),
+            "OPERATIONS_CALENDAR_TERMS",
+        )
+        providers = evidence.providers
+        try:
+            roster = providers.candidates(snapshot["candidates"])
+            calendar = providers.prebind(
+                schedule=snapshot["calendar"],
+                eligible={day: row["universe"] for day, row in roster.items()},
+                **terms,
+            )
+        except (KeyError, TypeError, IndexError, AttributeError) as exc:
+            raise ValueError("S4_SCHEDULE_OPERATIONS_CALENDAR_INPUT") from exc
+        body = calendar["body"]
+        self._guard()
+        check(source == s.dg(request), "OPERATIONS_CALENDAR_CHANGED")
+        check(
+            body["known_ns"] <= duty.now() < body["start_ns"] - body["limits"]["start_reserve_ns"],
+            "OPERATIONS_CALENDAR_TIME",
+        )
+        return s.sealed(
+            dict(
+                schema=VERSION,
+                status="AWAITING_INDEPENDENT_CALENDAR",
+                authority="NONE",
+                source=source,
+                calendar=calendar,
+            )
+        )
+
+    def poll(self, *, targets=None, expected=None, history=None, calendar_request=None):
+        """Return a prior calendar for review, a pending offer or a plan, never approval."""
+        if calendar_request is not None:
+            check(
+                targets is None and expected is None and history is None,
+                "OPERATIONS_CALENDAR_REQUEST",
+            )
+            return self._calendar_review(calendar_request)
         result, _ = self._event(targets, expected, history)
+        self._guard()
+        return result
+
+    def read_calendar_review(self, packet, *, request, source_pin):
+        """Rebuild from separately pinned inputs. Return only the unapproved offer."""
+        expected = self._calendar_review(request)
+        check(
+            s.pin(source_pin)
+            and expected["body"]["source"] == source_pin
+            and type(packet) is dict
+            and set(packet) == {"body", "sha256"},
+            "OPERATIONS_CALENDAR_SOURCE",
+        )
+        result = s.read(packet, expected["sha256"])
         self._guard()
         return result
 
