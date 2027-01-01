@@ -7,6 +7,7 @@ from pathlib import Path
 from scripts.ops import offline_schedule_signal_v1 as signals
 from src.learning import stunde_null_attribution_v1 as attribution
 from src.learning import stunde_null_dual_a_v1 as dual
+from src.learning import stunde_null_optimization_v1 as direct
 
 core, follow = attribution.core, attribution.follow
 dg, read = core.digest_v1, core.read_v1
@@ -617,6 +618,60 @@ class Day:
             )
         return sorted(held, key=lambda item: int(item["day"]))
 
+    def _insight(self, work, case, outcomes, archive):
+        from scripts.ops.offline_schedule_research_v1 import _archive
+        from src.learning import stunde_null_schedule_v1 as schedule
+
+        self.guard()
+        check(_archive(work) == archive, "OPT_ARCHIVE")
+        design = _file(work, "s4-schedule/design.json")
+        d = schedule._read(design, design["sha256"])
+        chain = _file(work, "chain.json")
+        realized = schedule.resolve(work, chain, design, design["sha256"])
+        check(
+            d["open_ns"] == int(self.key)
+            and d["revision"] == self.day["revision"]
+            and _file(work, "s4-schedule/realization.json") == realized,
+            "OPT_REALIZATION",
+        )
+        sample = outcomes["roles"][str(d["slot"])]["sample"]
+        check(sample["case"] == case, "OPT_CASE")
+        key = sample["learning_digest"]
+        return direct.receive(
+            sample,
+            follow._sample(work),
+            chain,
+            _file(work, f"jobs/{key}.json"),
+            d,
+            _file(work, "completion-clock.json")["end"],
+        )
+
+    def _optimization(self, cut, *, verified=None):
+        previous = []
+        sources = []
+        for day, outcome, at in self._prior(cut, "outcomes"):
+            previous.append((day, outcome["roles"]))
+        for day, source, at in self._prior(cut, "research"):
+            if "insight" not in source:
+                continue  # historical custody records remain unchanged
+            refs = cut["previous"][day]
+            check("outcomes" in refs and refs["outcomes"]["at_ns"] <= at, "OPT_PARENT")
+            cache_key = dg(source)
+            if verified is None or cache_key not in verified:
+                outcome = self.owner._get(day + "/outcomes")
+                path = _case(_store(self.earlier[day]), source["case"]) / "research"
+                reader = Day(self.owner, self.programme, self.earlier[day], self.guard)
+                check(
+                    outcome["forecast"] == source["forecast"]
+                    and dg(reader._insight(path, source["case"], outcome, source["archive"]))
+                    == dg(source["insight"]),
+                    "OPT_PARENT",
+                )
+                if verified is not None:
+                    verified.add(cache_key)
+            sources.append((day, source, at))
+        return direct.freeze(sources, previous, cut["at_ns"]) if sources else {}
+
     def before(self, store, run, case, *, starting):
         check(
             store == self.store
@@ -671,6 +726,9 @@ class Day:
             check(cut["origin"] == order["origin"], "PLAN_ORIGIN")
         # A missing key marks a historic forecast. Preserve its exact readback.
         cut["holdout"] = binding
+        optimization = self._optimization(cut)
+        if optimization:
+            cut["optimization"] = optimization
         rows = self._samples(cut)
         readers = {slot: _readers(history) for slot, history in rows.items()}
         for _, previous_result, _ in self._prior(cut, "outcomes"):
@@ -721,6 +779,7 @@ class Day:
             return old
         available = self._load(self.key, "forecast")["at_ns"]
         history = self._samples(cut)
+        check(dg(self._optimization(cut)) == dg(cut.get("optimization", {})), "OPT_READER")
         roles = {}
         for slot in SLOTS:
             role = str(slot)
@@ -763,6 +822,10 @@ class Day:
                 evaluation=evaluation,
                 model_after=follow._fit([*rows, sample]),
             )
+            if role in cut.get("optimization", {}):
+                roles[role]["optimization"] = direct.evaluate(
+                    cut["optimization"][role], sample, available
+                )
         return self._save(
             "outcomes",
             dict(
@@ -905,12 +968,32 @@ class Day:
         )
         case = work.parent.relative_to(self.store).as_posix()
         check(case in {r["sample"]["case"] for r in result["roles"].values()}, "CASE")
+        existing = self.owner._get(self.key + "/research")
+        extra = {}
+        # Only the independently reviewed schedule supplies this native proof.
+        if (existing is not None and "insight" in existing) or (
+            existing is None and ("review" in evidence or (work / "s4-schedule").exists())
+        ):
+            check("review" in evidence, "OPT_REVIEW")
+            check(
+                evidence["authority"] == "NONE"
+                and evidence["review"] == _file(work, "s4-schedule/review-input.json")
+                and evidence["review"]["realization"]
+                == _file(work, "s4-schedule/realization.json")["sha256"],
+                "OPT_REVIEW",
+            )
+            extra["insight"] = (
+                self._insight(work, case, result, evidence["archive"])
+                if existing is None
+                else existing["insight"]
+            )
         self._save(
             "research",
             dict(
                 origin=cut["origin"],
                 case=case,
                 archive=evidence["archive"],
+                **extra,
                 forecast=dg(cut),
                 authority="NONE",
             ),
@@ -974,6 +1057,7 @@ class Day:
         roles = {str(k): [] for k in SLOTS}
         verified = {}
         holds = {}
+        insights = set()
         chain = [
             *self._prior(cut, "outcomes"),
             (self.key, returns, self._load(self.key, "outcomes")["at_ns"]),
@@ -1001,6 +1085,8 @@ class Day:
             check(
                 reader_day._holds(plan, verified=holds) == plan.get("deferred", []), "HOLD_REPLAY"
             )
+            optimization = reader_day._optimization(plan, verified=insights)
+            check(dg(optimization) == dg(plan.get("optimization", {})), "OPT_READER")
             order, binding = reader_day._binding(run, plan["at_ns"])
             check(binding == plan.get("holdout"), "PLAN_BINDING")
             if order:
@@ -1072,7 +1158,14 @@ class Day:
                         and rows[-1]["value"] is not None
                         and rows[-1]["context"] == sample["context"],
                     )
-                log.append(_effect(day, entry, parent, issued, confirmed))
+                effect = _effect(day, entry, parent, issued, confirmed)
+                if role in optimization:
+                    actual = direct.evaluate(optimization[role], sample, issued)
+                    check(dg(actual) == dg(entry.get("optimization")), "OPT_SCORE")
+                    effect["optimization"] = actual
+                else:
+                    check("optimization" not in entry, "OPT_UNPLANNED")
+                log.append(effect)
             verified[day] = (dict(at_ns=confirmed, digest=dg(outcome)), outcome["roles"])
         report = {}
         for role, log in roles.items():
@@ -1193,7 +1286,23 @@ class Day:
                 request
                 and incident is None
                 and request["complete"] == returns["complete"]
-                and research == dict(source, archive=request["archive"]),
+                and research
+                == dict(
+                    source,
+                    archive=request["archive"],
+                    **(
+                        {
+                            "insight": self._insight(
+                                _case(self.store, sample["case"]) / "research",
+                                sample["case"],
+                                returns,
+                                request["archive"],
+                            )
+                        }
+                        if "insight" in research
+                        else {}
+                    ),
+                ),
                 "DEFERRED_RESEARCH",
             )
             evidence = dict(
@@ -1227,6 +1336,13 @@ class Day:
         )
         check(returns and research and comparison and dg(cut) == returns["forecast"], "CUSTODY")
         self._verify_inputs(cut, research["case"])
+        if "insight" in research:
+            work = _case(self.store, research["case"]) / "research"
+            check(
+                dg(self._insight(work, research["case"], returns, research["archive"]))
+                == dg(research["insight"]),
+                "OPT_REPLAY",
+            )
         roles = self._effects(cut, returns)
         previous = [
             self._comparison(day, row, at) for day, row, at in self._prior(cut, "comparison")

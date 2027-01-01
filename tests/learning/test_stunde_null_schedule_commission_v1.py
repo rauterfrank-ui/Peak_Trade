@@ -1,6 +1,7 @@
 """Only private test folders, synthetic supplier data and simulated external approvals."""
 
 import json
+import sqlite3
 from tests.ops import test_offline_trial_cycle_v1 as trial
 from tests.learning import test_stunde_null_schedule_xperp_v1 as futures
 from copy import deepcopy
@@ -79,11 +80,66 @@ def confirmed(archive, packet, keys):
     return api.Commission(archive, packet["sha256"], lambda: False, ref)
 
 
+class Holder:
+    """Temporary independent test peer. Never used as operational evidence."""
+
+    def __init__(self, parent, cycle, key=None, *, create=True):
+        self.key = key or SigningKey.generate()
+        public = bytes(self.key.verify_key).hex()
+        self.a, self.b = parent / "independent", parent / "witness"
+        self.path = parent / "third.sqlite"
+        if create:
+            for folder in (self.a, self.b):
+                folder.mkdir(mode=0o700)
+        policy = api.custody._identity(self.a, self.b, cycle, public)
+        proof = api.custody.proof
+        self.binding = proof.scope(cycle, s.dg(policy), public)
+        self.db = sqlite3.connect(
+            self.path.as_uri() + ("?mode=rwc" if create else "?mode=rw"), uri=True, timeout=0
+        )
+        self.register = proof.Register(self.db, self.binding)
+        if create:
+            self.register.provision()
+        self.register.audit()
+        self.veto = False
+        self.permitted = True
+        self.client = proof.Progress(public, 5_000_000_000, self.exchange, lambda: self.veto)
+
+    def start(self):
+        return Archive.initialize(
+            self.a, self.b, self.binding["cycle"], guard=lambda: None, progress=self.client
+        )
+
+    def authorize(self, state, phase, item):
+        return self.permitted
+
+    def exchange(self, query):
+        return api.custody.proof.answer(
+            query,
+            register=self.register,
+            authorize=self.authorize,
+            inspect=lambda state, item: api.custody.inspect(self.a, self.b, state, item),
+            sign=lambda raw: self.key.sign(raw).signature.hex(),
+            veto=lambda: self.veto,
+        )
+
+
 def make(parent, cycle):
-    a, b = parent / "independent", parent / "witness"
-    for p in (a, b):
-        p.mkdir(mode=0o700)
-    return Archive.initialize(a, b, cycle, guard=lambda: None)
+    return Holder(parent, cycle).start()
+
+
+def bind_day(a):
+    keys = fake_keys()
+    pairs = {role: public(keys)[role][0] for role in ("author", "witness")}
+    journal = dict(keys={name: pairs for name in q.ready.study.CHANNELS})
+    order = dict(
+        custody=a.trusted,
+        authority="NONE",
+        roles=list(keys),
+        revision="b" * 40,
+        entries=[dict(draft=dict(journal=journal))],
+    )
+    return confirmed(a, s.sealed(order), keys)
 
 
 def budget(profile, a):
@@ -123,6 +179,7 @@ def test_separated_custody(tmp_path):
 
 def test_independent_checkpoint(tmp_path):
     a = make(tmp_path.resolve(), s.dg("cycle"))
+    bind_day(a)
     a.checkpoint("123", 0, None, s.dg(1))
     assert replace(a).heads("123") == (1, s.dg(1))
     with pytest.raises(ValueError, match="ESCROW_PARENT"):

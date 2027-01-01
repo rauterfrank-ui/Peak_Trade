@@ -634,7 +634,23 @@ def test_two_successive_effects_cold_replay(tmp_path, monkeypatch):
     _role_days(tmp_path, monkeypatch, [103, 98, 102, 98])
 
 
-def _role_days(tmp_path, monkeypatch, prices):
+def test_direct_return_four_day_cold_replay(tmp_path, monkeypatch):
+    from tests.learning import test_stunde_null_optimization_v1 as controlled
+    from scripts.ops import offline_schedule_history_v1 as memory
+
+    # Only the native OPT archive is represented by a controlled three-variant panel here.
+    # test_stunde_null_schedule_journey_v1 exercises the actual archive reader.
+    def panel(self, work, case, outcomes, archive):
+        original = outcomes["roles"]["1"]["sample"]
+        index = int(work.relative_to(tmp_path.resolve()).parts[0])
+        scores = (2, 1, 0) if index == 1 else (0, 1, 2)
+        return memory.direct.receive(*controlled.data(index + 1, original=original, scores=scores))
+
+    monkeypatch.setattr(memory.Day, "_insight", panel)
+    _role_days(tmp_path, monkeypatch, [103, 98, 102, 98], optimization=True)
+
+
+def _role_days(tmp_path, monkeypatch, prices, *, optimization=False):
     from tests.learning import test_stunde_null_session_v1 as fixture
     from tests.learning import test_stunde_null_attribution_v1 as original
     from scripts.ops import offline_schedule_history_v1 as memory
@@ -767,6 +783,29 @@ def _role_days(tmp_path, monkeypatch, prices):
                 assert role["model_after"]["n"] == i + 1
             for name in ("chain.json", "completion-clock.json"):
                 s.publish_v1(work / name, dict(test=True))
+            if optimization:
+                assert all("optimization" not in prior["roles"][k] for k in ("2", "4", "5"))
+                if i:
+                    result = prior["roles"]["1"]["optimization"]
+                    assert result["source"] == cut["optimization"]["1"]["source"]
+                    if i == 3:
+                        assert result["status"] == "CHANGED"
+                        assert result["control"]["probability"] == 0.5
+                        assert result["conditioned"]["probability"] == 0
+                        assert result["improvement"] == 0.25
+                    else:
+                        assert result["status"] == "NO_PRIOR_MATCH"
+                mark = dict(realization=s.dg(i))
+                s.publish_v1(work / "s4-schedule/review-input.json", mark)
+                s.publish_v1(work / "s4-schedule/realization.json", dict(sha256=s.dg(i)))
+                with pytest.raises(ValueError, match="OPT_REVIEW"):
+                    today.researched(
+                        work,
+                        dict(receipt, archive=research._archive(work)),
+                        dict(status="WAIT_REVIEW"),
+                    )
+                assert owner._get(str(day["open_ns"]) + "/research") is None
+                receipt = dict(receipt, review=mark, authority="NONE")
             today.researched(
                 work, dict(receipt, archive=research._archive(work)), dict(status="WAIT_REVIEW")
             )
@@ -799,6 +838,8 @@ def _role_days(tmp_path, monkeypatch, prices):
             else:
                 assert repeated is None
             proof = memory.Day(replace(owner), plan, day, guard).readback()
+            if optimization and i:
+                assert proof["roles"]["1"]["history"][-1]["optimization"] == result
             assert proof["authority"] == "NONE" and proof["repeated"] == repeated
             for key, ref in (("4", 1), ("5", 2)):
                 row = proof["holdouts"][key]["body"]
@@ -875,6 +916,7 @@ def _role_days(tmp_path, monkeypatch, prices):
         "label",
         "holdout",
         "reservation",
+        *(("opt_score", "opt_reader") if optimization else ()),
     ):
         with monkeypatch.context() as mp:
             clone = SimpleNamespace(_get=owner._get, vault=owner.vault, keeper=keeper)
@@ -885,7 +927,11 @@ def _role_days(tmp_path, monkeypatch, prices):
                 v = deepcopy(normal(key))
                 if key == dates[-1] + "/holdout-plan" and attack == "reservation":
                     v["plans"]["1"]["restored"]["probability"] = 0.125
+                if key == dates[-1] + "/forecast" and attack == "opt_reader":
+                    v["optimization"]["1"]["conditioned"]["n"] += 1
                 if key == dates[-1] + "/outcomes":
+                    if attack == "opt_score":
+                        v["roles"]["1"]["optimization"]["improvement"] = -2
                     if attack == "holdout":
                         v["holdouts"]["5"]["body"]["reduction"] = "1"
                     if attack == "role":

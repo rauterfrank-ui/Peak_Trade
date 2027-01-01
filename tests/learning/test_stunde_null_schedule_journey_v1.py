@@ -725,6 +725,21 @@ def _handover(t, held):
         cut = tomorrow.before(tomorrow.store, run, case, starting=True)
         assert tomorrow.before(tomorrow.store, run, case, starting=False) == cut
     [parent] = cut["deferred"]
+    # Even a held strategy produces a direct return. It cannot change the trade label.
+    research_record = host._get(t.key + "/research")
+    insight = research_record["insight"]
+    assert (
+        insight["receipt"]
+        == s.read_v1(next(t.store.rglob("chain.json")))["evaluation"]["receipt_id"]
+    )
+    assert len(insight["trials"]) == 3 and not insight["economic_acceptance"]
+    role = str(parent["slot"])
+    assert set(cut["optimization"]) == {role}
+    reader = cut["optimization"][role]
+    assert reader["source"] == s.dg(research_record)
+    assert reader["feature"] == insight["feature"]
+    assert reader["control"]["n"] == reader["conditioned"]["n"] == 0
+    assert tomorrow._optimization(cut) == cut["optimization"]
     assert parent["day"] == t.key and parent["reason"] == held["body"]["reason"]
     assert parent["decision"] == held["body"]["learning"]["evidence"]["decision"]
     assert cut["comparisons"] == [] and set(cut["readers"]) == {"1", "2", "4", "5"}

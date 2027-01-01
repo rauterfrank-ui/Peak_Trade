@@ -220,7 +220,11 @@ def test_shadow_archive_on_rotated_contract_rejects_spliced_and_late_minutes(tmp
         for role, (endpoint, _) in source.SERIES.items():
             inst = plan["underlying"] if role == "index" else plan["native"]
             if role == "funding":
-                data = [dict(instId=inst, fundingTime=anchor, fundingRate="-0.00015")]
+                data = [
+                    dict(
+                        instId=inst, instType="FUTURES", fundingTime=anchor, fundingRate="-0.00015"
+                    )
+                ]
             else:
                 price = str(100 + math.sin(i / 4))
                 data = [
@@ -243,6 +247,19 @@ def test_shadow_archive_on_rotated_contract_rejects_spliced_and_late_minutes(tmp
 
     x = frame(0)
     monkeypatch.setattr(candidate, "_clock", lambda: x["close"])
+    for kind in (None, "SWAP"):
+        x = frame(0)
+        funding = x["responses"]["funding"]
+        data = json.loads(funding["body"])
+        item = data["data"][0]
+        if kind is None:
+            del item["instType"]
+        else:
+            item["instType"] = kind
+        funding["body"] = json.dumps(data)
+        with pytest.raises(ValueError, match="SHADOW_FUNDING"):
+            candidate.record_minute(root, **x)
+    x = frame(0)
     x["responses"]["mark"]["instId"] = "WRONG-USD"
     with pytest.raises(ValueError, match="SHADOW_REQUEST"):
         candidate.record_minute(root, **x)

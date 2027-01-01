@@ -39,6 +39,7 @@ def challenge(order, archive, *, generation, origin, keys, known_ns, until_ns, i
             "MANDATE_KEYS",
         )
         used.update(public)
+    check(archive.progress.public not in used, "PROGRESS_INDEPENDENCE")
     # A role can have several journal keys. Each must confirm, across all days.
     journal = {"author": set(), "witness": set()}
     for item in order["entries"]:
@@ -153,7 +154,7 @@ def bind(archive, packet, original, *, current, latest, clock, veto):
     guard()
     mandate.active(archive, clock)
     mandate.initial(archive, proof["case"], clock)
-    archive.retain(packet, trusted=packet["sha256"])
+    archive.retain(packet, trusted=packet["sha256"], case=proof["case"])
     guard()
     mandate.active(archive, clock)
     archive._store("commission/mandate", original)
