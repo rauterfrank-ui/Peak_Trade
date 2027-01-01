@@ -810,3 +810,19 @@ Die [Gegenproben](../../../../tests/learning/test_stunde_null_schedule_custodian
 * Die Referenz der gesperrten lokalen Rollenprogramme ist der SHA-256-Prüfwert `2a98c6d658879d796093496eb9ef98a7dbac60fe623d147689bcef15e313d3ab` des Quelltexts. Er bindet die überprüfte Fassung für die Nachprüfung. Er ersetzt weder die Freigabe der Betriebsrevision noch den Nachweis der Prozessidentitäten.
 
 Die Schnittstelle erzeugt keine Verbindungen oder Rechte. Ohne echte getrennte Kanäle, geprüften höheren Verwaltungsstand, gültige Vergabe und Zugriff je Rolle bleibt sie gesperrt. Die [Vertragsprüfungen](../../../../tests/learning/test_stunde_null_schedule_progress_host_v1.py) sind kein Betriebsnachweis.
+
+### Getrennte Archivorte und Gültigkeit vor 12a
+
+Die [Planprüfung](../../../../scripts/ops/offline_schedule_rehearsal_v1.py) behält eine private Studienwurzel für die Arbeitsdaten. Außerhalb dieser Wurzel sind ausschließlich die bereits berechneten, festen Verwahrorte zulässig. Die unabhängige Gegenstelle vergleicht die Ausgabe von `external_locations(plan, identity)` mit ihren eigenen Originalen. Sie bindet jede externe Zuordnung vor den fünf Erreichbarkeitsbestätigungen im Zielfeld `external`. Für rein interne Ablagen darf das Feld fehlen.
+
+| Schlüssel | Beleg für die Verzeichnisidentität |
+| --- | --- |
+| `budget` | Speicherbuch der Zuweisung und der Registerreservierung |
+| `primary`, `witness` | Auftragsarchiv und getrennte Quittungen aus dem bestätigten Ursprung |
+| `handoff`, `failure_custody`, `checkpoints` | Übernahme, Fehlerverwahrung und unabhängiger Prüfstand aus der gebundenen Vorgeschichte, soweit vorhanden |
+
+Jeder Eintrag enthält den kanonischen absoluten Pfad, das Gerät und die Inode in dieser Reihenfolge. Die Zuordnung muss genau dem externen Teil des Speicherplans entsprechen. Die Prüfungen für Eigentum, privaten Modus, Trennung, Speicherbedarf und Wiederaufnahme bleiben bestehen. Die Gegenstelle darf weder weitere Pfade hinzufügen noch Studienordner auslagern. Alle Optionen müssen dieselben gemeinsamen Grenzen und Zuordnungen bestätigen. Das Ergebnis des Lesers ist keine eigene Freigabe.
+
+Der [Fortschrittsleser](../../../../scripts/ops/offline_schedule_progress_host_v1.py) behält den öffentlichen Vergabebeleg zum Vergleich mit dem Prüfwert der Reservierung. Die [Auftragssteuerung](../../../../scripts/ops/offline_schedule_operations_v1.py) prüft den Zeitraum vor Weitergabe der Registrierung und erneut am bestätigten Mandat. Der Mandatsbeginn liegt ab Vergabebeginn und vor dem Arbeitsende. Das Mandatsende liegt nach dem Arbeitsende und höchstens beim Vergabeende. Für jedes Ziel muss das Kalenderende dem Vergabeende abzüglich der gebundenen Antwortfrist exakt entsprechen. Bei der Mac-Vergabe beträgt diese fünf Sekunden. Der Nachlauf verlängert weder Plan noch Arbeitszeit.
+
+Auch beim erneuten Öffnen werden die gebundenen Orte und Fristen geprüft. Eine frühere Übungsplanung ohne Mac-Reservierung bleibt getrennt. Sie kann keine Vergabe ersetzen. Die [Vertragsproben](../../../../tests/learning/test_stunde_null_schedule_operations_v1.py) verwenden nur temporäre Belege und erteilen keine Betriebsrechte.

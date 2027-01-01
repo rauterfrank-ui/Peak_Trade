@@ -3549,5 +3549,6 @@
   "increment_reason_learning_stunde_null_operations_v1": "Bind independent custody, confirmed commissioning and cold 12a readback to a single Slot 3 learning instrument without starting a service.",
   "increment_reason_learning_stunde_null_custodian_v1": "Bind isolated pre-authorized Mac custody to a booked reserve and cold readback without activating any service.",
   "increment_reason_learning_stunde_null_service_control_v1": "Require independent dual pause, revocation and grant checks for every Mac custody operation without runtime authority.",
-  "increment_reason_learning_stunde_null_mac_roles_v1": "Bind independent whole-request clients, registrar decisions, physical receipts and progress issuance without activation rights."
+  "increment_reason_learning_stunde_null_mac_roles_v1": "Bind independent whole-request clients, registrar decisions, physical receipts and progress issuance without activation rights.",
+  "increment_reason_learning_stunde_null_calendar_locations_v1": "Bind private external custody locations by role and require exact grant and mandate coverage through offline handover and reopening."
 }

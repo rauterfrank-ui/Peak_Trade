@@ -79,6 +79,9 @@ def _mapping():
 def _prepare(owner, grant, directory, targets, expected):
     order, _ = owner._request()
     check(order["revision"] == grant["revision"], "OPERATIONS_REVISION")
+    case = owner.archive._load("commission/mandate")["body"]["case"]
+    end = drill.calendar_end(grant, case)
+    check(duty.now() < end, "OPERATIONS_EXPIRED")
     roster = _roster(order)
     request = dict(
         schema=VERSION,
@@ -113,7 +116,7 @@ def _prepare(owner, grant, directory, targets, expected):
         check(
             shared == common
             and limits["generation_pin"] not in generations
-            and limits["calendar_end_ns"] < grant["until_ns"]
+            and limits["calendar_end_ns"] == end
             and limits["auditor"]
             not in (grant["client"], grant["reader"], grant["binding"]["public"])
             and body["selection"] == request["mapping"]["selection"]
@@ -187,6 +190,7 @@ class Operations:
                 if packet is not None:
                     row = s.read(packet, reference)
                     check(row["revision"] == grant["revision"], "OPERATIONS_REVISION")
+                    drill.calendar_end(grant, row)
                     checked.add(reference)
             return reference
 

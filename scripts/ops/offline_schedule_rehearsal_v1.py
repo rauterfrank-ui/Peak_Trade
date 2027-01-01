@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from scripts.ops import offline_schedule_inputs_v1 as inputs
+from scripts.ops import offline_schedule_progress_host_v1 as mac
 from scripts.ops import offline_schedule_confirmations_v1 as auth
 from scripts.ops.paper_evidence_v1 import handover
 from src.learning import stunde_null_supervision_v1 as supervision
@@ -25,6 +26,94 @@ FAULTS = {
 CUTS = {f"{stage}/{side}": stage for stage in STAGES for side in ("before", "after")}
 
 
+def calendar_end(grant, case):
+    """The host tail belongs to the grant, never to the work interval."""
+    end = grant["until_ns"] - grant["timeout_ns"]
+    check(
+        s.stamp(case["known_ns"])
+        and s.stamp(case["until_ns"])
+        and grant["known_ns"] <= case["known_ns"] < end < case["until_ns"] <= grant["until_ns"],
+        "DRILL_GRANT_INTERVAL",
+    )
+    return end
+
+
+def _calendar(owner, case, limits):
+    progress = owner.archive.progress
+    claim = progress.reservation
+    if claim is None:
+        # Standalone offline rehearsal without a Mac host.
+        check(progress.grant is None, "DRILL_GRANT")
+        return
+    check(progress.grant is not None, "DRILL_GRANT")
+    grant = mac._policy(progress.grant, claim["grant"])
+    end = calendar_end(grant, case)
+    check(
+        mac.reservation(progress.grant, claim["grant"]) == claim
+        and grant["binding"]
+        == mac.proof.scope(case["cycle"], owner.archive.trusted, progress.public)
+        and grant["revision"] == case["revision"]
+        and grant["generation"] == case["generation"]
+        and grant["timeout_ns"] == progress.timeout_ns
+        and s.stamp(limits["calendar_end_ns"])
+        and limits["calendar_end_ns"] == end
+        and duty.now() < end,
+        "DRILL_GRANT",
+    )
+
+
+def external_locations(plan, identity):
+    """Project the fixed custody roles for independent comparison before signing."""
+    root = Path(identity[0])
+    check(duty.storage._identity(str(root)) == identity and root.parent != root, "DRILL_ROOT")
+    ticket = plan["storage"]
+    body = s.read(ticket, ticket["sha256"])
+    profile = body["profile"]
+    paths = body["locations"]
+    fixed = {"budget": profile["budget"]}
+    for role in ("primary", "witness"):
+        fixed[role] = profile["custody"][role]
+    marker = plan.get("handoff")
+    retained = {}
+    if marker is not None:
+        retained["handoff"] = marker["location"]
+        if "custody" in marker:
+            custody = marker["custody"]
+            retained["failure_custody"] = custody["root"]
+            if "checkpoints" in custody:
+                retained["checkpoints"] = custody["checkpoints"]
+    fixed.update({role: item[0] for role, item in retained.items()})
+    check(len(set(fixed.values())) == len(fixed), "DRILL_LOCATIONS")
+    external = {}
+    isolated = [root]
+    for role, name in fixed.items():
+        check(name in paths and paths[name][0] is False, "DRILL_LOCATIONS")
+        actual = duty.storage._identity(name)
+        check(actual == paths[name][1] == retained.get(role, actual), "DRILL_IDENTITY")
+        folder = Path(name)
+        if not folder.is_relative_to(root):
+            external[role] = actual
+            isolated.append(folder)
+    outside = {item[0] for item in external.values()}
+    check(
+        all(
+            name in outside or (Path(name) != root and Path(name).is_relative_to(root))
+            for name in paths
+        ),
+        "DRILL_ISOLATION",
+    )
+    for i, folder in enumerate(isolated):
+        for other in (Path.cwd(), Path(__file__).resolve().parents[2], *isolated[:i]):
+            a, b = s._identity(folder), s._identity(other)
+            check(not a.is_relative_to(b) and not b.is_relative_to(a), "DRILL_ISOLATION")
+    return external
+
+
+def _locations(plan, limits):
+    expected = external_locations(plan, limits["root"])
+    check(s.dg(limits.get("external", {})) == s.dg(expected), "DRILL_EXTERNAL")
+
+
 def prepare(owner, target, *, trusted, directory):
     """External scope before first acquisition. Retain the output pin outside the target."""
     order, _ = owner._request()
@@ -44,7 +133,7 @@ def prepare(owner, target, *, trusted, directory):
     ticket = order["plan"]["body"]["storage"]
     grid = order["calendar"]
     check(
-        set(limits)
+        set(limits) - {"external"}
         == {
             "cycle",
             "generation",
@@ -72,17 +161,8 @@ def prepare(owner, target, *, trusted, directory):
         and all(row["original"] for row in grid["days"]),
         "DRILL_SCOPE",
     )
-    root = Path(limits["root"][0])
-    check(duty.storage._identity(str(root)) == limits["root"] and root.parent != root, "DRILL_ROOT")
-    paths = ticket["body"]["locations"]
-    check(
-        all(Path(name).is_relative_to(root) and Path(name) != root for name in paths)
-        and all(
-            root != p and not p.is_relative_to(root) and not root.is_relative_to(p)
-            for p in (Path.cwd().resolve(), Path(__file__).resolve().parents[2])
-        ),
-        "DRILL_ISOLATION",
-    )
+    _calendar(owner, case, limits)
+    _locations(order["plan"]["body"], limits)
     for role in ("auditor", "directory"):
         key = limits[role]
         check(
@@ -148,6 +228,8 @@ def prepare(owner, target, *, trusted, directory):
     )
     duty.storage._access(ticket, preview=True)
     owner._guard()
+    _locations(order["plan"]["body"], limits)
+    _calendar(owner, case, limits)
     check(duty.now() + limits["start_reserve_ns"] <= start, "DRILL_TIMING")
     return s.sealed(
         dict(
@@ -186,12 +268,14 @@ def reopen(intake, plan, *, trusted, programme):
     )
     order, profile = owner._request()
     archive = owner.archive
+    case = archive._load("commission/mandate")["body"]["case"]
+    _calendar(owner, case, scope["target"])
+    _locations(order["plan"]["body"], scope["target"])
     check(
         s.pin(programme)
         and order["revision"] == scope["revision"]
         and order["calendar"]["pairs"] == scope["pairs"]
         and owner.archive.cycle == scope["target"]["cycle"]
-        and duty.storage._identity(scope["target"]["root"][0]) == scope["target"]["root"]
         and archive.lookup("commission/request") == owner.trusted
         and archive.lookup("commission/registered") == programme
         and archive.lookup("commission/programme") == programme == archive.lookup("programme")
@@ -211,6 +295,8 @@ def reopen(intake, plan, *, trusted, programme):
     )
     duty.dispatch.verify(host.office, programme, keeper)
     owner._guard()
+    _locations(order["plan"]["body"], scope["target"])
+    _calendar(owner, case, scope["target"])
     return host
 
 

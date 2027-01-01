@@ -193,7 +193,7 @@ def client(packet, *, trusted, sign, exchange, veto):
         _access(p, trusted, veto)
         return response
 
-    return proof.Progress(p["binding"]["public"], p["timeout_ns"], send, veto, claim)
+    return proof.Progress(p["binding"]["public"], p["timeout_ns"], send, veto, claim, s.sealed(p))
 
 
 def _peer(channel, uid):

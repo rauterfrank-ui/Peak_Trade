@@ -254,6 +254,7 @@ class Progress:
     exchange: Callable
     veto: Callable
     reservation: dict | None = None
+    grant: dict | None = None  # Public original, checked against the reservation on cold read.
 
     def request(self, cycle, origin, *, phase="read", state=None, change=None):
         binding = scope(cycle, origin, self.public)
