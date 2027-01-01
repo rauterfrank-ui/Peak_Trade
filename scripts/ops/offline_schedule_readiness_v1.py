@@ -432,9 +432,29 @@ def _measured(supervisor, series, copy_pin, report_pin, limits=None):
             ),
             "COLD_PLAN",
         )
-    watch.windows._second(work, hand, read(hand, "second.json"), first, ticket)
+    second = read(hand, "second.json")
+    watch.windows._second(work, hand, second, first, ticket)
+    measured = read(hand, "measurement.json")
+    control, variant = measured["reference"], measured["proposed"]
+    check(
+        s.dg(measured) == body["measurement"]
+        and measured["plan"] == s.dg(second) == proof["tapes"]["B"]["plan"]
+        and measured["tape"] == proof["tapes"]["B"]["tape"]
+        and measured["observation"] == s.dg([measured["plan"], measured["tape"]])
+        and measured["unit"] == second["unit"]
+        and control["parameters"] == second["reference"] == request["decision"]["parameters"]
+        and variant["parameters"] == second["parameters"] != second["reference"]
+        and control["costs"] == variant["costs"]
+        and all(
+            type(arm["observed"]) in (int, float) and -1 < arm["observed"] < float("inf")
+            for arm in (control, variant)
+        )
+        and type(measured["difference"]) in (int, float)
+        and measured["difference"] == variant["observed"] - control["observed"],
+        "COLD_COMPARISON",
+    )
     check(not supervisor._veto(worker), "COLD_VETO")
-    return row, work, vault, history, worker
+    return dict(row, measurement=body["measurement"]), work, vault, history, worker
 
 
 def _shadow_time(row, available):

@@ -786,6 +786,13 @@ def _two_later_days(t, mp, held):
                 report=end["report"],
                 funding=s.dg([opening, "funding"]),
                 learning=dict(origin=s.dg(origin)),
+                edge=dict(
+                    scope=s.dg("same"),
+                    measurement=s.dg(opening),
+                    difference=0.25,
+                    known=subject.qualification.ctx._iso(opening + s.DAY),
+                    criteria=subject.qualification.comparison_criteria(0.25),
+                ),
                 day=dict(status="MEASURED", open_ns=opening, **origin["scope"]),
             )
         )
@@ -862,6 +869,8 @@ def _two_later_days(t, mp, held):
     proof = ledger["body"]
     assert proof["status"] == "INCOMPLETE" and not proof["learning_effect_confirmed"]
     assert [r["status"] for r in proof["days"]] == ["HOLD_RESEARCH", "MEASURED", "MEASURED"]
+    assert all("replication" not in d for d in proof["days"][:2])
+    assert proof["days"][2]["replication"]["status"] == "REPLICATED_MINIMUM"
     gap, valid = proof["pairs"]
     assert gap["status"] == "NOT_COMPARABLE" and gap["missing"] == [day] and "minutes" not in gap
     assert valid["minutes"] == 720 and set(calls) == {(second, third)}

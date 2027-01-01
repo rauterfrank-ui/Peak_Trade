@@ -425,7 +425,12 @@ def test_incomplete_requires_all_cold_receipts(pair, pressure, monkeypatch, held
         body = dict(stamp, authority="NONE", preview=entry["preview"]["sha256"])
         if i not in held:
             packet = s.sealed(
-                dict(body, status="READBACK_ONLY", day=dict(open_ns=int(key), status=status))
+                dict(
+                    body,
+                    status="READBACK_ONLY",
+                    day=dict(open_ns=int(key), status=status),
+                    edge=dict(status="AWAITING_REPLICATION", authority="NONE"),
+                )
             )
             host._put(
                 key + "/readback",
@@ -446,6 +451,9 @@ def test_incomplete_requires_all_cold_receipts(pair, pressure, monkeypatch, held
     )
     ledger = host.series_close()
     assert ledger["body"]["status"] == "INCOMPLETE"
+    for i, row in enumerate(ledger["body"]["days"]):
+        assert ("edge" in row) == (i not in held)
+        assert "replication" not in row
     assert [
         i for i, d in enumerate(ledger["body"]["days"]) if d["status"] == "HOLD_RESEARCH"
     ] == list(held)

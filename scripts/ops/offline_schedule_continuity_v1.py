@@ -244,6 +244,7 @@ def _retain(keeper, entry, pin, guard):
 def _reopen(plan, entry, keeper, *, full=False):
     pin = qualification.verify(plan, entry, keeper, full=full)
     check(keeper.lookup("qualified/" + entry["preview"]["sha256"]) == pin, "DUTY_QUALIFICATION")
+    return pin
 
 
 def register(packet, *, trusted, revision, approval, veto, keeper):
@@ -1051,6 +1052,7 @@ class Programme:
         check(plan.get("closure") == _CLOSURE, "DUTY_CLOSURE")
         days = []
         pairs = []
+        prior = None
         for entry in plan["days"]:
             p = entry["preview"]["body"]
             opening = p["open_ns"]
@@ -1089,6 +1091,12 @@ class Programme:
                     and self._get(key + "/deferred") == packet["sha256"],
                     "DUTY_DEFERRED",
                 )
+            comparison = {}
+            if measured:
+                comparison["edge"] = proof["edge"]
+                if prior is not None:
+                    comparison["replication"] = qualification.replicate(prior, proof)
+            prior = proof if measured else None
             if days and _original_contract(entry):
                 left = days[-1]
                 pair = dict(previous=left["open_ns"], current=opening)
@@ -1098,6 +1106,7 @@ class Programme:
                     check(
                         result["minutes"] == 720
                         and result["programme"] == self.trusted
+                        and result["replication"] == comparison["replication"]
                         and result["authority"] == "NONE"
                         and result["status"] == "READBACK_ONLY"
                         and "pair_gap" not in proof,
@@ -1131,6 +1140,7 @@ class Programme:
                     reason=end.get("reason"),
                     report=end["report"],
                     receipt=packet["sha256"],
+                    **comparison,
                 )
             )
         check(self._plan() == plan, "DUTY_CHANGED")
@@ -1153,7 +1163,7 @@ class Programme:
         [entry] = [e for e in plan["days"] if e["preview"]["body"]["open_ns"] == opening]
         p = entry["preview"]["body"]
         _guard(plan, self.veto, p)
-        _reopen(plan, entry, self.keeper, full=True)
+        qualification_pin = _reopen(plan, entry, self.keeper, full=True)
         key = str(opening)
         end = self._get(key + "/end")
         pin = self._get(key + "/manifest")
@@ -1186,17 +1196,14 @@ class Programme:
             veto=stop,
         )
 
+        body = s.read(packet, packet["sha256"])
+        edge = qualification.assess(
+            entry, self.keeper.original(qualification_pin), qualification_pin, body["day"], learning
+        )
         if _original_contract(entry):
-            body = s.read(packet, packet["sha256"])
-            check(
-                learning["run_id"] == body["day"]["run"]
-                and learning["comparison"]["slot"] == body["day"]["slot"]
-                and learning["authority"] == "NONE"
-                and learning["forward"]["campaign"],
-                "DUTY_LEARNING",
-            )
-            return s.sealed(dict(body, learning=learning))
-        return packet
+            check(learning["forward"]["campaign"], "DUTY_LEARNING")
+            return s.sealed(dict(body, learning=learning, edge=edge))
+        return s.sealed(dict(body, edge=edge))
 
     def originals(self, opening):
         """Cold cross-check of one measured A/B pair against the next complete 08c grid."""
@@ -1259,6 +1266,7 @@ class Programme:
                 programme=self.trusted,
                 origin=s.dg(origin),
                 days=[packet["sha256"] for packet in packets],
+                replication=qualification.replicate(left, right),
                 **evidence,
             )
         )

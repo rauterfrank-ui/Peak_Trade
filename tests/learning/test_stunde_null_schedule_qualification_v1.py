@@ -54,15 +54,7 @@ def prepare(t, proposal, mp):
     engine = json.loads(s.CONFIG.read_bytes())["engine"]
     baseline = dict(example="synthetic calendar")
     proposal["series"]["baseline"] = s.dg(baseline)
-    criteria = dict(
-        minimum_edge=dict(metric="synthetic", unit="1", minimum=0.25),
-        uncertainty=dict(method="synthetic"),
-        replication=dict(method="synthetic"),
-        comparison=dict(
-            reference=s.dg(engine["economic_evaluation_v1"]["strategy_params"]),
-            selection="TRAIN_SHARPE_THEN_FAST_SLOW_ASC",
-        ),
-    )
+    criteria = q.comparison_criteria(0.25)
     terms["criteria"] = {k: s.dg(v) for k, v in criteria.items()}
     policy = spec["preparation"]
     options = spec["qualification"]["days"][day]
@@ -440,3 +432,121 @@ def test_second_option_and_selection(prepared, monkeypatch):
         subject.read(t.folder, "source/manifest.json")["first"][t.key]["choice"]["native"]
         == t.chosen["native"]
     )
+
+
+def test_unknown_policy_cannot_be_rebound(prepared):
+    t = prepared
+    for key, update in (
+        ("minimum_edge", dict(metric="UNDEFINED", unit="?", minimum=10**9)),
+        ("minimum_edge", dict(unit="bps")),
+        ("minimum_edge", dict(direction="AT_MOST")),
+        ("minimum_edge", dict(minimum=0)),
+        ("minimum_edge", dict(minimum=-1)),
+        ("comparison", dict(control="FIXED_CONFIG")),
+        ("uncertainty", dict(method="NOT_EXECUTED")),
+        ("replication", dict(method="ANY_TWO")),
+        ("replication", dict(count=1)),
+    ):
+        c = deepcopy(t.bodies[0]["comparison"])
+        series = deepcopy(t.plan["series"])
+        rule = c["criteria"][key]
+        rule.update(update)
+        series["days"][0]["criteria"][key] = s.dg(rule)
+        with pytest.raises(ValueError, match="QUAL_COMPARISON"):
+            q._comparison(series, c)
+    for value in (True, None, "0.01", float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="QUAL_COMPARISON"):
+            q.comparison_criteria(value)
+
+
+def test_paired_minimum_at_programme_reader(prepared, monkeypatch):
+    """Real qualification, programme, keeper readback and decision. Simulated measured inputs."""
+    t = prepared
+    t.start()
+    host = replace(t.host)
+    plan = host._plan()
+    for entry in plan["days"]:
+        preview = entry["preview"]
+        key = str(preview["body"]["open_ns"])
+        host._put(key + "/claim", preview["sha256"], lambda: None)
+        host._put(key + "/manifest", s.dg(key), lambda: None)
+        host._put(
+            key + "/end",
+            dict(status="MEASURED", manifest=s.dg(key), report=s.dg("report")),
+            lambda: None,
+        )
+    monkeypatch.setattr(subject, "_conditional", lambda p: False)
+
+    def evaluate(i, value, **changes):
+        entry = plan["days"][i]
+        opening = entry["preview"]["body"]["open_ns"]
+        slot = entry["proposal"]["body"]["series"]["days"][0]["slot"]
+        measurement = s.dg([opening, value])
+        day = dict(
+            open_ns=opening,
+            native=t.chosen["native"],
+            instrument=t.chosen["instrument"],
+            slot=slot,
+            run=i,
+            status="MEASURED",
+            measurement=measurement,
+        )
+        row = dict(
+            measurement=measurement,
+            slot=slot,
+            known=ctx._iso(opening + 3 * s.DAY),
+            costs=s.dg("same"),
+            reference=dict(fast_window=5, slow_window=50),
+            proposed=dict(fast_window=20, slow_window=50),
+            difference=value,
+            unit="ENGINE_PRE_FUNDING_RETURN_ON_BEGINNING_EQUITY_V1",
+        )
+        row.update(changes)
+        learning = dict(
+            run_id=i,
+            comparison=row,
+            authority="NONE",
+            origin=s.dg("same"),
+            forward=dict(campaign=True),
+        )
+        monkeypatch.setattr(subject.history.Day, "readback", lambda self, **kw: learning)
+        monkeypatch.setattr(
+            subject.ready,
+            "readback",
+            lambda *a, **kw: s.sealed(dict(day=day, status="READBACK_ONLY", authority="NONE")),
+        )
+        result = host._single_readback(opening, plan)
+        return s.read(result, result["sha256"])
+
+    left = evaluate(0, 0.5)
+    assert left["edge"]["status"] == "AWAITING_REPLICATION"
+    for value, expected in (
+        (-0.5, "BELOW_MINIMUM"),
+        (0.249, "BELOW_MINIMUM"),
+        (0.25, "REPLICATED_MINIMUM"),
+        (0.251, "REPLICATED_MINIMUM"),
+    ):
+        right = evaluate(1, value)
+        verdict = q.replicate(left, right)
+        assert verdict["status"] == expected
+        assert verdict["lower"] == value and verdict["upper"] == 0.5
+        assert (
+            verdict["authority"] == "NONE"
+            and not verdict["economic_acceptance"]
+            and not verdict["productive_apply_authorized"]
+        )
+    assert q.replicate(evaluate(0, 0.125), right)["status"] == "BELOW_MINIMUM"
+    for edit in (dict(costs=s.dg("other")), dict(proposed=dict(fast_window=30, slow_window=50))):
+        assert q.replicate(left, evaluate(1, 0.5, **edit))["status"] == "NOT_COMPARABLE"
+    for edit in (
+        dict(unit="bps"),
+        dict(slot=3),
+        dict(measurement=s.dg("foreign")),
+        dict(difference=True),
+    ):
+        with pytest.raises(ValueError, match="QUAL_MEASUREMENT"):
+            evaluate(1, 0.5, **edit)
+    with pytest.raises(ValueError, match="QUAL_REPLICATION"):
+        q.replicate(left, left)
+    with pytest.raises(ValueError, match="QUAL_REPLICATION"):
+        q.replicate(left, evaluate(1, 0.5, known=left["edge"]["known"]))
