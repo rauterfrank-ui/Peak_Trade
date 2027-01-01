@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8d467c1bbae633cc39fa6e8c7737cca98b708b4ad43e8b8d4db750751ab262df"
+      "sha256": "6e2092b993c2936ad32280de98b5fee8a0e717ea8c10a2e51809dff3cb0e2d1c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -9442,6 +9442,11 @@
       "sha256": "b0ae72442648307b79ce2e3b506adf0ed57d9644d88e8cd26121f779409e6c62"
     },
     {
+      "path": "tests/governance/governed_runtime_primary_to_offline_observation_projection_v1_fixtures.py",
+      "before_sha256": "7aaaf61eb9127d4219d468eac0030537cf5d9a394f79596cb5a0b84e418c5d75",
+      "sha256": "e4a7218f95c0e86efcb1620932ceaefb355a90d13093b5c627e2f298de64ef0e"
+    },
+    {
       "path": "tests/governance/promotion_loop/test_backtest_lineage_ref_producer_v1.py",
       "before_sha256": "20ec868dc31a983d22717ed960f1dde34d98b2dabc54e7e48aea0bedabe00711",
       "sha256": "83163e9582e39d70c3b85f41d7bb16227ae16e2c35fb60394bcb1a42d1462831"
@@ -9584,7 +9589,7 @@
     {
       "path": "tests/governance/test_governed_authority_map_atlas_guided_whole_system_g2_primary_causal_e2e_v1.py",
       "before_sha256": "35b578f97fc53e28d079df76f996b8e849105eba8ec474fa8a8a27ec7bd7124c",
-      "sha256": "d4f994bea96dab92fcea18ee9ad32c24648baba85ef16b74d73d44a03f0855ed"
+      "sha256": "785fc90d784937dc33c429a5d6f76c3dbf104561b6a0e81d9bb6920c4d6b980c"
     },
     {
       "path": "tests/governance/test_governed_f1_m9_productive_runtime_threshold_consumer_wiring_real_mechanical_continuation_v1.py",
@@ -9594,17 +9599,17 @@
     {
       "path": "tests/governance/test_governed_f1_m9_scoped_owner_apply_execution_real_mechanical_continuation_v1.py",
       "before_sha256": "deb2dd302c2916e2655de44fad3955c8db30781244834c2084318809c2dbf381",
-      "sha256": "7a53bc59090d20a7bfa27d42f8217fbdf2f939d3c131418843689d2147460dda"
+      "sha256": "700dbeebf00333809200107819c235586a19c9c0bfd61cf841ab18d461be6d02"
     },
     {
       "path": "tests/governance/test_governed_m4_m8_evidence_return_to_meta_learning_optimization_feedback_real_mechanical_continuation_v1.py",
       "before_sha256": "6d4e71f2f49f1f7804ebd35fb828d40270b6f56f9f2ac6960077c7ddeb8996a2",
-      "sha256": "df469d3867e0fb36ae093c5123e8c79034de43917681cd4cd5bcf14b090946b8"
+      "sha256": "4722f808fd3152488ae88bfe0240e97b8e026bcd7c8d3a3e80c34ad2819d6f05"
     },
     {
       "path": "tests/governance/test_governed_p4_l6_seam_to_runtime_apply_materialization_real_mechanical_continuation_v1.py",
       "before_sha256": "b7a345e31d03ff8c187d28ea21bce1382191e683c34eb79917be4c2007114bef",
-      "sha256": "58fe3d2b3764c66614c2c3869055eeaf7d4f2f7601454de567b9eed5c8191eac"
+      "sha256": "7c90d24c17d0c54424d625f805237aad95096c875de3df72f7a047dbf7bca1c7"
     },
     {
       "path": "tests/governance/test_governed_productive_configuration_apply_authority_v1.py",
@@ -9619,17 +9624,17 @@
     {
       "path": "tests/governance/test_governed_real_component_a_admit_to_p3_p4_l6_productive_seam_real_mechanical_continuation_v1.py",
       "before_sha256": "f516346af3e2666ac6aa447e654eca2368f5ca8f42bc70908131791134164cc6",
-      "sha256": "ea482125e076d2cc5ea99df6f4e8d177550732d1e45efd26fd229c6458b95aff"
+      "sha256": "88e385587cf75f97161b3d23c30de452be4d017cc5b33c4512b66d652fe11f83"
     },
     {
       "path": "tests/governance/test_governed_real_m4_m8_p5_producer_bridge_to_evidence_adjudicator_a_real_mechanical_continuation_v1.py",
       "before_sha256": "629e895158de34c6a37ff28dd6785aa246ad432241cac28bebe05588ddedd237",
-      "sha256": "78385ffd41d909d463ca3e75fe1340df812f75be88424f9ed567ea1616be5cec"
+      "sha256": "18988a848962481dc8b8df3b8a9d4f1ec123eba5883496f1e4187f361d15c21b"
     },
     {
       "path": "tests/governance/test_governed_runtime_g2_to_m4_m8_real_mechanical_continuation_v1.py",
       "before_sha256": "33a9dd1be764bc9f7c1522932401d069dd76ddf544d32f028b51db0ca0855927",
-      "sha256": "eb0af5b76bcb0cef44a9f700241875b6cda17fcb209e62020eab2b9a81982fbd"
+      "sha256": "d4d0e6c1589574b69b81f8c634baded8abdfd316fa35e01d6144900607c6e0e1"
     },
     {
       "path": "tests/governance/test_governed_runtime_learning_input_to_optimization_universe_learning_input_binding_v1.py",

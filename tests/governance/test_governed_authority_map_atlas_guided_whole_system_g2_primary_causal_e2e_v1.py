@@ -21,6 +21,7 @@ from src.governance.governed_runtime_primary_to_offline_observation_projection_v
 from tests.governance.governed_runtime_primary_to_offline_observation_projection_v1_fixtures import (
     build_mode_bundle,
     cleanup_durable_archive_roots,
+    offline_observation_scope,
     projection_request,
 )
 
@@ -114,7 +115,8 @@ def test_paper_g2_runner_reports_incomplete_continuation(tmp_path: Path, monkeyp
 def test_observation_fixture_control_stops_after_g2_projection(tmp_path: Path) -> None:
     root = build_mode_bundle(tmp_path, RuntimePrimarySourceModeV1.PAPER)
     req = projection_request(source_mode=RuntimePrimarySourceModeV1.PAPER, primary_root=root)
-    evidence = run_reference_fixture_g2_m8_control_v1(req)
+    with offline_observation_scope(req.source_mode):
+        evidence = run_reference_fixture_g2_m8_control_v1(req)
     assert evidence.primary_archive_valid is True
     assert evidence.g2_ingress_admitted is True
     assert evidence.g2_projection_reached is True

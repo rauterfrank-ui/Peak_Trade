@@ -32,6 +32,7 @@ from src.governance.master_v2_double_play_evidence_input_plane_p5_producer_produ
 from tests.governance.governed_runtime_primary_to_offline_observation_projection_v1_fixtures import (
     build_mode_bundle,
     cleanup_durable_archive_roots,
+    offline_observation_scope,
     projection_request,
 )
 from tests.governance.test_p5_m4_m8_optimization_meta_producer_final_closure_v1 import _m4_m8_cycle
@@ -62,12 +63,13 @@ def _cleanup_archives():
 def test_observation_archive_cannot_reach_p5_or_component_a(tmp_path: Path, mode) -> None:
     root = build_mode_bundle(tmp_path, mode)
     req = projection_request(source_mode=mode, primary_root=root)
-    result = run_real_runtime_to_p5_evidence_adjudicator_a_continuation_v1(
-        RealP5AdjudicatorAContinuationRequestV1(
-            projection_request=req,
-            repo_root=REPO_ROOT,
+    with offline_observation_scope(req.source_mode):
+        result = run_real_runtime_to_p5_evidence_adjudicator_a_continuation_v1(
+            RealP5AdjudicatorAContinuationRequestV1(
+                projection_request=req,
+                repo_root=REPO_ROOT,
+            )
         )
-    )
     assert result.status == "REJECTED"
     assert result.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
     assert result.ddo_fixture_state_used is False

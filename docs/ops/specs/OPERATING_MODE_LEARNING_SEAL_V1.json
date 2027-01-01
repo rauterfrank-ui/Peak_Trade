@@ -8571,7 +8571,7 @@
         "tests/experiments/test_research_quote_evidence_v1.py": "8359592ebf9341f9fb34faab9eedbf7d331cd274270ef4b1ee3b516af478f39b",
         "tests/experiments/test_robustness_i20_v1.py": "1bfb2f4e0e46dea7bf51a89583c02b30164839748fe5cc9cad20853da604ddc3",
         "tests/governance/test_economic_diagnostic_optimization_boundary_guard_v0.py": "661c8ad8bde75912ef935cac2d0da76fb6397a1f6c79e1405f3dd0e544088866",
-        "tests/governance/test_governed_m4_m8_evidence_return_to_meta_learning_optimization_feedback_real_mechanical_continuation_v1.py": "df469d3867e0fb36ae093c5123e8c79034de43917681cd4cd5bcf14b090946b8",
+        "tests/governance/test_governed_m4_m8_evidence_return_to_meta_learning_optimization_feedback_real_mechanical_continuation_v1.py": "4722f808fd3152488ae88bfe0240e97b8e026bcd7c8d3a3e80c34ad2819d6f05",
         "tests/governance/test_governed_runtime_learning_input_to_optimization_universe_learning_input_binding_v1.py": "b8efe25fc95c83e97c18f55d73e3bc0c7691e394d68b3a66513ec1a836ab1710",
         "tests/governance/test_m4_m8_optimization_meta_learning_evidence_return_closure_v1.py": "9793ae3ea3c4f992581b1e1c8579cbc977db2ede8ad0f3ffbcd8bbc515572b91",
         "tests/governance/test_meta_learning_optimization_universe_pdf_v3_3_final_completion_adjudication_v1.py": "7af67f922108c485a034b361eff44b830807ba390b8947c69c1e683e743ffda9",

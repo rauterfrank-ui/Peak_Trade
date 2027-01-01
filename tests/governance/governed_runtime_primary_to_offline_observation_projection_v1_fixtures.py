@@ -79,6 +79,16 @@ def phase1_identity():
     return build_canonical_experiment_identity_v1(CanonicalExperimentIdentityRequestV1(**payload))
 
 
+def offline_observation_scope(mode: RuntimePrimarySourceModeV1):
+    """Admit just this archive class for offline observation, never for execution."""
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    surface = "PAPER_EXCHANGE" if mode is RuntimePrimarySourceModeV1.PAPER else mode.value
+    return offline_test_intake_v1(surface)
+
+
 def projection_request(
     *,
     source_mode: RuntimePrimarySourceModeV1,
