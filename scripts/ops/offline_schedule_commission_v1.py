@@ -27,13 +27,100 @@ def _roles(roles):
     )
 
 
+def calendar(entries, terms):
+    """Price bootstrap against the first booking boundary, not the last day's opening.
+
+    Return a private copy for the planner. Keep the requested constraints intact
+    in the commission. This is a timing bound, never a promise of HTTP throughput.
+    """
+    check(len(entries) == len(terms) >= 2, "COMMISSION_CYCLE")
+    rows = []
+    pairs = []
+    for item in entries:
+        draft = item["draft"]
+        (day,) = draft["windows"]
+        spec = terms[day]
+        series = spec["series"]
+        opening = series["first_open_ns"]
+        check(
+            str(opening) == day
+            and s.stamp(opening)
+            and opening % s.DAY == 0
+            and s.stamp(series["lead_ns"])
+            and s.stamp(series["advance_ns"])
+            and s.stamp(item["constraints"]["before_ns"])
+            and item["constraints"]["before_ns"] <= opening,
+            "COMMISSION_DAY",
+        )
+        development = opening - series["lead_ns"]
+        start = development - series["advance_ns"]
+        # preview requires (floor(max(now,start)/NS)+1)*NS < development.
+        latest = ((development - 1) // duty.NS) * duty.NS - 1
+        check(0 < start <= latest, "COMMISSION_BOOKING")
+        window = spec["windows"][day]
+        duty.watch.research._terms(window, dict(open_ns=opening))
+        first, second = (q.ctx._at(window[k]) for k in ("first_close", "second_close"))
+        period = draft["windows"][day]
+        begins, ends = (q.ctx._at(period[k]) for k in ("start", "end"))
+        original = (
+            draft["preparation"].get("freshness", {}).get("xperp_source") == q.prep.fresh.BOOK_FIRST
+        )
+        row = dict(
+            open_ns=opening,
+            start_ns=start,
+            development_ns=development,
+            latest_preview_ns=latest,
+            first_close_ns=first,
+            second_close_ns=second,
+            observation_start_ns=begins,
+            observation_end_ns=ends,
+            original=original,
+        )
+        if original:
+            check(begins % s.MIN == 0 and ends - begins == 959 * s.MIN, "ORIGINAL_SCOPE")
+        if rows:
+            previous = rows[-1]
+            check(
+                all(
+                    row[k] == previous[k] + s.DAY for k in ("open_ns", "start_ns", "development_ns")
+                )
+                and original == previous["original"],
+                "COMMISSION_SEQUENCE",
+            )
+            if original:
+                a, b = previous["first_close_ns"], previous["second_close_ns"]
+                check(
+                    a == begins and a + 359 * s.MIN < b and b + 359 * s.MIN <= ends, "ORIGINAL_GRID"
+                )
+                pairs.append(
+                    dict(
+                        previous_ns=previous["open_ns"],
+                        next_ns=opening,
+                        A_ns=a,
+                        B_ns=b,
+                        closes_per_window=360,
+                        shared_minutes=720,
+                    )
+                )
+        rows.append(row)
+    boundary = rows[0]["latest_preview_ns"]
+    priced = deepcopy(entries)
+    for item in priced:
+        c = item["constraints"]
+        c["before_ns"] = min(c["before_ns"], boundary)
+    return priced, dict(days=rows, pairs=pairs, latest_preview_ns=boundary, authority="NONE")
+
+
 def _layout(order, archive):
     _roles(order["roles"])
+    priced, grid = calendar(order["entries"], order["terms"])
     plan = s.read(order["plan"], order["plan"]["sha256"])
     check(
         order["schema"] == VERSION
         and order["custody"] == archive.trusted
-        and plan["inputs"] == s.dg(order["entries"])
+        and plan["inputs"] == s.dg(priced)
+        and grid == order["calendar"]
+        and plan["finish_ns"] <= grid["latest_preview_ns"]
         and order["authority"] == plan["authority"] == "NONE"
         and plan["status"] == "PLAN_ONLY"
         and plan.get("window_method") == q.prep.fresh.WINDOWS
@@ -73,7 +160,6 @@ def _layout(order, archive):
             "COMMISSION_DAY",
         )
         q._comparison(series, template["comparison"])
-        duty.watch.research._terms(template["windows"][day], dict(open_ns=int(day)))
         s.validate_stress(series["days"][0]["stress"])
         check(
             s.stamp(series["lead_ns"])
@@ -112,7 +198,8 @@ def proposal(entries, terms, *, revision, release, roles, archive, timing, histo
         "storage_profile" in timing and not any(k.startswith("_") for k in timing),
         "COMMISSION_TIMING",
     )
-    plan = boot.plan_studies(entries, **timing, history=history)
+    priced, grid = calendar(entries, terms)
+    plan = boot.plan_studies(priced, **timing, history=history)
     packet = s.sealed(
         dict(
             schema=VERSION,
@@ -121,6 +208,7 @@ def proposal(entries, terms, *, revision, release, roles, archive, timing, histo
             roles=roles,
             custody=archive.trusted,
             entries=entries,
+            calendar=grid,
             terms=terms,
             plan=plan,
             authority="NONE",
@@ -272,13 +360,12 @@ class Commission:
         if saved is not None:
             return saved
         plan = order["plan"]
-        deadline = min(
-            int(day) - terms["series"]["lead_ns"] for day, terms in order["terms"].items()
-        )
+        priced, grid = calendar(order["entries"], order["terms"])
+        deadline = grid["latest_preview_ns"]
 
         def before_development():
             self._guard()
-            check(duty.now() < deadline, "COMMISSION_DEVELOPMENT")
+            check(duty.now() <= deadline, "COMMISSION_DEVELOPMENT")
 
         before_development()
         tips = {key: self.archive.heads(key) for key in profile["days"]}
@@ -290,7 +377,7 @@ class Commission:
             tips[day] = (index + 1, pin)
 
         result = boot.provision_studies(
-            order["entries"],
+            priced,
             plan,
             trusted=plan["sha256"],
             heads={day: head for day, (_, head) in tips.items()},
@@ -371,7 +458,7 @@ class Commission:
             p = entry["preview"]["body"]
             self._guard()
             duty._guard(plan, self.veto, p)
-            check(duty.now() < p["development_ns"], "DUTY_LATE")
+            check((duty.now() // duty.NS + 1) * duty.NS < p["development_ns"], "DUTY_LATE")
 
     def _assignment(self, packet, order):
         saved = self.archive._load("commission/assignment")

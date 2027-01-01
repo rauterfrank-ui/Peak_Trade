@@ -116,7 +116,7 @@ def commissioned(prepared, pressure, monkeypatch):
                 root=str(parent / ("archive-" + key)),
                 draft=spec,
                 universe=sorted(spec["qualification"]["days"][key]),
-                constraints=dict(minimum=1),
+                constraints=dict(minimum=1, before_ns=int(key)),
             )
         )
     t.archive = make(parent, profile["cycle"])
@@ -499,7 +499,7 @@ def test_first_future_terms_only_from_supply(commissioned):
                 result=dict(preparation=study["preparation"], options=terms),
             )
         )
-    plan["inputs"] = s.dg(order["entries"])
+    plan["inputs"] = s.dg(api.calendar(order["entries"], order["terms"])[0])
     order["plan"] = s.sealed(plan)
     profile = api._layout(order, t.archive)
     result = dict(authority="NONE", programme=order["plan"]["sha256"], days=values)
@@ -515,3 +515,67 @@ def test_first_future_terms_only_from_supply(commissioned):
     first["comparison"]["stress"]["alpha"] = 2
     with pytest.raises(ValueError, match="STRESS"):
         api._layout(order, t.archive)
+
+
+def test_exact_common_booking_boundary(commissioned):
+    t = commissioned
+    order = t.archive.original(t.owner.trusted)["body"]
+    requested = order["entries"]
+    terms = order["terms"]
+    for row in terms.values():
+        row["series"]["lead_ns"] += duty.NS - 1
+    original = deepcopy(requested)
+    priced, grid = api.calendar(requested, terms)
+    last = grid["latest_preview_ns"]
+    development = grid["days"][0]["development_ns"]
+    assert last < development and (last // duty.NS + 1) * duty.NS < development
+    assert ((last + 1) // duty.NS + 1) * duty.NS >= development
+    assert all(i["constraints"]["before_ns"] == last for i in priced)
+    assert requested == original and grid["authority"] == "NONE"
+    invalid = deepcopy(requested)
+    invalid[1]["constraints"]["before_ns"] = int(sorted(terms)[1]) + 1
+    with pytest.raises(ValueError, match="COMMISSION_DAY"):
+        api.calendar(invalid, terms)
+    requested[0]["constraints"]["before_ns"] = last - s.MIN
+    assert api.calendar(requested, terms)[0][0]["constraints"]["before_ns"] == last - s.MIN
+    for row in terms.values():
+        row["series"]["advance_ns"] = 1
+    with pytest.raises(ValueError, match="COMMISSION_BOOKING"):
+        api.calendar(requested, terms)
+
+
+def test_shared_grid_before_capture(commissioned):
+    t = commissioned
+    order = t.archive.original(t.owner.trusted)["body"]
+    items, terms = order["entries"], order["terms"]
+    start = int(next(iter(terms))) + 3 * s.DAY + s.MIN
+    for i, entry in enumerate(items):
+        draft = entry["draft"]
+        (day,) = draft["windows"]
+        at = start + i * s.DAY
+        window = terms[day]["windows"][day]
+        window.update(
+            first_close=q.ctx._iso(at),
+            search_at=q.ctx._iso(at + 380 * s.MIN),
+            second_close=q.ctx._iso(at + 480 * s.MIN),
+        )
+        draft["preparation"].setdefault("freshness", {})["xperp_source"] = q.prep.fresh.BOOK_FIRST
+        draft["windows"][day] = dict(
+            start=q.ctx._iso(at - s.DAY), end=q.ctx._iso(at - s.DAY + 959 * s.MIN)
+        )
+    _, grid = api.calendar(items, terms)
+    (pair,) = grid["pairs"]
+    assert pair["A_ns"] == start and pair["B_ns"] == start + 480 * s.MIN
+    closes = {
+        pair[k] + i * s.MIN for k in ("A_ns", "B_ns") for i in range(pair["closes_per_window"])
+    }
+    assert len(closes) == pair["shared_minutes"] == 720
+    window = terms[str(grid["days"][0]["open_ns"])]["windows"][str(grid["days"][0]["open_ns"])]
+    window["second_close"] = q.ctx._iso(start + 601 * s.MIN)
+    with pytest.raises(ValueError, match="ORIGINAL_GRID"):
+        api.calendar(items, terms)
+    window["second_close"] = q.ctx._iso(start + 480 * s.MIN)
+    window["first_close"] = q.ctx._iso(start + s.MIN)
+    with pytest.raises(ValueError, match="ORIGINAL_GRID"):
+        api.calendar(items, terms)
+    assert not t.calls
