@@ -192,7 +192,9 @@ def registered(prepared, monkeypatch):
     t = prepared
     pair = json.loads((t.archive.root / "origin.json").read_bytes())
     t.pair = pair
-    t.archive = evidence.custody(trusted=t.archive.trusted, origin=pair, veto=lambda: t.veto)
+    t.archive = evidence.custody(
+        trusted=t.archive.trusted, origin=pair, veto=lambda: t.veto, progress=t.archive.progress
+    )
     t.row = t.raw(t.catalogue)["body"]
     del t.row["schema"], t.row["release"]
     t.row["directory"] = t.directory.public
@@ -260,6 +262,10 @@ def test_independent_inputs_to_idle_commission(registered):
     assert order["release"]["main"] == t.row["revision"]
     assert t.archive.lookup("commission/request") is None and not t.observations
     assert t.provision(lambda *_: pytest.fail("reissued")).trusted == owner.trusted
+    context = t.archive._current()["mandate"]
+    assert context == dict(
+        case=t.expected, revision=order["revision"], generation=1, request=owner.trusted
+    )
     t.active = None
     with pytest.raises(ValueError, match="MANDATE"):
         t.provision()

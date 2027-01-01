@@ -200,7 +200,7 @@ def observe():
     )
 
 
-def custody(*, trusted, origin, veto):
+def custody(*, trusted, origin, veto, progress=None, resume=False, packet=None):
     """Reopen only a separately pinned pair. No initialization or recovery on absence."""
     duty.h.attribution._offline()
 
@@ -217,9 +217,20 @@ def custody(*, trusted, origin, veto):
         policy["schema"] == inputs.api.custody.VERSION and policy["authority"] == "NONE",
         "EVIDENCE_CUSTODY",
     )
+    if progress is None:
+        return inputs._pending("AWAITING_CUSTODY", ["independent_progress"])
+    check(type(progress) is inputs.api.custody.proof.Progress, "PROGRESS_REQUIRED")
     archive = inputs.api.custody.Archive(
-        Path(policy["root"][0]), Path(policy["witness"][0]), policy["cycle"], trusted, guard
+        Path(policy["root"][0]),
+        Path(policy["witness"][0]),
+        policy["cycle"],
+        trusted,
+        guard,
+        progress,
     )
+    check(type(resume) is bool and (resume or packet is None), "PROGRESS_RECOVERY")
+    if resume:
+        archive.resume(packet=packet)
     archive.verify()
     guard()
     return archive
@@ -236,6 +247,7 @@ def supply(archive, *, directory, originals, destination, signatures, current, v
         type(archive) is inputs.api.custody.Archive
         and type(directory) is providers.auth.Directory
         and directory.cycle == archive.cycle
+        and directory.public != archive.progress.public
         and s.stamp(directory.generation),
         "EVIDENCE_DIRECTORY",
     )

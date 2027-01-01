@@ -294,7 +294,9 @@ class Suppliers:
         """One external event, from supply through confirmed custody. Never call advance."""
         duty.h.attribution._offline()
         check(
-            type(directory) is auth.Directory and directory.cycle == self.archive.cycle,
+            type(directory) is auth.Directory
+            and directory.cycle == self.archive.cycle
+            and directory.public != self.archive.progress.public,
             "SUPPLIER_DIRECTORY",
         )
 
