@@ -1,5 +1,6 @@
 """An explicitly frozen SWAP or dated X-Perp family for the original scheduled native worker."""
 
+from base64 import b64decode
 from contextvars import ContextVar
 from hashlib import sha256
 import json
@@ -63,6 +64,113 @@ def _rate(value):
         "FUNDING_RATE",
     )
     return Decimal(value)
+
+
+REJECTED_FUNDING = "s4-schedule/rejected-funding.json"
+FUNDING_ERRORS = {
+    "instId": "SCHEDULED_FAMILY_FUNDING_INSTRUMENT",
+    "instType": "SCHEDULED_FAMILY_FUNDING_TYPE",
+    "fundingRate": "SCHEDULED_FAMILY_FUNDING_RATE",
+    "realizedRate": "SCHEDULED_FAMILY_FUNDING_RATE",
+}
+
+
+def funding_fault(rows, native):
+    """Classify only an observed field error, before any minute or trial consumes it."""
+    kind = products.slot(native).instrument_type
+    for index, row in enumerate(rows):
+        if row.get("instId") != native:
+            field = "instId"
+        elif row.get("instType") != kind:
+            field = "instType"
+        else:
+            field = "fundingRate"
+            try:
+                _rate(row.get(field))
+                field = "realizedRate"
+                if row.get(field) not in (None, ""):
+                    _rate(row[field])
+            except ValueError:
+                pass
+            else:
+                continue
+        return dict(
+            reason=FUNDING_ERRORS[field],
+            field=field,
+            row=index,
+            expected_native=native,
+            expected_type=kind,
+            received_native=row.get("instId"),
+            received_type=row.get("instType"),
+        )
+    return None
+
+
+def rejection(record, design, origin):
+    """Reconstruct the first offending page and its exact request from the isolated prefix."""
+    from src.experiments.scheduled_core_learning_v1 import _utc
+    from scripts.ops import scheduled_research_market_data_v1 as public
+
+    d = read(design, record["design"])
+    native = d["native"]
+    limit = record["limit"]
+    pages = record["pages"]
+    _check(
+        record["origin"] == digest(origin)
+        and record["authority"] == "NONE"
+        and d["funding_model"] == FUNDING_MODEL
+        and limit in ("1", "100")
+        and 0 < len(pages) <= (1441 if limit == "1" else 40),
+        "REJECTION_SCOPE",
+    )
+    cursor = d["end_ns"] // 1_000_000 + 1
+    last = d["end_ns"]
+    for number, page in enumerate(pages):
+        request = dict(
+            endpoint=public.SERIES["funding"][0],
+            params=dict(instId=native, limit=limit, after=str(cursor)),
+        )
+        requested = _utc(page["requested"]).value
+        received = _utc(page["received"]).value
+        raw = b64decode(page["payload"], validate=True)
+        _check(
+            cursor * 1_000_000 > d["open_ns"]
+            and last <= requested <= received
+            and request == page["request"]
+            and sha256(raw).hexdigest() == page["sha256"],
+            "REJECTION_PAGE",
+        )
+        doc = strict_json_v1(raw)
+        rows = doc["data"]
+        _check(
+            doc["code"] == "0" and isinstance(rows, list) and 0 < len(rows) <= int(limit),
+            "REJECTION_DATA",
+        )
+        fault = funding_fault(rows, native)
+        if fault:
+            _check(number == len(pages) - 1, "REJECTION_ORDER")
+            return dict(
+                **fault,
+                request=digest(request),
+                response=page["sha256"],
+                archive=digest(record),
+                limit=limit,
+                page=number,
+                requested_ns=requested,
+                received_ns=received,
+            )
+        for row in rows:
+            stamp = row["fundingTime"]
+            _check(
+                isinstance(stamp, str)
+                and re.fullmatch("[0-9]{13}", stamp)
+                and int(stamp) < cursor
+                and int(stamp) % 60000 == 0,
+                "REJECTION_CURSOR",
+            )
+            cursor = int(stamp)
+        last = received
+    raise ValueError("SCHEDULED_FAMILY_REJECTION_MISSING")
 
 
 def _settlements(folder, market, start, end, first_requested, rows):

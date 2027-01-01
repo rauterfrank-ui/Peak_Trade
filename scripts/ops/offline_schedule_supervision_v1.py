@@ -298,7 +298,9 @@ def _verify_files(worker, owner, row):
         run = _run(folder, row)
         work = h._safe(worker.learning, f"{run.session(row['slot'])}/{entry['selected']}/research")
         _check(type(row["attempt_no"]) is int and row["attempt_no"] > 0, "WATCH_RETRY")
-        attempt = _read(work, f"s4-schedule/retries/{row['attempt_no']}.json")
+        attempts = s.read_retries(work, pins["design_pin"], row["deadline_ns"])
+        _check(len(attempts) >= row["attempt_no"], "WATCH_RETRY")
+        attempt = attempts[row["attempt_no"] - 1]
         _check(
             s.dg(attempt) == row["retry_pin"]
             and attempt["design"] == pins["design_pin"]

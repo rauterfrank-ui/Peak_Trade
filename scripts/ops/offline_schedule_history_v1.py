@@ -848,7 +848,17 @@ class Day:
                 "OBSTRUCTION_PARENT",
             )
             parents.append(
-                dict(day=day, pin=old["pin"], reason=old["reason"], source=item["detail"]["source"])
+                dict(
+                    day=day,
+                    pin=old["pin"],
+                    reason=old["reason"],
+                    source=item["detail"]["source"],
+                    **{
+                        k: item["inputs"][k]
+                        for k in ("rejection", "retries")
+                        if k in item["inputs"]
+                    },
+                )
             )
         expected = None
         if parents:

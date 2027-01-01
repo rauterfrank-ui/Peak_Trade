@@ -474,7 +474,7 @@ def _disposition(detail, d):
         and detail["request"] is None
     ):
         return "RESEARCH_INVALID"
-    if reason in _EARLY_FUNDING:
+    if reason in _EARLY_FUNDING or reason in family.FUNDING_ERRORS.values():
         _check(source == "funding" and pin(detail["request"]), "ISSUE_FUNDING")
         return "RESEARCH_INVALID"
     if reason in _VOLUME and detail["request"] is None:
@@ -490,6 +490,50 @@ def _disposition(detail, d):
         "ISSUE_CODE",
     )
     return "RESEARCH_UNRESOLVED"
+
+
+def read_retries(work, design_pin, deadline):
+    """Check all links, not just the current wakeup, on dispatch and cold read."""
+    attempts = bridge._safe(work, "s4-schedule/retries")
+    chain = []
+    previous = None
+    if attempts.exists():
+        names = {p.name for p in attempts.iterdir()}
+        count = len(names)
+        _check(names == {f"{i}.json" for i in range(1, count + 1)}, "RETRY_GAP")
+        for i in range(1, count + 1):
+            attempt = read_v1(bridge._safe(attempts, f"{i}.json"))
+            _check(
+                type(deadline) is int
+                and type(attempt["known_ns"]) is int
+                and type(attempt["wake_ns"]) is int
+                and type(attempt["attempt_no"]) is int
+                and attempt["known_ns"] < attempt["wake_ns"] <= deadline
+                and attempt["design"] == design_pin
+                and attempt["deadline_ns"] == deadline
+                and attempt["parent"] == dg(previous)
+                and attempt["attempt_no"] == i
+                and attempt["authority"] == "NONE"
+                and attempt["status"] == "WAIT_RESEARCH_SOURCE"
+                and attempt["reason"] == "RESEARCH_PAGE_UNAVAILABLE"
+                and attempt["source"] in ("ohlcv", "mark", "index", "funding")
+                and pin(attempt["request_pin"])
+                and attempt["origin"] == dg(read_v1(bridge._safe(work, "s4-schedule/origin.json")))
+                and attempt["wake_ns"] == min(attempt["known_ns"] + MIN, deadline)
+                and (previous is None or previous["wake_ns"] <= attempt["known_ns"]),
+                "RETRY_DRIFT",
+            )
+            previous = attempt
+            chain.append(attempt)
+    return chain
+
+
+def _rejection(work, design):
+    return family.rejection(
+        read_v1(bridge._safe(work, family.REJECTED_FUNDING)),
+        design,
+        read_v1(bridge._safe(work, "s4-schedule/origin.json")),
+    )
 
 
 def _obstruction(work, design, trusted, detail, known, deadline):
@@ -511,7 +555,37 @@ def _obstruction(work, design, trusted, detail, known, deadline):
         "ISSUE_ORIGIN",
     )
     inputs = dict(origin=dg(origin), admission=dg(packet), design=trusted)
-    if status in ("RESEARCH_UNMEASURABLE", "RESEARCH_INVALID"):
+    chain = read_retries(work, trusted, deadline)
+    if chain:
+        _check(
+            master.candidate._ns(b["known_at"]) <= chain[0]["known_ns"]
+            and chain[-1]["wake_ns"] <= known,
+            "RETRY_TIME",
+        )
+        inputs["retries"] = dict(
+            count=len(chain),
+            tail=dg(chain[-1]),
+            request=chain[-1]["request_pin"],
+            source=chain[-1]["source"],
+        )
+    rejected = bridge._safe(work, family.REJECTED_FUNDING).exists()
+    _check(rejected == (detail["reason"] in family.FUNDING_ERRORS.values()), "ISSUE_REJECTION")
+    if rejected:
+        proof = _rejection(work, design)
+        _check(
+            proof["reason"] == detail["reason"]
+            and proof["request"] == detail["request"]
+            and proof["received_ns"] <= known
+            and (not chain or chain[-1]["wake_ns"] <= proof["requested_ns"])
+            and not bridge._safe(work, "market").exists()
+            and not bridge._safe(work, "chain.json").exists()
+            and not bridge._safe(
+                work, "jobs/" + packet["learning_evidence"]["content_hash"] + ".json"
+            ).exists(),
+            "ISSUE_REJECTION",
+        )
+        inputs["rejection"] = proof
+    elif status in ("RESEARCH_UNMEASURABLE", "RESEARCH_INVALID"):
         market = bridge._safe(work, "market")
         manifest = read_v1(bridge._safe(market, "source.json"))
         _check(
@@ -617,33 +691,16 @@ def _attempt(intake, run, slot, row, work, design, design_pin, veto):
         _check(item["deadline_ns"] == deadline, "ISSUE_REBIND")
         return _blocked(item)
     attempts = bridge._safe(work, "s4-schedule/retries")
-    count = 0
-    previous = None
-    if attempts.exists():
-        names = {p.name for p in attempts.iterdir()}
-        count = len(names)
-        _check(names == {f"{i}.json" for i in range(1, count + 1)}, "RETRY_GAP")
-        for i in range(1, count + 1):
-            attempt = read_v1(bridge._safe(attempts, f"{i}.json"))
-            _check(
-                attempt["design"] == design_pin
-                and attempt["deadline_ns"] == deadline
-                and attempt["parent"] == dg(previous)
-                and attempt["attempt_no"] == i
-                and attempt["authority"] == "NONE"
-                and attempt["status"] == "WAIT_RESEARCH_SOURCE"
-                and attempt["reason"] == "RESEARCH_PAGE_UNAVAILABLE"
-                and attempt["source"] in ("ohlcv", "mark", "index", "funding")
-                and pin(attempt["request_pin"])
-                and attempt["origin"] == dg(read_v1(bridge._safe(work, "s4-schedule/origin.json")))
-                and attempt["wake_ns"] == min(attempt["known_ns"] + MIN, deadline)
-                and (previous is None or previous["wake_ns"] <= attempt["known_ns"]),
-                "RETRY_DRIFT",
-            )
-            previous = attempt
-        if previous is not None and bridge._now().value < previous["wake_ns"]:
-            return dict(previous, retry_pin=dg(previous))
+    chain = read_retries(work, design_pin, deadline)
+    count = len(chain)
+    previous = chain[-1] if chain else None
+    if previous is not None and bridge._now().value < previous["wake_ns"]:
+        return dict(previous, retry_pin=dg(previous))
+    rejected = bridge._safe(work, family.REJECTED_FUNDING)
     try:
+        if rejected.exists():
+            proof = _rejection(work, design)
+            raise family.StudyIssue(proof["reason"], "funding", request=proof["request"])
         if (
             previous is not None
             and bridge._now().value >= deadline

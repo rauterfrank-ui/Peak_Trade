@@ -447,3 +447,71 @@ def test_funding_gap_before_minute_join(prepared, monkeypatch, index, suffix):
     assert item["detail"]["source"] == "funding" and "job" not in item["inputs"]
     assert not list(t.store.rglob("chain.json"))
     assert not (t.private / "verdict.json").exists()
+
+
+@pytest.mark.parametrize(
+    "limit,field,bad,suffix",
+    [
+        ("1", "instId", "OTHER-USDT-SWAP", "INSTRUMENT"),
+        ("100", "instId", "OTHER-USDT-SWAP", "INSTRUMENT"),
+        ("1", "instType", "FUTURES", "TYPE"),
+        ("100", "instType", "FUTURES", "TYPE"),
+        ("1", "realizedRate", "NaN", "RATE"),
+        ("100", "fundingRate", "bad", "RATE"),
+    ],
+)
+def test_rejected_funding_precedes_measurement(prepared, monkeypatch, limit, field, bad, suffix):
+    from base64 import b64decode
+    from hashlib import sha256
+
+    t = prepared
+    original = research.public.read_page
+    failures = []
+    seen = []
+
+    def page(endpoint, params, limiter):
+        payload, meta = original(endpoint, params, limiter)
+        if "funding-rate-history" in endpoint and params["limit"] == limit:
+            seen.append(params)
+            if limit == "100" or len(seen) == 2:
+                obj = json.loads(payload)
+                obj["data"][-1][field] = bad
+                payload = json.dumps(obj).encode()
+                failures.append((s.dg(dict(endpoint=endpoint, params=params)), payload))
+        return payload, meta
+
+    monkeypatch.setattr(research.public, "read_page", page)
+    result = t.step()
+    if result["status"] == "WAIT_READBACK":
+        t.clock.now = result["wake_ns"] / 1e9 + 1
+        result = t.step()
+    assert result["status"] == "RESEARCH_INVALID", result
+    assert result["reason"] == "SCHEDULED_FAMILY_FUNDING_" + suffix
+    assert t.step() == result
+    [(request, payload)] = failures
+    [file] = t.store.rglob(s.family.REJECTED_FUNDING)
+    record = s.read_v1(file)
+    work = file.parents[1]
+    item = s.read_v1(file.with_name("obstruction.json"))
+    design = s.read_v1(file.with_name("design.json"))
+    proof = item["inputs"]["rejection"]
+    assert item["detail"]["request"] == proof["request"] == request
+    assert proof["response"] == sha256(payload).hexdigest()
+    assert b64decode(record["pages"][-1]["payload"]) == payload
+    assert proof["field"] == field and proof["page"] == len(seen) - 1 and proof["limit"] == limit
+    assert proof["requested_ns"] <= proof["received_ns"] <= item["known_ns"]
+    assert proof["expected_native"] == item["native"]
+    assert proof["received_native"] == (bad if field == "instId" else item["native"])
+    assert proof["received_type"] == (bad if field == "instType" else "SWAP")
+    assert not any(
+        (work / key).exists() for key in ("market", "chain.json", "s4-schedule/realization.json")
+    )
+    assert not (t.private / "verdict.json").exists()
+    assert s.read_obstruction(work, design, design["sha256"]) == item
+    pin = s.dg(record)
+    assert proof["archive"] == pin
+    record["pages"][-1]["request"]["params"]["instId"] = "OTHER"
+    file.unlink()
+    s.publish_v1(file, record)
+    with pytest.raises(ValueError, match="REJECTION_PAGE"):
+        s.read_obstruction(work, design, design["sha256"])

@@ -875,3 +875,76 @@ def _two_later_days(t, mp, held):
     assert host.readback(third)["body"]["originals"]["body"]["minutes"] == 720
     with pytest.raises(ValueError, match="DUTY_LOST"):
         host.series_close()
+
+
+def test_funding_retry_archive_bound_through_expiry(pair, monkeypatch):
+    """Two interrupted pages. A valid local envelope cannot replace a bound retry."""
+    t = pair
+    prepare(t, monkeypatch)
+    reader = research.research.public
+    original = reader.read_page
+    requested = []
+
+    def fetch(endpoint, params, limiter):
+        if "funding-rate-history" in endpoint and params["limit"] == ("100" if requested else "1"):
+            requested.append(s.dg(dict(endpoint=endpoint, params=params)))
+            raise TimeoutError("offline")
+        return original(endpoint, params, limiter)
+
+    monkeypatch.setattr(reader, "read_page", fetch)
+    for i in (1, 2):
+        wait = poll(t)
+        assert wait["status"] == "WAIT_RESEARCH_SOURCE" and wait["attempt_no"] == i
+        assert wait["source"] == "funding" and wait["request_pin"] == requested[i - 1]
+        assert poll(t) == wait
+        t.clock.now = wait["wake_ns"] / NS + 1 if i == 1 else wait["deadline_ns"] / NS
+    assert len(set(requested)) == 2
+    end = poll(t)
+    if end["status"] == "WAIT_READBACK":
+        t.clock.now = end["wake_ns"] / NS + 1
+        end = poll(t)
+    assert end["status"] == "EXPIRED" and end["reason"] == "RESEARCH_PAGE_DEADLINE"
+    assert poll(t, "reader") == end
+    [file] = t.store.rglob("s4-schedule/obstruction.json")
+    record = s.read_v1(file)
+    refs = record["inputs"]["retries"]
+    assert refs == dict(count=2, tail=wait["retry_pin"], source="funding", request=requested[-1])
+    assert record["detail"]["request"] == requested[-1]
+    proof = t.host.day_close(int(t.key))
+    assert t.host._get(t.key + "/deferred") == proof["sha256"]
+    assert t.host._get(t.key + "/comparison") is None
+    tomorrow = subject.history.Day(t.host, t.host._plan(), t.q, lambda: None)
+    ref = tomorrow._load(t.key, "obstruction")
+    cut = dict(
+        origin=t.host._get(t.key + "/forecast")["origin"],
+        previous={t.key: {"obstruction": ref}},
+        at_ns=ref["at_ns"] + 1,
+        authority="NONE",
+    )
+    monkeypatch.setattr(tomorrow, "_cut", lambda: cut)
+    plan = dict(s.read_v1(file.with_name("design.json"))["body"], open_ns=t.q["open_ns"])
+    t.clock.now += 1
+    [parent] = tomorrow.research_inputs(plan)
+    assert parent["retries"] == refs
+    for i in (1, 2):
+        path = file.parent / f"retries/{i}.json"
+        before = path.read_bytes()
+        row = s.read_v1(path)
+        path.unlink()
+        for change in (
+            None,
+            dict(request_pin=s.dg("other")),
+            dict(known_ns=row["wake_ns"]),
+            dict(parent=s.dg("wrong")),
+        ):
+            if change:
+                s.publish_v1(path, dict(row, **change))
+            with pytest.raises(ValueError, match="RETRY|ISSUE_CHANGED"):
+                replace(t.host).day_close(int(t.key))
+            with pytest.raises(ValueError, match="RETRY|ISSUE_CHANGED"):
+                tomorrow.research_inputs(plan)
+            if change:
+                path.unlink()
+        path.write_bytes(before)
+    assert replace(t.host).day_close(int(t.key)) == proof
+    assert tomorrow.research_inputs(plan) == [parent] and len(requested) == 2
