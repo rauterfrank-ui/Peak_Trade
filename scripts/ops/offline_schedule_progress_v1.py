@@ -253,6 +253,7 @@ class Progress:
     timeout_ns: int
     exchange: Callable
     veto: Callable
+    reservation: dict | None = None
 
     def request(self, cycle, origin, *, phase="read", state=None, change=None):
         binding = scope(cycle, origin, self.public)

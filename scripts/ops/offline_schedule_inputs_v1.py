@@ -71,7 +71,10 @@ def scope(archive, targets, locations, roster):
     future = list(locations["days"].values()) + [row["root"] for row in targets.values()]
     identities = {name: duty.storage._identity(name) for name in fixed}
     identities.update({name: duty.storage._future(name) for name in future})
-    return s.dg([archive.trusted, targets, locations, identities, roster])
+    values = [archive.trusted, targets, locations, identities, roster]
+    if archive.progress.reservation is not None:
+        values.append(archive.progress.reservation)
+    return s.dg(values)
 
 
 def _timing(capacity, archive, roster, cutoff):
@@ -110,6 +113,8 @@ def _timing(capacity, archive, roster, cutoff):
             witness_bytes=measured["witness_bytes"],
         ),
     )
+    if archive.progress.reservation is not None:
+        profile["custody"]["progress"] = deepcopy(archive.progress.reservation)
     timing.update(overhead_ns=measured["overhead_ns"], replay_ns=measured["replay_ns"])
     return timing
 

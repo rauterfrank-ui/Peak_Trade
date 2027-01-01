@@ -139,7 +139,8 @@ def _layout(order, archive):
     escrow = profile.get("custody", {})
     check(
         escrow.get("primary") == str(archive.root)
-        and escrow.get("witness") == str(archive.witness),
+        and escrow.get("witness") == str(archive.witness)
+        and escrow.get("progress") == archive.progress.reservation,
         "COMMISSION_CUSTODY",
     )
     paths = [archive.root, archive.witness]

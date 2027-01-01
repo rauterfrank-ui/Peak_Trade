@@ -67,6 +67,46 @@ def _future(name):
     return _identity(str(path.parent))
 
 
+def progress_reserve(reservation, *, create=False, preview=False):
+    """Separate whole-life claim on the same ledger as studies and the learning cycle."""
+    check(
+        set(reservation) == {"cycle", "grant", "budget", "bytes"}
+        and s.pin(reservation["cycle"])
+        and s.pin(reservation["grant"])
+        and s.stamp(reservation["bytes"])
+        and not (create and preview),
+        "STORAGE_PROGRESS",
+    )
+    name, dev, _ = reservation["budget"]
+    root = Path(name)
+    signals._layout(root)
+    check(_identity(name) == reservation["budget"], "STORAGE_PROGRESS_IDENTITY")
+    key = s.dg(["s4.progress.reserve.v1", reservation["cycle"]])
+    claim = dict(binding=s.dg(reservation), bytes={str(dev): reservation["bytes"]})
+    state = ledger._inspect(
+        root,
+        {str(dev): root},
+        key,
+        claim,
+        extra={},
+        commit=create,
+        require_existing=not (create or preview),
+    )
+    check(state == "OK", "STORAGE_PROGRESS_" + state)
+    return state
+
+
+def _progress(profile):
+    reservation = profile.get("custody", {}).get("progress")
+    if reservation is not None:
+        check(
+            reservation["cycle"] == profile["cycle"]
+            and reservation["budget"][0] == profile["budget"],
+            "STORAGE_PROGRESS_SCOPE",
+        )
+        progress_reserve(reservation)
+
+
 def project(entries, timing, profile):
     """Price all options before choice, then one set of five roles for each scheduled day."""
     check(
@@ -108,10 +148,11 @@ def project(entries, timing, profile):
         # Whole-commission bounds include checkpoints and both receipt streams.
         escrow = profile["custody"]
         check(
-            set(escrow) == {"primary", "witness", "primary_bytes", "witness_bytes"}
+            set(escrow) - {"progress"} == {"primary", "witness", "primary_bytes", "witness_bytes"}
             and all(s.stamp(escrow[k + "_bytes"]) for k in ("primary", "witness")),
             "STORAGE_CUSTODY",
         )
+        _progress(profile)
         for role in ("primary", "witness"):
             add(escrow[role], escrow[role + "_bytes"] + scratch)
     if "handoff" in timing:
@@ -212,6 +253,7 @@ def _access(
         check(current == identity, "STORAGE_IDENTITY")
         volumes[str(current[1])] = Path(current[0])
     profile = body["profile"]
+    _progress(profile)
     key = s.dg([VERSION, profile["cycle"]])
     claim = dict(binding=ticket["sha256"], bytes=body["volumes"])
     state = ledger._inspect(
