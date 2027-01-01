@@ -214,38 +214,59 @@ def acquire(template, *, trusted, veto, limiter):
 
     guard()
     limits = value["plan"]["study"]["preparation"].get("freshness")
-    pages = {}
-    for native in sorted(options):
-        pair = {}
-        for name in ("current", "previous"):
-            guard()
-            history = name == "previous"
-            query = request(native, 0, history)
-            if limits:
-                expected = (
-                    parse(native, pair["current"]["raw"], history=False)["previous_ns"]
-                    if history
-                    else None
-                )
-                pair[name] = _fresh_page(
-                    query,
-                    guard,
-                    prep.clock,
-                    deadline,
-                    limits,
-                    value["policy"]["max_age_ns"],
-                    history,
-                    expected,
-                    limiter.wait,
-                    snapshot=True,
-                )
-            else:
-                limiter.wait()
-                pair[name] = _capture(query, guard, prep.clock, deadline)
-        _events(native, pair, value["policy"], limits)
-        pages[native] = pair
+    pages = _snapshot_pages(options, value["policy"], limits, guard, limiter)
     guard()
     return s.sealed(dict(template=trusted, pages=pages, authority="NONE"))
+
+
+def _snapshot_pages(options, policy, limits, guard, limiter):
+    """Retry pending pages in rounds against one fixed cut. Never replace a valid page."""
+    deadline = ctx._at(policy["known"])
+    # The transfer order does not change the eligible universe or its ranking.
+    pending = (
+        sorted(options, key=lambda n: (products.slot(n).instrument_type, n))
+        if limits
+        else sorted(options)
+    )
+    pages = {native: {} for native in pending}
+    rejected = {native: [] for native in pending}
+    while pending:
+        deferred = []
+        for native in pending:
+            pair = pages[native]
+            for name in ("current", "previous"):
+                if name in pair:
+                    continue
+                history = name == "previous"
+                query = request(native, 0, history)
+                prior = rejected[native]
+                if prior:
+                    delay = _retry_ns(limits, history=history, snapshot=True)
+                    prep.fresh.pause(prior[-1]["received_ns"] + delay, deadline, guard, prep.clock)
+                guard()
+                limiter.wait()
+                guard()
+                check(prep.clock() < deadline, "FUNDING_LATE")
+                page = _capture(query, guard, prep.clock, deadline)
+                check(page["received_ns"] < deadline, "FUNDING_LATE")
+                if limits:
+                    expected = (
+                        parse(native, pair["current"]["raw"], history=False)["previous_ns"]
+                        if history
+                        else None
+                    )
+                    if _pending(page, native, history, deadline, policy["max_age_ns"], expected, 0):
+                        prior.append(page)
+                        check(len(prior) < limits["attempts"], "FUNDING_EXHAUSTED")
+                        deferred.append(native)
+                        break
+                    page = dict(page, rejected=prior)
+                    rejected[native] = []
+                pair[name] = page
+            else:
+                _events(native, pair, policy, limits)
+        pending = deferred
+    return pages
 
 
 def compile_day(template, snapshot, *, trusted, snapshot_pin):

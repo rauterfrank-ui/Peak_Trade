@@ -509,3 +509,126 @@ def test_common_grid_and_first_permitted(prepared):
     }
     timing["bounds"]["B"] = [t + 4 * PERIOD + MIN, t + 5 * PERIOD]
     assert f._choose(grid, key, t + 3 * PERIOD + 420 * MIN, timing)["B"] == t + 5 * PERIOD
+
+
+def _round_capture(monkeypatch, response):
+    cutoff = 1893456000 * NS + 60 * MIN
+    now = [cutoff - 30 * NS]
+    calls = []
+    waits = []
+
+    def capture(query, guard, clock, deadline):
+        assert deadline == cutoff
+        guard()
+        native = query["query"]["instId"]
+        history = query["path"].endswith("-history")
+        calls.append((native, history))
+        raw = response(native, history, cutoff, calls.count((native, history)))
+        return dict(request=query, status=200, raw=raw, sent_ns=clock(), received_ns=clock())
+
+    monkeypatch.setattr(f, "_capture", capture)
+    monkeypatch.setattr(f.prep, "clock", lambda: now[0])
+    monkeypatch.setattr(
+        f.prep.fresh,
+        "time",
+        SimpleNamespace(sleep=lambda s: now.__setitem__(0, now[0] + round(s * NS))),
+    )
+    policy = dict(
+        known=ctx._iso(cutoff), max_age_ns=387 * NS, bounds={"A": [cutoff + 2 * PERIOD] * 2}
+    )
+    limits = dict(retry_ns=800 * MS, attempts=3)
+    limiter = SimpleNamespace(wait=lambda: waits.append(now[0]))
+    return SimpleNamespace(
+        policy=policy,
+        limits=limits,
+        calls=calls,
+        waits=waits,
+        limiter=limiter,
+        now=now,
+        cutoff=cutoff,
+    )
+
+
+def test_calendar_rounds_preserve_first_success_and_retry_only_pending_page(monkeypatch):
+    x, y, z = "SOL-USD_UM_XPERP-310919", "ADA-USDT-SWAP", "ETH-USDT-SWAP"
+
+    def response(name, history, cutoff, attempt):
+        if name == y and history and attempt == 1:
+            return json.dumps(dict(code="0", data=[]))
+        age = 387 * NS + (MS if name == x and attempt == 1 else 0)
+        return reply(name, cutoff - 60 * MIN + (0 if history else PERIOD), cutoff - age, history)
+
+    t = _round_capture(monkeypatch, response)
+    pages = f._snapshot_pages([z, y, x], t.policy, t.limits, lambda: None, t.limiter)
+    assert t.calls == [
+        (x, False),
+        (y, False),
+        (y, True),
+        (z, False),
+        (z, True),
+        (x, False),
+        (x, True),
+        (y, True),
+    ]
+    assert len(t.waits) == len(t.calls) and t.waits[-1] - t.waits[0] == 800 * MS
+    assert len(pages[x]["current"]["rejected"]) == len(pages[y]["previous"]["rejected"]) == 1
+    assert not pages[x]["previous"]["rejected"] and not pages[y]["current"]["rejected"]
+    for native, pair in pages.items():
+        f._events(native, pair, t.policy, t.limits)
+    early = deepcopy(pages[x])
+    early["current"]["sent_ns"] -= 1
+    with pytest.raises(ValueError, match="FUNDING_ATTEMPT_CLOCK"):
+        f._events(x, early, t.policy, t.limits)
+    changed = deepcopy(pages[x])
+    changed["current"]["rejected"][0]["raw"] = changed["current"]["raw"]
+    with pytest.raises(ValueError, match="FUNDING_FIRST"):
+        f._events(x, changed, t.policy, t.limits)
+
+
+@pytest.mark.parametrize("fault", ["exhausted", "wrong", "future", "veto", "late"])
+def test_calendar_round_failure_never_returns_subset(monkeypatch, fault):
+    x, y = "ADA-USDT-SWAP", "ETH-USDT-SWAP"
+
+    def response(name, history, cutoff, attempt):
+        stamp = cutoff - (388 if name == x else 100) * NS
+        if name == x and fault == "future":
+            stamp = cutoff - NS
+        if name == x and fault == "wrong":
+            name = y
+        return reply(name, cutoff - 60 * MIN + (0 if history else PERIOD), stamp, history)
+
+    t = _round_capture(monkeypatch, response)
+
+    def guard():
+        if fault == "veto" and len(t.calls) >= 3:
+            raise ValueError("VETO")
+
+    if fault == "late":
+        t.limiter.wait = lambda: t.now.__setitem__(0, t.cutoff)
+    errors = dict(
+        exhausted="FUNDING_EXHAUSTED",
+        wrong="FUNDING_NATIVE",
+        future="FUNDING_AGE",
+        veto="VETO",
+        late="FUNDING_LATE",
+    )
+    with pytest.raises(ValueError, match=errors[fault]):
+        f._snapshot_pages([x, y], t.policy, t.limits, guard, t.limiter)
+    if fault == "exhausted":
+        assert t.calls == [(x, False), (y, False), (y, True), (x, False), (x, False)]
+        assert t.waits[-1] - t.waits[0] == 1600 * MS
+    else:
+        assert len(t.calls) == dict(wrong=1, future=1, veto=3, late=0)[fault]
+
+
+def test_calendar_without_freshness_retains_order_and_wire_format(monkeypatch):
+    def response(name, history, cutoff, attempt):
+        return reply(
+            name, cutoff - 60 * MIN + (0 if history else PERIOD), cutoff - 40 * NS, history
+        )
+
+    names = ["SOL-USD_UM_XPERP-310919", "ADA-USDT-SWAP"]
+    t = _round_capture(monkeypatch, response)
+    pages = f._snapshot_pages(names, t.policy, None, lambda: None, t.limiter)
+    assert t.calls == [(n, h) for n in sorted(names) for h in (False, True)]
+    assert all("rejected" not in p for pair in pages.values() for p in pair.values())
