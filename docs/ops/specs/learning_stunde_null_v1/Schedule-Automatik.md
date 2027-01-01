@@ -798,3 +798,15 @@ Die [Dienstprüfung](../../../../scripts/ops/offline_schedule_service_control_v1
 5. Die Gegenstelle für Fortschrittsunterschriften erhält die gebundene Anfrage mit tatsächlichem Registerstand, Rolle, Prüfwert und Frist über einen eigenen Kanal. Sie muss die Berechtigung und den Kontext selbst prüfen. Das Register prüft die Antwort unter dem vorgesehenen öffentlichen Schlüssel. Bei einem Abbruch nach dauerhafter Speicherung bleibt ein unabhängiger Abgleich erforderlich. Ein fehlender Rücklauf ist kein Beweis, dass kein Schreibvorgang stattfand.
 
 Die [Gegenproben](../../../../tests/learning/test_stunde_null_schedule_custodian_v1.py) nutzen isolierte Kontenmodelle und Wegwerfschlüssel. Ein unabhängiger aktueller Stand mit Rücksetzschutz, die Verwaltung der Freigaben, die beiden vorverbundenen Gegenstellen und eine gemessene Betriebsprüfung sind getrennte Voraussetzungen. Aus dem Modul folgt keine Installations-, Start- oder Handelsfreigabe.
+
+### Unabhängige Betriebsrollen für die Auftragsverwahrung
+
+[Die Rollenverbindungen](../../../../scripts/ops/offline_schedule_mac_roles_v1.py) übernehmen bereits zugeordnete Einzelkanäle. Die aufrufende Stelle betreibt keinen Schlüsseldienst. Eine gesperrte Zuweisung, eine fehlende Gegenstelle oder ein abweichender Kontext beendet den Vorgang. Es gibt keinen Ersatz durch einen lokalen Testschlüssel.
+
+* Das Archivkonto erhält einen Auftraggeber und getrennte Vergabeentscheidungen für Reservierung und Ursprung. Der Auftraggeber bekommt die vollständige Anfrage. Der [Registerzugang](../../../../scripts/ops/offline_schedule_progress_host_v1.py) prüft seine Antwort vor der Weitergabe. Der bestehende Aufruf mit einer Signaturfunktion bleibt für seine bisherigen Verbraucher erhalten.
+* Die Erstvergabe hat einen eigenen Aufruf. Der physische Leser bestätigt die vorhandene Speicherbuchung. Die Vergabestelle entscheidet vor der Registeranlage. Das spätere Lesen, Vormerken und Abschließen kann diese Anlage nicht anfordern.
+* Der Verwahrer legt der Vergabestelle zur Öffnung und zur einzelnen Phase die signierte Originalanfrage vor. Vor Abschluss liefert der physische Leser eine an die Anfrage gebundene Rücklesung. Dieser Leser ist von der späteren Leserrolle des Mandats getrennt.
+* Vor einer Änderung erhält der unabhängige Aussteller die vollständigen Belege. Er leitet den Sollzustand aus dem zuletzt bestätigten Stand ab. Der Fortschrittssignierer prüft die tatsächliche Registerquittung dagegen. Bei unklarer Übernahme bleiben die Belege zum Abgleich stehen.
+* Die Referenz der gesperrten lokalen Rollenprogramme ist der SHA-256-Prüfwert `2a98c6d658879d796093496eb9ef98a7dbac60fe623d147689bcef15e313d3ab` des Quelltexts. Er bindet die überprüfte Fassung für die Nachprüfung. Er ersetzt weder die Freigabe der Betriebsrevision noch den Nachweis der Prozessidentitäten.
+
+Die Schnittstelle erzeugt keine Verbindungen oder Rechte. Ohne echte getrennte Kanäle, geprüften höheren Verwaltungsstand, gültige Vergabe und Zugriff je Rolle bleibt sie gesperrt. Die [Vertragsprüfungen](../../../../tests/learning/test_stunde_null_schedule_progress_host_v1.py) sind kein Betriebsnachweis.

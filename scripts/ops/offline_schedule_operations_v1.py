@@ -22,7 +22,7 @@ class Custody:
     trusted: str
     grant: dict | None = None
     grant_pin: str | None = None
-    sign: Callable | None = None
+    sign: Callable | mac.ClientApproval | None = None
     exchange: Callable | None = None
 
     def open(self, directory, veto):

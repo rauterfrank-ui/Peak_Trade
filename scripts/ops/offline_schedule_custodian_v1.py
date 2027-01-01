@@ -296,7 +296,7 @@ class Reader(_Local):
 
 @dataclass(frozen=True)
 class Client(_Local):
-    sign: Callable
+    sign: Callable | mac.ClientApproval
     connect: Callable
 
     def reserve(self, *, create=False):

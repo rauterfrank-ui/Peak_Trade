@@ -152,6 +152,29 @@ def _verify(p, query, role, value, entry):
     )
 
 
+@dataclass(frozen=True)
+class ClientApproval:
+    """A separate client principal receives the whole query, never a digest to sign."""
+
+    ask: Callable
+
+    def proof_for(self, query, grant, policy, veto):
+        start = _live(policy, veto)
+        tick = time.monotonic_ns()
+        limit = min(query["until_ns"], start + 10**9)
+        check(start < limit, "HOST_CLIENT_EXPIRED")
+        proof_entry = deepcopy(self.ask(deepcopy(query), grant))
+        end = _live(policy, veto)
+        check(
+            start <= end < limit and 0 <= time.monotonic_ns() - tick < limit - start,
+            "HOST_CLIENT_EXPIRED",
+        )
+        proof.trace._verify(
+            policy["client"], query, VERSION, "client", grant, proof_entry, start, end
+        )
+        return proof_entry
+
+
 def client(packet, *, trusted, sign, exchange, veto):
     """External transport sees a bounded signed operation, never a path or a database handle."""
     p = _policy(packet, trusted)
@@ -161,7 +184,12 @@ def client(packet, *, trusted, sign, exchange, veto):
         check(query["binding"] == p["binding"], "HOST_BINDING")
         _access(p, trusted, veto)
         request = dict(query=query, grant=trusted)
-        response = exchange(dict(request, client=_signed(query, "client", trusted, sign)))
+        approval = (
+            sign.proof_for(query, trusted, p, veto)
+            if isinstance(sign, ClientApproval)
+            else _signed(query, "client", trusted, sign)
+        )
+        response = exchange(dict(request, client=approval))
         _access(p, trusted, veto)
         return response
 
