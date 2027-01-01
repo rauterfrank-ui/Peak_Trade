@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -145,17 +147,46 @@ def compute_simulated_backtest_slippage_bps(
     return (execution_reference_price - fill_price) / execution_reference_price * 10000.0
 
 
-def _snapshot_join_key(snapshot: Mapping[str, Any]) -> tuple[str, str]:
-    return (str(snapshot.get("instrument_id", "")), str(snapshot.get("bar_timestamp", "")))
+# Keep the fractional part separate: datetime alone truncates below microseconds.
+_JoinKey = tuple[str, str]
+_ISO_INSTANT = re.compile(
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+    re.ASCII,
+)
+
+
+def cost_instant_utc_v0(value: object) -> str | None:
+    """One sortable UTC representation for the cost join, cutoff and feature matrix."""
+    if not isinstance(value, str) or not (match := _ISO_INSTANT.fullmatch(value)):
+        return None
+    clock, fraction, zone = match.groups()
+    try:
+        stamp = datetime.fromisoformat(clock + ("+00:00" if zone == "Z" else zone))
+        utc = stamp.astimezone(timezone.utc).replace(tzinfo=None)
+    except (ValueError, OverflowError):
+        return None
+    # '+' sorts before both '.' and the next digit. Equivalent fractions share a key.
+    digits = (fraction or "").rstrip("0")
+    return utc.isoformat() + ("." + digits if digits else "") + "+00:00"
+
+
+def _snapshot_join_key(snapshot: Mapping[str, Any]) -> _JoinKey | None:
+    stamp = cost_instant_utc_v0(snapshot.get("bar_timestamp"))
+    instrument = snapshot.get("instrument_id")
+    if stamp is None or not isinstance(instrument, str) or not instrument:
+        return None
+    return instrument, stamp
 
 
 def _build_snapshot_index(
     snapshots: Sequence[Mapping[str, Any]],
-) -> tuple[dict[tuple[str, str], Mapping[str, Any]], dict[tuple[str, str], int]]:
-    index: dict[tuple[str, str], Mapping[str, Any]] = {}
-    counts: dict[tuple[str, str], int] = {}
+) -> tuple[dict[_JoinKey, Mapping[str, Any]], dict[_JoinKey, int]]:
+    index: dict[_JoinKey, Mapping[str, Any]] = {}
+    counts: dict[_JoinKey, int] = {}
     for snapshot in snapshots:
         key = _snapshot_join_key(snapshot)
+        if key is None:
+            continue
         counts[key] = counts.get(key, 0) + 1
         if counts[key] == 1:
             index[key] = snapshot
@@ -165,23 +196,26 @@ def _build_snapshot_index(
 def _resolve_snapshot_for_trade(
     *,
     trade: Mapping[str, Any],
-    snapshot_index: Mapping[tuple[str, str], Mapping[str, Any]],
-    snapshot_counts: Mapping[tuple[str, str], int],
+    snapshot_index: Mapping[_JoinKey, Mapping[str, Any]],
+    snapshot_counts: Mapping[_JoinKey, int],
 ) -> tuple[Mapping[str, Any] | None, RejectionReason | None]:
+    instrument = trade.get("instrument_id")
+    if not isinstance(instrument, str) or not instrument:
+        return None, RejectionReason.MISSING_INSTRUMENT_ID
+    stamp = cost_instant_utc_v0(trade.get("entry_time"))
+    if stamp is None:
+        return None, RejectionReason.MISSING_ENTRY_TIME
+    key = (instrument, stamp)
     inline = trade.get("entry_bar_reference_snapshot")
     if isinstance(inline, Mapping):
-        return inline, None
-
-    instrument_id = str(trade.get("instrument_id", ""))
-    entry_time = str(trade.get("entry_time", ""))
-    if not instrument_id or not entry_time:
-        return None, RejectionReason.MISSING_REFERENCE_SNAPSHOT
-
-    key = (instrument_id, entry_time)
-    if snapshot_counts.get(key, 0) > 1:
-        return None, RejectionReason.DUPLICATE_JOIN_CANDIDATE
-    snapshot = snapshot_index.get(key)
-    if snapshot is None:
+        if _snapshot_join_key(inline) != key:
+            return None, RejectionReason.MISSING_REFERENCE_SNAPSHOT
+        snapshot = inline
+    else:
+        if snapshot_counts.get(key, 0) > 1:
+            return None, RejectionReason.DUPLICATE_JOIN_CANDIDATE
+        snapshot = snapshot_index.get(key)
+    if snapshot is None or snapshot.get("trade_id", trade["trade_id"]) != trade["trade_id"]:
         return None, RejectionReason.MISSING_REFERENCE_SNAPSHOT
     return snapshot, None
 
@@ -191,13 +225,14 @@ def _validate_snapshot_point_in_time(
     snapshot: Mapping[str, Any],
     entry_time: str,
 ) -> RejectionReason | None:
-    if snapshot.get("is_finalized") is False:
+    if snapshot.get("is_finalized") is not True:
         return RejectionReason.UNFINALIZED_BAR
 
-    feature_time = str(
-        snapshot.get("feature_timestamp") or snapshot.get("bar_timestamp") or entry_time
-    )
-    if feature_time > entry_time:
+    feature = cost_instant_utc_v0(snapshot.get("feature_timestamp", snapshot.get("bar_timestamp")))
+    entry = cost_instant_utc_v0(entry_time)
+    if feature is None or entry is None:
+        return RejectionReason.INCONCLUSIVE_FIELD
+    if feature > entry:
         return RejectionReason.FEATURE_AFTER_TARGET_TIME
     return None
 
@@ -532,6 +567,7 @@ __all__ = [
     "MaterializationStatus",
     "RejectionReason",
     "RejectedRowV0",
+    "cost_instant_utc_v0",
     "compute_simulated_backtest_fill_price_v0",
     "compute_simulated_backtest_slippage_bps",
     "materialize_offline_linear_cost_diagnostic_rows_v0",
