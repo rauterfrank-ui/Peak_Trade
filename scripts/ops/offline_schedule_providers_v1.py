@@ -134,6 +134,7 @@ class Suppliers:
     published: Callable
     destination: inputs.Inbox
     veto: Callable
+    evidence: str | None = None
 
     def _guard(self, pin):
         check(self.veto() is False, "SUPPLIER_VETO")
@@ -163,6 +164,14 @@ class Suppliers:
         if packet is None:
             return inputs._pending("AWAITING_ORIGINALS", ["catalogue"])
         header = s.read(packet, pin)
+        retained = ()
+        if self.evidence is not None:
+            # The synthesized catalogue has no separate raw file. Its digest is bound by the index.
+            check(
+                s.pin(self.evidence) and s.dg(header.pop("evidence")) == self.evidence,
+                "SUPPLIER_EVIDENCE",
+            )
+            retained = (packet,)
         refs = header.pop("originals")
         check(
             set(header)
@@ -260,7 +269,7 @@ class Suppliers:
             until_ns=header["until_ns"],
             inputs_until_ns=expiry,
         )
-        for out in (*rows.values(), s.sealed(index)):
+        for out in (*retained, *rows.values(), s.sealed(index)):
             self._guard(pin)
             check(
                 header["known_ns"] <= plan["start_ns"] < expiry
