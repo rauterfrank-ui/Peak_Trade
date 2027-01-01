@@ -12794,7 +12794,7 @@
     {
       "path": "tests/ops/test_slot2_paper_funding_switch.py",
       "before_sha256": null,
-      "sha256": "eb46845b64e0ee78730650d80676435bee49251b485bfffa24404810ec9db1d1"
+      "sha256": "1872d5ec6c7c2f277bd3455f8dcab9146a8fe68e8cf6937f60c95fd98a93bae4"
     },
     {
       "path": "tests/ops/test_slot2_paper_initial_funding_v1.py",
