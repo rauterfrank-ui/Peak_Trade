@@ -1,14 +1,24 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7908,
-  "candidate_source_commit": "4567efeff8b612d525480c12c07ac92ab8b67ea4",
+  "pull_request": 7910,
+  "candidate_source_commit": "f9b0e10e77221a6d5d6680b787b4cf6836886554",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "ca3071a528e5e3a9ed0ab84ba824996db0ade097e3e5c75b4423833bb4b6bf6d",
+  "operating_delta_sha256": "393128c9311393751f35f8bcec7e00688ea5063ad4a06062b0ab8213aa4ebc2f",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
-    "scripts/ops/offline_schedule_evidence_v1.py",
-    "tests/learning/test_stunde_null_schedule_evidence_v1.py"
+    "scripts/ops/offline_schedule_funding_v2.py",
+    "scripts/ops/offline_schedule_operations_v1.py",
+    "scripts/research/offline_linear_cost_model_diagnostics_v0.py",
+    "scripts/research/offline_rolling_linear_drift_diagnostics_v0.py",
+    "src/experiments/double_play_effect_risk_v1.py",
+    "src/experiments/double_play_scope_probe_v1.py",
+    "src/research/offline_linear_cost_diagnostic_row_materializer_v0.py",
+    "tests/governance/test_governed_m4_m8_evidence_return_to_meta_learning_optimization_feedback_real_mechanical_continuation_v1.py",
+    "tests/learning/test_stunde_null_schedule_funding_v2.py",
+    "tests/learning/test_stunde_null_schedule_operations_v1.py",
+    "tests/research/test_offline_linear_cost_diagnostic_row_materializer_v0.py",
+    "tests/research/test_offline_linear_cost_model_diagnostics_v0.py",
+    "tests/research/test_offline_rolling_linear_drift_diagnostics_v0.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
