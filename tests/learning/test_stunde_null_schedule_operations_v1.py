@@ -51,7 +51,7 @@ def separate(monkeypatch, lab):
         hosts.append(t)
         return t.start()
 
-    monkeypatch.setattr(ops.mac, "_service", lambda p: None)
+    service.register_only(monkeypatch)
     monkeypatch.setattr(f, "make", make)
     return hosts
 

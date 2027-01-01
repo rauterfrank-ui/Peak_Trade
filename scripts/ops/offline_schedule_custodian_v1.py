@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import pwd
 import secrets
+import socket
 import stat
 from typing import Callable
 
 from scripts.ops import offline_schedule_operations_v1 as operations
+from scripts.ops import offline_schedule_service_control_v1 as control
 from scripts.ops import offline_schedule_progress_host_v1 as mac
 
 s, check, trace = mac.s, mac.check, mac.proof.trace
@@ -165,10 +167,14 @@ class Assignment:
         mac._live(g, self.veto)
         return data, g, o
 
-    def permit(self, phase, *, state=None, change=None):
+    def permit(self, phase, *, state=None, change=None, until=None):
         data, g, _ = self.read()
         before = mac._live(g, self.veto)
         deadline = min(g["until_ns"], before + g["timeout_ns"])
+        if until is not None:
+            deadline = min(deadline, until)
+        check(before < deadline, "CUSTODIAN_EXPIRED")
+        tick = mac.time.monotonic_ns()
         question = dict(
             schema=VERSION,
             assignment=self.trusted,
@@ -184,7 +190,11 @@ class Assignment:
         trace._verify(
             data["registrar"], question, VERSION, "registrar", "allow", proof, before, now
         )
-        check(now <= mac._live(g, self.veto) < deadline, "CUSTODIAN_EXPIRED")
+        check(
+            now <= mac._live(g, self.veto) < deadline
+            and 0 <= mac.time.monotonic_ns() - tick < deadline - before,
+            "CUSTODIAN_EXPIRED",
+        )
         return True
 
 
@@ -219,7 +229,9 @@ def decision(question, *, assignment, authorize, sign, veto):
     if authorize(dict(question)) is not True:
         return None
     at = guard()
+    tick = mac.time.monotonic_ns()
     signature = sign(trace.message(question, VERSION, "registrar", "allow", at))
+    control._clock(at, tick, min(question["until_ns"], at + control.SECOND))
     guard()
     return dict(at_ns=at, signature=signature)
 
@@ -275,14 +287,16 @@ class Reader(_Local):
         mac._access(g, grant["sha256"], self._stop)
         claim = mac.reservation(grant, grant["sha256"])
         at = mac._live(g, self._stop)
+        tick = mac.time.monotonic_ns()
         proof = self.sign(trace.message(question, VERSION, "budget", claim, at))
+        control._clock(at, tick, min(question["until_ns"], at + control.SECOND))
         check(mac._live(g, self._stop) < question["until_ns"], "CUSTODIAN_EXPIRED")
         return dict(at_ns=at, signature=proof)
 
 
 @dataclass(frozen=True)
 class Client(_Local):
-    sign: Callable
+    sign: Callable | mac.ClientApproval
     connect: Callable
 
     def reserve(self, *, create=False):
@@ -353,8 +367,9 @@ class Custodian:
     """Service boundary. Allocation is never an operation on a client channel."""
 
     assignment: Assignment
-    sign: Callable
+    sign: socket.socket
     inspect: Callable
+    observer: socket.socket | None = None
 
     def _issued(self, data):
         marker = Path(data["issuance"][0]) / "issuance"
@@ -381,13 +396,17 @@ class Custodian:
                 self._issued(data)
             return self.assignment.veto() is not False
 
-        check(not guard(), "CUSTODIAN_VETO")
+        gate = control.Guard(self.assignment, self.observer, guard)
+        gate.signer(self.sign)
 
         def permit(pin, state, phase, item):
             check(pin == grant["sha256"] and (phase == "allocate") == allocate, "CUSTODIAN_PHASE")
-            return self.assignment.permit(phase, state=state, change=item)
+            gate()
+            decision = self.assignment.permit(phase, state=state, change=item, until=gate.end)
+            gate()
+            return decision
 
-        return mac.Host(grant, grant["sha256"], guard, permit, self.inspect, self.sign)
+        return mac.Host(grant, grant["sha256"], gate, permit, self.inspect, self.sign)
 
     def allocate(self, *, budget_reader):
         host = self._host(allocate=True)
@@ -395,7 +414,7 @@ class Custodian:
         folder = Path(data["issuance"][0])
         check(not any(folder.iterdir()), "CUSTODIAN_ISSUED")
         before = mac._live(g, host.veto)
-        deadline = min(g["until_ns"], before + g["timeout_ns"])
+        deadline = min(host.veto.end, g["until_ns"], before + g["timeout_ns"])
         question = dict(
             assignment=self.assignment.trusted, nonce=secrets.token_hex(32), until_ns=deadline
         )

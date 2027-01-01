@@ -101,10 +101,29 @@ def local(tmp_path, pressure):
     return t
 
 
+def register_only(monkeypatch):
+    # This suite isolates the SQLite host. Account, policy and observer are tested in the
+    # custodian suite with the real gate. No production transport is connected.
+    class Boundary:
+        end = 2**63 - 1
+
+        def signer(self, channel):
+            pass
+
+        def restrict(self, until):
+            pass
+
+        def signed(self, sign, query, state, at):
+            return sign(h.proof.trace.message(query, h.proof.VERSION, "progress", state, at))
+
+    monkeypatch.setattr(h, "_service", lambda p: None)
+    monkeypatch.setattr(h, "_require_control", lambda *args: Boundary())
+
+
 @pytest.fixture
 def allocated(local, monkeypatch):
     t = local
-    monkeypatch.setattr(h, "_service", lambda p: None)
+    register_only(monkeypatch)
     t.claim = t.reserve(True)
     t.host.provision()
     t.archive = t.start()
@@ -314,7 +333,7 @@ def test_wrong_mandate_revision(local, monkeypatch):
     t = local
     t.p["revision"] = "c" * 40
     connect(t)
-    monkeypatch.setattr(h, "_service", lambda p: None)
+    register_only(monkeypatch)
     t.reserve(True)
     t.host.provision()
     a = t.start()
@@ -367,3 +386,66 @@ def test_one_signed_request_on_connected_stream(allocated):
     a = replace(t.archive, progress=client)
     a.attest("fit/socket", s.dg("proof"))
     assert a.lookup("fit/socket") == s.dg("proof")
+
+
+@pytest.mark.parametrize("bad", ["", "key", "scope", "query", "time", "pause"])
+def test_whole_client_query_checked_before_exchange(local, bad):
+    t = local
+    t.reserve(True)
+    seen = []
+
+    def approve(query, grant):
+        assert query["binding"] == t.p["binding"] and grant == t.trusted
+        if bad == "query":
+            query["phase"] = "commit"
+        if bad == "scope":
+            grant = "0" * 64
+        if bad == "pause":
+            t.veto = True
+        key = t.keys[2 if bad == "key" else 1]
+        answer = h._signed(query, "client", grant, lambda raw: key.sign(raw).signature.hex())
+        if bad == "time":
+            answer["at_ns"] = 1
+        query.clear()
+        return answer
+
+    def exchange(message):
+        seen.append(message["query"]["phase"])
+        raise RuntimeError("verified")
+
+    progress = h.client(
+        t.packet,
+        trusted=t.trusted,
+        sign=h.ClientApproval(approve),
+        exchange=exchange,
+        veto=lambda: t.veto,
+    )
+    binding = t.p["binding"]
+    with pytest.raises(
+        ValueError if bad else RuntimeError, match="JOURNAL|HOST_STOP" if bad else "verified"
+    ):
+        progress.request(binding["cycle"], binding["origin"])
+    assert seen == ([] if bad else ["read"])
+
+
+def test_connections_deny_cross_role_and_missing_grant(monkeypatch):
+    from scripts.ops import offline_schedule_mac_roles_v1 as roles
+
+    def forbidden(*args):
+        pytest.fail("unexpected connection")
+
+    link = roles.Connections(None, forbidden, forbidden, forbidden)
+    for action in (
+        lambda: link.archive_client(forbidden),
+        lambda: link.allocate(None, None),
+        lambda: link.serve(None, None, None, None),
+    ):
+        with pytest.raises(ValueError, match="ROLE_SEPARATION"):
+            action()
+
+    def stopped():
+        raise ValueError("unavailable")
+
+    monkeypatch.setattr(roles.control, "_files", stopped)
+    with pytest.raises(ValueError, match="unavailable"):
+        link._ask("client", {})
