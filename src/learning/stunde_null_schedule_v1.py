@@ -36,6 +36,29 @@ def _check(ok, reason):
         raise ValueError("S4_SCHEDULE_" + reason)
 
 
+def validate_stress(stress):
+    # The full numeric policy is checked again by the unmodified 08b measurement owner.
+    _check(
+        set(stress)
+        == {
+            "block_minutes",
+            "alpha",
+            "risk_multiplier",
+            "depth_fraction",
+            "max_move",
+            "funding_minutes",
+            "funding_shock",
+            "impact_bps",
+        }
+        and all(type(v) in (float, int) and 0 < v < float("inf") for v in stress.values())
+        and type(stress["block_minutes"]) is type(stress["funding_minutes"]) is int
+        and stress["risk_multiplier"] > 1
+        and stress["depth_fraction"] <= 1
+        and stress["alpha"] < 1,
+        "STRESS",
+    )
+
+
 def _terms(
     frozen,
     *,
@@ -72,26 +95,7 @@ def _terms(
         "DESIGN",
     )
     products.verify(product, xperp, open_ns, open_ns + DAY)
-    # The full numeric policy is checked again by the unmodified 08b measurement owner.
-    _check(
-        set(stress)
-        == {
-            "block_minutes",
-            "alpha",
-            "risk_multiplier",
-            "depth_fraction",
-            "max_move",
-            "funding_minutes",
-            "funding_shock",
-            "impact_bps",
-        }
-        and all(type(v) in (float, int) and 0 < v < float("inf") for v in stress.values())
-        and type(stress["block_minutes"]) is type(stress["funding_minutes"]) is int
-        and stress["risk_multiplier"] > 1
-        and stress["depth_fraction"] <= 1
-        and stress["alpha"] < 1,
-        "STRESS",
-    )
+    validate_stress(stress)
     engine = cfg["engine"]
     end = open_ns + DAY
     return dict(

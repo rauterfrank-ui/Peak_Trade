@@ -247,7 +247,7 @@ def _reopen(plan, entry, keeper, *, full=False):
     return pin
 
 
-def register(packet, *, trusted, revision, approval, veto, keeper):
+def register(packet, *, trusted, revision, approval, veto, keeper, resume=False):
     """Precommit all days before any selection. No poll, capture or implicit next day."""
     plan = s.read(packet, trusted)
     _approval(approval, plan)
@@ -267,23 +267,44 @@ def register(packet, *, trusted, revision, approval, veto, keeper):
 
     guard()
     watch.intake.host.clean_revision(revision)
+    if resume:
+        check(
+            keeper.lookup("commission/programme") == trusted
+            and keeper.lookup("commission/registered") is None,
+            "DUTY_REUSE",
+        )
     verified = review(packet, trusted=trusted, keeper=keeper)
     pins = [row["qualification"] for row in verified["body"]["days"]]
     with watch.intake.exclusive_v1(h._safe(vault, "register.lock")):
-        check(
-            not os.path.lexists(office / "programme.json")
-            and not os.path.lexists(vault / "programme.json"),
-            "DUTY_REUSE",
-        )
+        # The office mirror is the last publication. Never recreate a lost
+        # committed copy or replace a competing plan during recovery.
+        check(not os.path.lexists(office / "programme.json"), "DUTY_REUSE")
+        pending = os.path.lexists(vault / "programme.json")
+        if pending:
+            check(
+                resume
+                and keeper.lookup("programme") == trusted
+                and read(vault, "programme.json") == plan,
+                "DUTY_REUSE",
+            )
         guard()
         for entry, pin in zip(plan["days"], pins, strict=True):
             _retain(keeper, entry, pin, guard)
             _reopen(plan, entry, keeper)
         guard()
-        dispatch.register(office, trusted, keeper)
+        if resume and keeper.lookup(dispatch._KEY) is not None:
+            dispatch.verify(office, trusted, keeper, unused=True)
+        else:
+            check(not pending and keeper.lookup("programme") is None, "DUTY_LOST")
+            dispatch.register(office, trusted, keeper)
+        guard()
         keeper.keep("programme", trusted)
         check(keeper.lookup("programme") == trusted, "DUTY_CUSTODY")
-        _write(vault, "programme.json", plan, guard)
+        if not pending:
+            _write(vault, "programme.json", plan, guard)
+        else:
+            guard()
+            check(read(vault, "programme.json") == plan, "DUTY_READBACK")
         _write(office, "programme.json", dict(pin=trusted), guard)
 
 
