@@ -1,16 +1,14 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7892,
-  "candidate_source_commit": "be2e4767787ca0bda489fa271d5dfd54a1f3d034",
+  "pull_request": 7894,
+  "candidate_source_commit": "cd3e681610589dd56c6a23799dee8f29459715e5",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "3891cc2b3aa34e16f56515ff9306a0a2027013ccf8d4c5b100758c7a18fd107f",
+  "operating_delta_sha256": "6dca15c8a6f79d30e9119b13ef2a5b9a13836c4e41acdd7c330d81894cbfa3fa",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/ops/specs/learning_stunde_null_v1/Schedule-Automatik.md",
-    "scripts/ops/offline_schedule_continuity_v1.py",
-    "scripts/ops/offline_schedule_requests_v1.py",
-    "scripts/ops/offline_schedule_storage_v1.py",
-    "src/learning/stunde_null_schedule_v1.py"
+    "scripts/ops/offline_schedule_commission_v1.py",
+    "tests/learning/test_stunde_null_schedule_commission_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
