@@ -5,12 +5,15 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from scripts.research.adverse_exit_and_reversal_preparation_backtest_parity_narrow_rewire_v0 import (
     BACKTEST_CONSUMER,
     INTEGRATED_REPLAY_PATH,
     REVERSAL_ADAPTER_PATH,
     SCOPE_ADAPTER_PATH,
     build_rewire_binding,
+    build_full_scope_replay_fixture_v0,
     evaluate_adverse_exit_integrated_backtest_parity_fixtures_v0,
     evaluate_reversal_preparation_integrated_backtest_parity_fixtures_v0,
 )
@@ -21,12 +24,10 @@ from scripts.research.scope_adverse_exit_and_reversal_preparation_narrow_reuse_f
 from trading.master_v2.deterministic_scope_event_generator_v1 import (
     CanonicalScopeEventType,
     ScopeDirectionState,
+    generate_deterministic_scope_event,
 )
-from trading.master_v2.directional_assessment_v1 import mirror_price_path_for_short
 from trading.master_v2.double_play_composition_matrix_v1 import (
-    CompositionSelectedSide,
     CompositionStatus,
-    PositionManagementContext,
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import (
     DecisionOutcome,
@@ -56,8 +57,10 @@ from trading.master_v2.scope_event_generator_scenario_binding_adapter_v0 import 
     SCOPE_EVENT_GENERATOR_SCENARIO_BINDING_ADAPTER_OWNER,
     derive_scope_adverse_exit_signal_v0,
 )
+from tests.trading.master_v2.test_deterministic_scope_event_generator_v1 import (
+    _input as _generator_input,
+)
 from tests.trading.master_v2.test_integrated_offline_trading_logic_replay_v1 import (
-    _market_context,
     _replay_input,
 )
 
@@ -80,25 +83,6 @@ def load_contract() -> dict:
 
 def _scope_surface(inventory: dict) -> dict:
     return next(s for s in inventory["surfaces"] if s["surface_id"] == SURFACE_ID)
-
-
-def _long_adverse_replay_input():
-    return _replay_input(
-        canonical_market_context=_market_context(mark_price=100.0),
-        price_path=(100.0, 96.0),
-        current_price=96.0,
-        scope_direction_state=ScopeDirectionState.LONG,
-        position_management_context=PositionManagementContext.LONG_POSITION,
-        existing_position_side=ExistingPositionSide.LONG,
-        position_state=PositionState.OPEN_FULL,
-        side_state=SideState.LONG_ACTIVE,
-        direction_state=EntryExitDirectionState.LONG_ACTIVE,
-        venue_flat=False,
-        scope_adverse_exit_signal=PolicySignalV0(triggered=False),
-        up_distance=2.0,
-        adverse_exit_distance=2.0,
-        reversal_distance=4.0,
-    )
 
 
 def test_contract_is_authority_neutral_and_no_runtime() -> None:
@@ -171,17 +155,18 @@ def test_ADVERSE_SCOPE_EXIT_WIRED_TO_BACKTEST() -> None:
     for result in (long_result, short_result):
         assert result.intermediate is not None
         scope = result.intermediate.scope_event
-        assert "adverse_exit" in scope.matched_conditions
-        assert scope.event_type in (
-            CanonicalScopeEventType.ADVERSE_EXIT_CANDIDATE,
-            CanonicalScopeEventType.DOWNSCOPE_CANDIDATE,
-            CanonicalScopeEventType.DOWNSCOPE_CONFIRMED,
-        )
-        derived = resolve_integrated_scope_adverse_exit_signal_v0(
-            scope,
-            PolicySignalV0(triggered=False),
-        )
-        assert derived.triggered is True
+        assert result.replay_pass
+        assert scope.matched_conditions == ("downscope",)
+        assert scope.event_type is CanonicalScopeEventType.DOWNSCOPE_CANDIDATE
+        assert not derive_scope_adverse_exit_signal_v0(scope).triggered
+        assert not resolve_integrated_scope_adverse_exit_signal_v0(
+            scope, PolicySignalV0(triggered=False)
+        ).triggered
+        decision = result.intermediate.entry_exit_decision
+        assert decision.decision_outcome is DecisionOutcome.HOLD
+        assert decision.exit_class is ExitClass.NONE
+        assert not decision.position_flip_allowed
+        assert not decision.execution_eligible
 
 
 def test_REVERSAL_PREPARATION_WIRED_TO_BACKTEST() -> None:
@@ -196,7 +181,7 @@ def test_REVERSAL_PREPARATION_WIRED_TO_BACKTEST() -> None:
 
 
 def test_REVERSAL_PREPARATION_PRODUCES_EXIT_BEFORE_OPPOSITE_ENTRY() -> None:
-    long_inp = _long_adverse_replay_input()
+    long_inp = build_full_scope_replay_fixture_v0(ScopeDirectionState.LONG)
     matrix = evaluate_reversal_preparation_matrix_v0(
         instrument_id=long_inp.instrument_id,
         trading_epoch=long_inp.trading_epoch,
@@ -207,21 +192,12 @@ def test_REVERSAL_PREPARATION_PRODUCES_EXIT_BEFORE_OPPOSITE_ENTRY() -> None:
         long_inp,
     )
     assert projected.composition_status is CompositionStatus.REVERSAL_PREPARATION
-    replay = run_integrated_offline_trading_logic_replay_v1(long_inp)
-    assert replay.intermediate is not None
-    adverse_signal = resolve_integrated_scope_adverse_exit_signal_v0(
-        replay.intermediate.scope_event,
-        PolicySignalV0(triggered=False),
-    )
-    assert adverse_signal.triggered is True
-    assert replay.intermediate.entry_exit_decision.exit_class in (
-        ExitClass.ADVERSE_SCOPE_EXIT,
-        ExitClass.REVERSAL_PREPARATION_EXIT,
-    )
-    assert replay.intermediate.entry_exit_decision.decision_outcome not in (
-        DecisionOutcome.ENTER_LONG,
-        DecisionOutcome.ENTER_SHORT,
-    )
+    for decision in evaluate_reversal_preparation_integrated_backtest_parity_fixtures_v0():
+        assert decision.decision_outcome is DecisionOutcome.REDUCE
+        assert decision.exit_class is ExitClass.REVERSAL_PREPARATION_EXIT
+        assert decision.reduce_only
+        assert not decision.position_flip_allowed
+        assert not decision.execution_eligible
 
 
 def test_OPPOSITE_SIDE_REQUIRES_RECONCILED_FLAT() -> None:
@@ -260,40 +236,94 @@ def test_REDUCE_ONLY_EXIT_PRESERVED() -> None:
         assert decision.reduce_only is True
 
 
-def test_mirrored_long_and_short_adverse_fixtures_v0() -> None:
-    long_path = (100.0, 96.0)
-    short_path = mirror_price_path_for_short(long_path, reference=100.0)
-    long_inp = _long_adverse_replay_input()
-    short_inp = replace(
-        long_inp,
-        scope_direction_state=ScopeDirectionState.SHORT,
-        position_management_context=PositionManagementContext.SHORT_POSITION,
-        existing_position_side=ExistingPositionSide.SHORT,
-        side_state=SideState.SHORT_ACTIVE,
-        direction_state=EntryExitDirectionState.SHORT_ACTIVE,
-        price_path=short_path,
-        current_price=float(short_path[-1]),
-    )
-    long_scope = run_integrated_offline_trading_logic_replay_v1(long_inp).intermediate.scope_event
-    short_scope = run_integrated_offline_trading_logic_replay_v1(short_inp).intermediate.scope_event
-    for scope in (long_scope, short_scope):
-        assert "adverse_exit" in scope.matched_conditions
-        assert scope.event_type in (
-            CanonicalScopeEventType.ADVERSE_EXIT_CANDIDATE,
-            CanonicalScopeEventType.DOWNSCOPE_CANDIDATE,
-            CanonicalScopeEventType.DOWNSCOPE_CONFIRMED,
+@pytest.mark.parametrize(
+    ("direction", "boundary"),
+    [(ScopeDirectionState.LONG, 96.0), (ScopeDirectionState.SHORT, 104.0)],
+)
+@pytest.mark.parametrize("move", [3.99, 4.0, 4.01])
+@pytest.mark.parametrize("epochs", [1, 2])
+def test_mirrored_long_and_short_adverse_fixtures_v0(direction, boundary, move, epochs) -> None:
+    inp = build_full_scope_replay_fixture_v0(direction, move=move, confirmation_epochs=epochs)
+    result = run_integrated_offline_trading_logic_replay_v1(inp)
+    assert result.replay_pass and result.intermediate is not None
+    scope = result.intermediate.scope_event
+    limits = scope.evaluated_thresholds
+    assert limits.downscope_candidate_threshold == boundary
+    assert limits.adverse_exit_threshold == boundary
+    assert limits.reversal_candidate_threshold == boundary
+    if move < 4.0:
+        assert scope.event_type is CanonicalScopeEventType.NOOP
+        assert scope.matched_conditions == ()
+    else:
+        expected = (
+            CanonicalScopeEventType.DOWNSCOPE_CONFIRMED
+            if epochs == 1
+            else CanonicalScopeEventType.DOWNSCOPE_CANDIDATE
         )
-        assert derive_scope_adverse_exit_signal_v0(scope).triggered is True
+        assert scope.event_type is expected
+        assert scope.matched_conditions == ("downscope",)
+    assert not derive_scope_adverse_exit_signal_v0(scope).triggered
+    assert result.intermediate.entry_exit_decision.decision_outcome is DecisionOutcome.HOLD
+    assert result.intermediate.entry_exit_decision.exit_class is ExitClass.NONE
 
 
-def test_integrated_replay_derives_scope_adverse_exit_signal_positive() -> None:
-    result = run_integrated_offline_trading_logic_replay_v1(_long_adverse_replay_input())
-    assert result.intermediate is not None
-    derived = resolve_integrated_scope_adverse_exit_signal_v0(
-        result.intermediate.scope_event,
-        PolicySignalV0(triggered=False),
+@pytest.mark.parametrize("direction", [ScopeDirectionState.LONG, ScopeDirectionState.SHORT])
+def test_integrated_replay_derives_scope_adverse_exit_signal_positive(direction) -> None:
+    # Only the separate legacy threshold generates this signal. The integrated
+    # full-scope replay must preserve it as an independent input to the policy.
+    inp = build_full_scope_replay_fixture_v0(direction)
+    baseline = run_integrated_offline_trading_logic_replay_v1(inp)
+    assert baseline.replay_pass and baseline.intermediate is not None
+    assert baseline.intermediate.entry_exit_decision.decision_outcome is DecisionOutcome.HOLD
+    legacy = _generator_input(
+        current_scope=baseline.intermediate.current_scope,
+        confirmation_state=inp.scope_confirmation_state,
+        cooldown_state=inp.scope_cooldown_state,
+        current_direction_state=direction,
+        instrument_id=inp.instrument_id,
+        trading_epoch=inp.trading_epoch,
+        market_context_id=inp.canonical_market_context.context_id,
+        market_context_digest=inp.canonical_market_context.input_digest,
+        current_price=inp.current_price,
+        reference_price=inp.canonical_market_context.mark_price,
+        trailing_anchor=baseline.intermediate.trailing_anchor_used,
+        up_distance=2.0,
+        adverse_exit_distance=1.0,
+        reversal_distance=4.0,
     )
-    assert derived.triggered is True
+    evidence = generate_deterministic_scope_event(legacy, inp.policies.scope_event_generator)
+    assert evidence.matched_conditions == ("downscope", "adverse_exit")
+    derived = resolve_integrated_scope_adverse_exit_signal_v0(
+        evidence, inp.scope_adverse_exit_signal
+    )
+    assert derived.triggered and derived == derive_scope_adverse_exit_signal_v0(evidence)
+    result = run_integrated_offline_trading_logic_replay_v1(
+        replace(inp, scope_adverse_exit_signal=derived)
+    )
+    assert result.replay_pass and result.intermediate is not None
+    assert result.intermediate.scope_event.matched_conditions == ("downscope",)
+    decision = result.intermediate.entry_exit_decision
+    assert decision.exit_class is ExitClass.ADVERSE_SCOPE_EXIT
+    assert decision.decision_outcome is DecisionOutcome.REDUCE
+    assert decision.reduce_only
+    assert not decision.position_flip_allowed
+    assert not decision.execution_eligible
+
+
+@pytest.mark.parametrize("direction", [ScopeDirectionState.LONG, ScopeDirectionState.SHORT])
+def test_safety_exit_precedes_full_scope_direction_change(direction) -> None:
+    inp = build_full_scope_replay_fixture_v0(direction)
+    result = run_integrated_offline_trading_logic_replay_v1(
+        replace(inp, safety_exit_signal=PolicySignalV0(triggered=True, reason_code="safety"))
+    )
+    assert result.replay_pass and result.intermediate is not None
+    assert result.intermediate.scope_event.matched_conditions == ("downscope",)
+    decision = result.intermediate.entry_exit_decision
+    assert decision.exit_class is ExitClass.SAFETY_EXIT
+    assert decision.decision_outcome is DecisionOutcome.EXIT
+    assert decision.reduce_only
+    assert not decision.position_flip_allowed
+    assert not decision.execution_eligible
 
 
 def test_integrated_replay_passthrough_when_scope_not_adverse_negative() -> None:

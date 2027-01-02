@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4758bb01b5110e34b159cb3d712bd22cb29dce81414b4f97a64b6b57fd53c1b6"
+      "sha256": "f0f7683228f41224838774b19c70405f52e180750f76e46cd80c408078527180"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4792,6 +4792,11 @@
       "sha256": "1f6ceca1cbfe6fbed18248401efa0127230bdb2600530ecd1ae5a6712ed32e4c"
     },
     {
+      "path": "scripts/research/adverse_exit_and_reversal_preparation_backtest_parity_narrow_rewire_v0.py",
+      "before_sha256": "8ef09a43ae455cfb43426bef8819861d97cc114623207b40fe0d6968e3d5ceb3",
+      "sha256": "61069bf6d8a204c8833d1ad1a121a7d62c174c8551a45ec0ca0dc5a40e8adf3a"
+    },
+    {
       "path": "scripts/research/offline_linear_cost_model_diagnostics_v0.py",
       "before_sha256": "58a7b2482e1a4d67572cf92f9fcb62ef5381ed969561be2bec3191d8066b2b7f",
       "sha256": "07b93f1a0e18ce29d1ffab5bb7e5988b67804f6fa1a69386831e5404d900e1c9"
@@ -4800,6 +4805,11 @@
       "path": "scripts/research/offline_rolling_linear_drift_diagnostics_v0.py",
       "before_sha256": "955f7399edfc63c7e2c781aefb2a0d41a5157ccd64b61a6c5d48602c31e07870",
       "sha256": "2785cf8fea5f97d46c9cc327fa9d071dc91dcd0742e3c05c29464be1d0410fce"
+    },
+    {
+      "path": "scripts/research/scope_adverse_exit_and_reversal_preparation_narrow_reuse_first_rewire_v0.py",
+      "before_sha256": "78a50c71997f75848134384a7745438ae976f7a2340cc4e935b5092e6c6fd928",
+      "sha256": "001c9727aa38c52d2955749a2b525de51ec5a3f5dcfb1121ad3572c7a6f08bfc"
     },
     {
       "path": "scripts/run_autonomous_workflow.py",
@@ -8959,7 +8969,7 @@
     {
       "path": "src/trading/master_v2/integrated_vs_scenario_replay_full_system_parity_harness_v0.py",
       "before_sha256": "0526835913d62efa3c33a08cda7557f03ee8d7918311c9794611314fa90ba68c",
-      "sha256": "4d63799f7dd0d619bc760924a9efd2190bf01fd37c9065ddbc8a92324037a29b"
+      "sha256": "f00fc6fb95e805e83748f682a7f5aae41ec4a446754c69557a0de6fae4939315"
     },
     {
       "path": "src/trading/master_v2/layer_c_scope_event_distance_binding_v1.py",
@@ -13207,6 +13217,11 @@
       "sha256": "5dba1c8daeb8cea33e7571027f5385342c79ce7e1e7acb11b15a1aa38ca26c42"
     },
     {
+      "path": "tests/research/test_adverse_exit_and_reversal_preparation_backtest_parity_narrow_rewire_v0.py",
+      "before_sha256": "ade52b53d828d74e522d2270138854113f84928cefed715549ba2d6e62779a32",
+      "sha256": "4307fcf11e3f78d91baf0361d292d23b5f90e855a0e99b560167265084b5a2c2"
+    },
+    {
       "path": "tests/research/test_canonical_volatility_numeric_max_age_additional_evidence_session_authorization_v2.py",
       "before_sha256": "a601b2be458a48b7d7b911517aa68b103d95890ec6ad01ac2c8ede8ec8543d0b",
       "sha256": "b247441d34ec6bfbaebb0a9f681a8ec967818e005fa7c5f6afe6c6063adf4f16"
@@ -13250,6 +13265,11 @@
       "path": "tests/research/test_offline_signal_orthogonality_diagnostics_correlation_replay.py",
       "before_sha256": null,
       "sha256": "c441e2ecd1761802b20d5cb4a07a46899dd827eed8ef9037c236f913ca6ff2e0"
+    },
+    {
+      "path": "tests/research/test_scope_adverse_exit_reversal_backtest_runtime_decision_parity_pass_assertion_surface_only_v0.py",
+      "before_sha256": "a12ae61b9a6ec27d5a444184a22bbbe35d7c5cc90c218af93589831320bcbccc",
+      "sha256": "1c810fa61d948b27eb99e14204033c8d4ceb00942571ac7e0d7a81cfb9b98a37"
     },
     {
       "path": "tests/scripts/test_generate_demo_patches_for_promotion.py",

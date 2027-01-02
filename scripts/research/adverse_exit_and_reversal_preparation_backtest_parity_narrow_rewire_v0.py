@@ -14,7 +14,10 @@ from scripts.research.scope_adverse_exit_and_reversal_preparation_narrow_reuse_f
     SURFACE_ID,
     evaluate_scope_adverse_exit_and_reversal_parity_fixtures_v0,
 )
-from trading.master_v2.deterministic_scope_event_generator_v1 import CanonicalScopeEventType
+from trading.master_v2.deterministic_scope_event_generator_v1 import (
+    CanonicalScopeEventType,
+    ScopeDirectionState,
+)
 from trading.master_v2.directional_assessment_v1 import mirror_price_path_for_short
 from trading.master_v2.double_play_composition_matrix_v1 import (
     CompositionStatus,
@@ -33,6 +36,7 @@ from trading.master_v2.double_play_state import SideState
 from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
     INTEGRATED_OFFLINE_TRADING_LOGIC_REPLAY_OWNER,
     IntegratedOfflineReplayInputV1,
+    IntegratedOfflineReplayResultV1,
     resolve_integrated_reversal_preparation_entry_exit_binding_v0,
     resolve_integrated_scope_adverse_exit_signal_v0,
     run_integrated_offline_trading_logic_replay_v1,
@@ -119,20 +123,32 @@ def _assert_canonical_owner_reuse() -> None:
 def _build_integrated_replay_input_for_fixture(
     *,
     price_path: tuple[float, ...],
-    scope_direction_state: object,
+    scope_direction_state: ScopeDirectionState,
     position_management_context: PositionManagementContext,
     existing_position_side: ExistingPositionSide,
     side_state: SideState,
     direction_state: EntryExitDirectionState,
     mark_price: float,
-) -> Any:
+    confirmation_epochs: int = 2,
+    volatility_estimate: float | None = None,
+) -> IntegratedOfflineReplayInputV1:
     from tests.trading.master_v2.test_integrated_offline_trading_logic_replay_v1 import (
         _market_context,
         _replay_input,
     )
 
+    context = _market_context(mark_price=mark_price)
+    if volatility_estimate is not None:
+        context = _market_context(
+            mark_price=mark_price,
+            index_price=mark_price,
+            best_bid=mark_price - 0.2,
+            best_ask=mark_price + 0.2,
+            volatility_estimate=volatility_estimate,
+        )
     return _replay_input(
-        canonical_market_context=_market_context(mark_price=mark_price),
+        canonical_market_context=context,
+        confirmation_epochs=confirmation_epochs,
         price_path=price_path,
         current_price=float(price_path[-1]),
         scope_direction_state=scope_direction_state,
@@ -149,79 +165,72 @@ def _build_integrated_replay_input_for_fixture(
     )
 
 
-def evaluate_adverse_exit_integrated_backtest_parity_fixtures_v0() -> tuple[Any, Any]:
-    from trading.master_v2.deterministic_scope_event_generator_v1 import ScopeDirectionState
+def build_full_scope_replay_fixture_v0(
+    direction: ScopeDirectionState, *, move: float = 4.0, confirmation_epochs: int = 2
+) -> IntegratedOfflineReplayInputV1:
+    """Hold the dynamic band at four price units on either side of the anchor."""
+    anchor = 100.0
+    long_path = (anchor, anchor - move)
+    long = direction is ScopeDirectionState.LONG
+    path = long_path if long else mirror_price_path_for_short(long_path, reference=anchor)
+    return _build_integrated_replay_input_for_fixture(
+        price_path=path,
+        scope_direction_state=direction,
+        position_management_context=(
+            PositionManagementContext.LONG_POSITION
+            if long
+            else PositionManagementContext.SHORT_POSITION
+        ),
+        existing_position_side=ExistingPositionSide.LONG if long else ExistingPositionSide.SHORT,
+        side_state=SideState.LONG_ACTIVE if long else SideState.SHORT_ACTIVE,
+        direction_state=EntryExitDirectionState.LONG_ACTIVE
+        if long
+        else EntryExitDirectionState.SHORT_ACTIVE,
+        mark_price=anchor,
+        volatility_estimate=4.0 / path[-1],
+        confirmation_epochs=confirmation_epochs,
+    )
 
-    long_path = (100.0, 96.0)
-    long_inp = _build_integrated_replay_input_for_fixture(
-        price_path=long_path,
-        scope_direction_state=ScopeDirectionState.LONG,
-        position_management_context=PositionManagementContext.LONG_POSITION,
-        existing_position_side=ExistingPositionSide.LONG,
-        side_state=SideState.LONG_ACTIVE,
-        direction_state=EntryExitDirectionState.LONG_ACTIVE,
-        mark_price=100.0,
-    )
-    long_result = run_integrated_offline_trading_logic_replay_v1(long_inp)
-    if long_result.intermediate is None:
-        raise ValueError("long adverse fixture must produce intermediate replay state")
-    long_scope = long_result.intermediate.scope_event
-    long_signal = resolve_integrated_scope_adverse_exit_signal_v0(
-        long_scope,
-        PolicySignalV0(triggered=False),
-    )
-    if not long_signal.triggered:
-        raise ValueError("long adverse fixture must derive triggered scope adverse exit signal")
-    if "adverse_exit" not in long_scope.matched_conditions:
-        raise ValueError("long adverse fixture must match adverse_exit condition")
-    if long_scope.event_type not in (
-        CanonicalScopeEventType.ADVERSE_EXIT_CANDIDATE,
-        CanonicalScopeEventType.DOWNSCOPE_CANDIDATE,
-        CanonicalScopeEventType.DOWNSCOPE_CONFIRMED,
-    ):
-        raise ValueError(
-            "long adverse fixture must keep adverse dimension "
-            "(ADVERSE_EXIT_CANDIDATE or nested DOWNSCOPE_*)"
-        )
 
-    short_path = mirror_price_path_for_short(long_path, reference=100.0)
-    short_inp = _build_integrated_replay_input_for_fixture(
-        price_path=short_path,
-        scope_direction_state=ScopeDirectionState.SHORT,
-        position_management_context=PositionManagementContext.SHORT_POSITION,
-        existing_position_side=ExistingPositionSide.SHORT,
-        side_state=SideState.SHORT_ACTIVE,
-        direction_state=EntryExitDirectionState.SHORT_ACTIVE,
-        mark_price=100.0,
-    )
-    short_result = run_integrated_offline_trading_logic_replay_v1(short_inp)
-    if short_result.intermediate is None:
-        raise ValueError("short adverse fixture must produce intermediate replay state")
-    short_scope = short_result.intermediate.scope_event
-    short_signal = resolve_integrated_scope_adverse_exit_signal_v0(
-        short_scope,
-        PolicySignalV0(triggered=False),
-    )
-    if not short_signal.triggered:
-        raise ValueError("short adverse fixture must derive triggered scope adverse exit signal")
-    if "adverse_exit" not in short_scope.matched_conditions:
-        raise ValueError("short adverse fixture must match adverse_exit condition")
-    if short_scope.event_type not in (
-        CanonicalScopeEventType.ADVERSE_EXIT_CANDIDATE,
-        CanonicalScopeEventType.DOWNSCOPE_CANDIDATE,
-        CanonicalScopeEventType.DOWNSCOPE_CONFIRMED,
-    ):
-        raise ValueError(
-            "short adverse fixture must keep adverse dimension "
-            "(ADVERSE_EXIT_CANDIDATE or nested DOWNSCOPE_*)"
+def evaluate_adverse_exit_integrated_backtest_parity_fixtures_v0() -> tuple[
+    IntegratedOfflineReplayResultV1, IntegratedOfflineReplayResultV1
+]:
+    def evaluate(direction: ScopeDirectionState) -> IntegratedOfflineReplayResultV1:
+        inp = build_full_scope_replay_fixture_v0(direction)
+        result = run_integrated_offline_trading_logic_replay_v1(inp)
+        if not result.replay_pass or result.intermediate is None:
+            raise ValueError(f"{direction.value} replay failed: {result.fail_reasons}")
+        scope = result.intermediate.scope_event
+        limits = scope.evaluated_thresholds
+        if not (
+            limits.downscope_candidate_threshold
+            == limits.adverse_exit_threshold
+            == limits.reversal_candidate_threshold
+            == inp.current_price
+            and scope.event_type is CanonicalScopeEventType.DOWNSCOPE_CANDIDATE
+            and scope.matched_conditions == ("downscope",)
+        ):
+            raise ValueError(f"{direction.value} fixture missed the shared full-scope boundary")
+        signal = resolve_integrated_scope_adverse_exit_signal_v0(
+            scope, inp.scope_adverse_exit_signal
         )
-    return long_result, short_result
+        decision = result.intermediate.entry_exit_decision
+        if (
+            signal.triggered
+            or decision.decision_outcome is not DecisionOutcome.HOLD
+            or decision.exit_class is not ExitClass.NONE
+            or decision.position_flip_allowed
+            or decision.execution_eligible
+        ):
+            raise ValueError(f"{direction.value} downscope alone must not trigger an exit or flip")
+        return result
+
+    return evaluate(ScopeDirectionState.LONG), evaluate(ScopeDirectionState.SHORT)
 
 
 def evaluate_reversal_preparation_integrated_backtest_parity_fixtures_v0() -> tuple[Any, Any]:
     from dataclasses import replace
 
-    from trading.master_v2.deterministic_scope_event_generator_v1 import ScopeDirectionState
     from trading.master_v2.directional_assessment_v1 import DirectionalAssessmentStatus
     from trading.master_v2.double_play_composition_matrix_v1 import (
         CompositionSelectedSide,
@@ -364,6 +373,11 @@ def build_rewire_binding(repo_root: Path) -> dict[str, Any]:
     _assert_owner_bound_paths_exist(repo_root)
     _assert_canonical_owner_reuse()
     scope_binding, reversal_decision = evaluate_scope_adverse_exit_and_reversal_parity_fixtures_v0()
+    derived = resolve_integrated_scope_adverse_exit_signal_v0(
+        scope_binding.scope_event_evidence, PolicySignalV0(triggered=False)
+    )
+    if not derived.triggered or derived != scope_binding.scope_adverse_exit_signal:
+        raise ValueError("integrated resolver must preserve the separate scenario exit")
     evaluate_adverse_exit_integrated_backtest_parity_fixtures_v0()
     evaluate_reversal_preparation_integrated_backtest_parity_fixtures_v0()
 
