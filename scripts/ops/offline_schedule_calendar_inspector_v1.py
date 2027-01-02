@@ -303,7 +303,7 @@ def _frozen(message, plan):
     _check(_digest(_parse(raw)) == _digest(message["offer"]), "OFFER_CHANGED")
 
 
-def inspect_model(message, plan, now):
+def inspect_model(message, plan, now, *, preflight=False):
     """Check internal consistency. A model can never provide its own missing originals."""
     _check(
         set(message)
@@ -370,7 +370,23 @@ def inspect_model(message, plan, now):
         occupied=blocked,
     )
     _check(_digest(expected) == _digest(cal), "RECONSTRUCTION")
-    _frozen(message, plan)
+    if preflight:
+        # Protected evidence specifies the calendar geometry and modeled occupancy.
+        # Only the knowledge time and the separately bound public inputs may change.
+        raw = message["frozen"].encode()
+        _check(hashlib.sha256(raw).hexdigest() in plan["evidence"].values(), "NOT_ANCHORED")
+        prior = _body(_parse(raw))
+        _check(
+            prior["authority"] == "NONE" and prior["status"] == "AWAITING_INDEPENDENT_CALENDAR",
+            "PRIOR_OFFER",
+        )
+        frozen = _body(prior["calendar"])
+        _check(
+            frozen["known_ns"] < known and _digest(dict(frozen, known_ns=known)) == _digest(cal),
+            "GRID_CHANGED",
+        )
+    else:
+        _frozen(message, plan)
     snapshots = list(_rosters(message, plan, days))
     distinct = len({_digest(events) for events in snapshots})
     stale = max(sum(now - t > MAX_AGE for t in events.values()) for events in snapshots)
@@ -396,6 +412,145 @@ def inspect_model(message, plan, now):
     )
 
 
+def offline_check(document, plan, now):
+    """Certify only arithmetic and source age at cut. No admission or pin."""
+    _check(
+        set(document)
+        == {"input", "catalogues", "batch", "observation", "scope", "templates", "captured"}
+        and document["scope"] == "s4.preflight.v1",
+        "SCOPE",
+    )
+    message = document["input"]
+    _check(
+        all(
+            type(x) is str and re.fullmatch("[0-9a-f]{64}", x)
+            for x in (document["batch"], document["observation"])
+        ),
+        "BINDING",
+    )
+    batch = document["templates"]
+    captured = document["captured"]
+    _check(
+        _digest(batch) == document["batch"]
+        and batch["catalogues"] == [_digest(x) for x in document["catalogues"]]
+        and batch["schema"] == captured["schema"] == document["scope"]
+        and captured["authority"] == batch["authority"] == "NONE"
+        and captured["batch"] == document["batch"]
+        and captured["reference"] == message["reference"]
+        and batch["start_ns"] == message["start_ns"]
+        and len(batch["templates"]) == 5
+        and _stamp(captured["started_ns"])
+        and _stamp(captured["finished_ns"])
+        and captured["started_ns"] <= captured["finished_ns"] < message["known_ns"],
+        "PRE_ORIGIN",
+    )
+    result = inspect_model(message, plan, now, preflight=True)
+    days = message["offer"]["body"]["calendar"]["body"]["days"]
+    rows = message["request"]["candidates"]
+    cuts = []
+    previous = 0
+    _check(type(document["catalogues"]) is list and len(document["catalogues"]) == 5, "CATALOGUES")
+    for template, day, catalogues in zip(
+        batch["templates"], days, document["catalogues"], strict=True
+    ):
+        _check(type(catalogues) is list and len(catalogues) == 2, "CATALOGUES")
+        instruments = {}
+        for kind, c in zip(("SWAP", "FUTURES"), catalogues, strict=True):
+            raw = c["raw"].encode()
+            _check(
+                c["url"] == "instruments?instType=" + kind
+                and hashlib.sha256(raw).hexdigest() == c["sha256"]
+                and _stamp(c["sent"])
+                and _stamp(c["received"])
+                and previous < c["sent"] <= c["received"] <= message["known_ns"],
+                "CATALOGUE_TIME",
+            )
+            previous = c["received"]
+            wire = _parse(raw)
+            _check(wire["code"] == "0", "CATALOGUE")
+            for item in wire["data"]:
+                _check(item["instType"] == kind, "KIND")
+                if (
+                    item["state"] != "live"
+                    or item["ctType"] != "linear"
+                    or (kind == "FUTURES" and item["ruleType"] != "xperp")
+                ):
+                    continue
+                name = item["instId"]
+                _check(
+                    name not in instruments
+                    and (
+                        kind == "SWAP"
+                        or int(item["listTime"]) * 1_000_000 <= c["received"]
+                        and int(item["expTime"]) * 1_000_000
+                        > message["start_ns"] + plan["calendar_end_after_ns"]
+                    ),
+                    "CONTRACT",
+                )
+                instruments[name] = kind
+        _check(_digest(sorted(instruments)) == day["universe"], "CATALOGUE_ROSTER")
+        key = str(day["open_ns"])
+        row = rows[key]
+        _check(
+            template["plan"]["series"]["first_open_ns"] == day["open_ns"]
+            and template["policy"]["known"] == _iso(message["known_ns"])
+            and template["policy"]["max_age_ns"] == MAX_AGE
+            and previous < captured["started_ns"],
+            "TEMPLATE",
+        )
+        pages = {}
+        for record in row["contracts"]:
+            name = record["native"]
+            pair = record["option"]["calendar"]["pair"]
+            pages[name] = pair
+            option = template["plan"]["study"]["qualification"]["days"][key][name]
+            _check(
+                option["calendar"] is None
+                and _digest(dict(record["option"], calendar=None)) == _digest(option)
+                and _digest(record["option"]["calendar"]["policy"]) == _digest(template["policy"]),
+                "OPTION",
+            )
+            _check(
+                record["funding"]["native"] == name
+                and record["funding"]["known"] == _iso(message["known_ns"])
+                and _parse(pair["current"]["raw"].encode())["data"][0]["instType"]
+                == instruments[name],
+                "PRODUCT",
+            )
+            for k, history in (("current", False), ("previous", True)):
+                page = pair[k]
+                query = dict(instId=name)
+                if history:
+                    query["limit"] = "1"
+                url = "/api/v5/public/funding-rate" + ("-history" if history else "")
+                req = dict(method="GET", host="eea.okx.com", path=url, query=query)
+                _check(
+                    len(page["rejected"]) < plan["attempts"]
+                    and all(
+                        p["request"] == req
+                        and captured["started_ns"]
+                        <= p["sent_ns"]
+                        <= p["received_ns"]
+                        <= captured["finished_ns"]
+                        for p in [*page["rejected"], page]
+                    ),
+                    "WIRE",
+                )
+        _check(_digest(dict(captured, pages=pages)) == document["observation"], "OBSERVATION")
+        cuts.append(_digest([key, row, catalogues]))
+    # One common observation can verify the conditional grid, never five actual market days.
+    _check(result["snapshots"] == 1 and len(set(cuts)) == 5, "COMMON_CUT")
+    result.update(
+        schema="s4.preflight.check.v1",
+        scope="ARITHMETIC_ONLY",
+        input_sha256=_digest(document),
+        day_checks=cuts,
+        cut_ns=message["known_ns"],
+        calendar_sha256=message["offer"]["body"]["calendar"]["sha256"],
+    )
+    return result
+
+
 def _isolate():
     # Confine this process before it reads any input. No network, child process,
     # writable paths, project modules, account data or access to service keys.
@@ -418,8 +573,16 @@ def main():
     try:
         _isolate()
         message = _parse(sys.stdin.buffer.read(LIMIT + 1))
+        document = message
+        batch = document.get("scope") == "s4.preflight.v1"
+        if batch:
+            message = document["input"]
         plan = _reference(message["reference"])
-        result = inspect_model(message, plan, time.time_ns())
+        result = (
+            offline_check(document, plan, time.time_ns())
+            if batch
+            else inspect_model(message, plan, time.time_ns())
+        )
         _check(_reference(message["reference"]) == plan, "CHANGED")
         _check(
             result["checked_ns"] <= time.time_ns() < message["start_ns"] - plan["start_reserve_ns"],

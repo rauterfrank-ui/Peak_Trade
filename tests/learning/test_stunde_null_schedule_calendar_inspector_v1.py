@@ -255,3 +255,121 @@ def test_inspection_is_outside_custody_and_rejects_spoofed_approval(case, monkey
     monkeypatch.setattr("subprocess.run", substitute)
     with pytest.raises(ValueError, match="INSPECTION_RESULT"):
         owner.inspect_dormant_calendar(**params)
+
+
+@pytest.fixture
+def preflight(case):
+    message, plan = case
+    plan["attempts"] = 3
+    previous = deepcopy(message["offer"]["body"])
+    previous["calendar"]["body"]["known_ns"] -= 1
+    previous["calendar"] = packet(previous["calendar"]["body"])
+    frozen = json.dumps(packet(previous))
+    message["frozen"] = frozen
+    plan["evidence"] = {"prior": hashlib.sha256(frozen.encode()).hexdigest()}
+    catalogues = []
+    templates = []
+    pages = pair()
+    for k, item in pages.items():
+        history = k == "previous"
+        q = {"instId": NATIVE}
+        if history:
+            q["limit"] = "1"
+        item.update(
+            sent_ns=KNOWN - 2,
+            received_ns=KNOWN - 2,
+            rejected=[],
+            request=dict(
+                host="eea.okx.com",
+                method="GET",
+                path="/api/v5/public/funding-rate" + ("-history" if history else ""),
+                query=q,
+            ),
+        )
+    for index, (key, row) in enumerate(message["request"]["candidates"].items()):
+        sample = []
+        for i, kind in enumerate(("SWAP", "FUTURES")):
+            products = (
+                [] if i else [dict(instId=NATIVE, instType=kind, state="live", ctType="linear")]
+            )
+            raw = json.dumps(dict(code="0", data=products))
+            when = KNOWN - 100 + index * 2 + i
+            sample.append(
+                dict(
+                    raw=raw,
+                    sha256=hashlib.sha256(raw.encode()).hexdigest(),
+                    sent=when,
+                    received=when,
+                    url="instruments?instType=" + kind,
+                )
+            )
+        catalogues.append(sample)
+        record = row["contracts"][0]
+        record["funding"] = dict(native=NATIVE, known=inspector._iso(KNOWN))
+        record["option"]["calendar"]["pair"] = pages
+        study = dict(qualification=dict(days={key: {NATIVE: dict(calendar=None)}}))
+        templates.append(
+            dict(
+                plan=dict(series=dict(first_open_ns=int(key)), study=study),
+                policy=record["option"]["calendar"]["policy"],
+            )
+        )
+    message["source"] = ops.s.dg(message["request"])
+    message["offer"]["body"]["source"] = message["source"]
+    message["offer"] = packet(message["offer"]["body"])
+    scope = "s4.preflight.v1"
+    batch = dict(
+        schema=scope,
+        authority="NONE",
+        catalogues=[ops.s.dg(x) for x in catalogues],
+        start_ns=START,
+        templates=templates,
+    )
+    captured = dict(
+        schema=scope,
+        authority="NONE",
+        reference=message["reference"],
+        batch=ops.s.dg(batch),
+        started_ns=KNOWN - 4,
+        finished_ns=KNOWN - 1,
+    )
+    return dict(
+        input=message,
+        catalogues=catalogues,
+        templates=batch,
+        captured=captured,
+        batch=ops.s.dg(batch),
+        observation=ops.s.dg(dict(captured, pages={NATIVE: pages})),
+        scope=scope,
+    ), plan
+
+
+def test_preflight_checked_at_cut_never_issues(preflight):
+    doc, plan = preflight
+    result = inspector.offline_check(doc, plan, KNOWN)
+    assert result["status"] == "BLOCKED" and result["authority"] == "NONE"
+    assert result["stale"] == 0 and len(set(result["day_checks"])) == 5
+    assert result["scope"] == "ARITHMETIC_ONLY" and "calendar_pin" not in result
+    assert inspector.offline_check(doc, plan, KNOWN + 1)["stale"] == 1
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["batch", "observation", "template", "catalogue", "order", "late", "scope", "grant", "prior"],
+)
+def test_preflight_refuses_substitution(preflight, fault):
+    doc, plan = preflight
+    if fault in ("batch", "observation", "scope", "grant"):
+        doc[fault] = "0" * 64
+    elif fault == "template":
+        doc["templates"]["templates"].reverse()
+    elif fault == "catalogue":
+        doc["catalogues"][0][0]["raw"] += " "
+    elif fault == "order":
+        doc["catalogues"].reverse()
+    elif fault == "late":
+        doc["captured"]["finished_ns"] = KNOWN
+    elif fault == "prior":
+        doc["input"]["frozen"] += " "
+    with pytest.raises(ValueError):
+        inspector.offline_check(doc, plan, KNOWN)

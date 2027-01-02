@@ -311,6 +311,26 @@ class Operations:
         self._guard()
         return result
 
+    def preflight_cycle(self, **sources):
+        """Measure, collect public inputs, check and restore without an operating grant."""
+        from scripts.ops import offline_schedule_preflight_v1 as pre
+
+        self._guard()
+        check(self.custody is None and self.directory is None, "PRE_SCOPE")
+        result = pre.cycle(self, **sources)
+        self._guard()
+        return result
+
+    def preflight(self, **sources):
+        """One explicit, read-only preflight. It has no grant or custody interface."""
+        from scripts.ops import offline_schedule_preflight_v1 as pre
+
+        self._guard()
+        check(self.custody is None and self.directory is None, "PRE_SCOPE")
+        result = pre.compare(self, **sources)
+        self._guard()
+        return result
+
     def inspect_dormant_calendar(self, *, request, frozen, reference, start_ns, known_ns, occupied):
         """Run the system comparison in an isolated child. No custody or approval input."""
         import os
