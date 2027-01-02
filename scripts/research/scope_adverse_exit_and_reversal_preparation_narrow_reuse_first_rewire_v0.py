@@ -114,6 +114,8 @@ def evaluate_scope_adverse_exit_and_reversal_parity_fixtures_v0(
     context_reference: str = "scope-reversal-narrow-rewire-v0",
 ) -> tuple[Any, Any]:
     scope_binding = evaluate_scenario_scope_event_for_fixture_v0(
+        # Exercise the separate legacy exit threshold, distinct from downscope (2.0).
+        adverse_exit_distance=1.0,
         instrument_id=instrument_id,
         trading_epoch=trading_epoch,
         context_reference=f"{context_reference}-scope",

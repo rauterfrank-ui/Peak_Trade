@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "747094255f45bb688138c9ff03ae0bcfd6ed44ae1136dbfd898b7cad058affa8"
+      "sha256": "4876e4359103f882c347d62feedafb1a0098caa712ef6efcaabe75c3b86a1c29"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3267,6 +3267,11 @@
       "sha256": "fd42a3c01adc29cd1f505fcb19bb72ad7abbd794fe914e14e18e974e5d3ab6ae"
     },
     {
+      "path": "scripts/ops/offline_schedule_calendar_inspector_v1.py",
+      "before_sha256": null,
+      "sha256": "d0b9fcc57d5e597aa84f65e2b93f6a0b7ee8f6cc34b449f874ee96fe9448e799"
+    },
+    {
       "path": "scripts/ops/offline_schedule_capacity_v1.py",
       "before_sha256": null,
       "sha256": "70ae64734df32e6c6a1414dc4ee6e2340d25f0501e4fc4c839dd5e10731c7ba7"
@@ -3364,7 +3369,7 @@
     {
       "path": "scripts/ops/offline_schedule_funding_v2.py",
       "before_sha256": null,
-      "sha256": "5ce6d88c3c826d8c2143002f2b0c8fda811e69a17559c6509caa98f0b0638e88"
+      "sha256": "c920f14eb7e20446f97bf3c249fcebed7b4e7679590b6d6c322970cdd3b101d7"
     },
     {
       "path": "scripts/ops/offline_schedule_history_v1.py",
@@ -3394,7 +3399,7 @@
     {
       "path": "scripts/ops/offline_schedule_measurement_v1.py",
       "before_sha256": null,
-      "sha256": "21ea30a22c182cfe0189643a1c140ec4a096c8d3d2ed56f9b1acf4007259fcd8"
+      "sha256": "009f1c274677830810915d65b5cf6c2487ef5c963d29e42293e64bb887d8c5c2"
     },
     {
       "path": "scripts/ops/offline_schedule_observer_v1.py",
@@ -3404,12 +3409,17 @@
     {
       "path": "scripts/ops/offline_schedule_operations_v1.py",
       "before_sha256": null,
-      "sha256": "515566be209223313e514831ae495a2454a9b3028d9c4c5689478a08862dc13a"
+      "sha256": "88d6d17be7a92e7f6d1104ef94b9ba585328fa14a5cec2dc17fc4482485fca03"
     },
     {
       "path": "scripts/ops/offline_schedule_planner_v1.py",
       "before_sha256": null,
       "sha256": "eba7436dde48bbddd71e5be528bd3511def0b33747808fcae7926414640458a3"
+    },
+    {
+      "path": "scripts/ops/offline_schedule_preflight_v1.py",
+      "before_sha256": null,
+      "sha256": "b5e1d03d024cbe6aeb767ab593f1f17cfd4235f14cd6e36c1956263cdcdb9f9e"
     },
     {
       "path": "scripts/ops/offline_schedule_preparation_v1.py",
@@ -4782,6 +4792,11 @@
       "sha256": "1f6ceca1cbfe6fbed18248401efa0127230bdb2600530ecd1ae5a6712ed32e4c"
     },
     {
+      "path": "scripts/research/adverse_exit_and_reversal_preparation_backtest_parity_narrow_rewire_v0.py",
+      "before_sha256": "8ef09a43ae455cfb43426bef8819861d97cc114623207b40fe0d6968e3d5ceb3",
+      "sha256": "61069bf6d8a204c8833d1ad1a121a7d62c174c8551a45ec0ca0dc5a40e8adf3a"
+    },
+    {
       "path": "scripts/research/offline_linear_cost_model_diagnostics_v0.py",
       "before_sha256": "58a7b2482e1a4d67572cf92f9fcb62ef5381ed969561be2bec3191d8066b2b7f",
       "sha256": "07b93f1a0e18ce29d1ffab5bb7e5988b67804f6fa1a69386831e5404d900e1c9"
@@ -4790,6 +4805,11 @@
       "path": "scripts/research/offline_rolling_linear_drift_diagnostics_v0.py",
       "before_sha256": "955f7399edfc63c7e2c781aefb2a0d41a5157ccd64b61a6c5d48602c31e07870",
       "sha256": "2785cf8fea5f97d46c9cc327fa9d071dc91dcd0742e3c05c29464be1d0410fce"
+    },
+    {
+      "path": "scripts/research/scope_adverse_exit_and_reversal_preparation_narrow_reuse_first_rewire_v0.py",
+      "before_sha256": "78a50c71997f75848134384a7745438ae976f7a2340cc4e935b5092e6c6fd928",
+      "sha256": "001c9727aa38c52d2955749a2b525de51ec5a3f5dcfb1121ad3572c7a6f08bfc"
     },
     {
       "path": "scripts/run_autonomous_workflow.py",
@@ -4859,7 +4879,7 @@
     {
       "path": "src/backtest/backtest_engine_position_feedback_adapter_v1.py",
       "before_sha256": "86da4cad48278f5e4b46c496a23a17c0a4fefbbc72a2d07df179f6e83ac2907f",
-      "sha256": "a948a5353fb8b041601cc19f63cfc475380e02a7e5df514c370e667740d3f297"
+      "sha256": "8157f6b0b278a9ef3d9c6f0f1b24e719c8955ab82f2b3d95b4549d3b552076b4"
     },
     {
       "path": "src/backtest/engine.py",
@@ -4869,7 +4889,7 @@
     {
       "path": "src/backtest/mv2_research_wiring_v1.py",
       "before_sha256": "b2df222d48e08c10a88737b1dd3e9a2a5ff4bec5c00849bd80d575c927925f7d",
-      "sha256": "2e1c7eb2185bdc2540bf59a31a66772fcc8b65868bf6fc85db26e9835e4edcc3"
+      "sha256": "368dd9bffdc74838679a9650181807c28a087f628fde96b5b1fedaf69972d7d8"
     },
     {
       "path": "src/backtest/offline_evaluation_sizing_contract_v1.py",
@@ -4880,6 +4900,26 @@
       "path": "src/backtest/strategy_signal_suitability_agreement_adapter_v1.py",
       "before_sha256": "49a989fd033544aefaed39a0288283603148e3eb611b44bbc08f63d8f153ccac",
       "sha256": "bdcd05d92b5ab71ab91a82f8f4bbd07085c68117e44559b2b9b9244bd4c356b9"
+    },
+    {
+      "path": "src/backtest/stunde_null_archive_v1.py",
+      "before_sha256": null,
+      "sha256": "bc48f482320e082aa78e5c3c58094673a758385278317672081d9510c1317cb6"
+    },
+    {
+      "path": "src/backtest/stunde_null_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "32f5eb515ff88a4eeb161a2c5382ecc90cd6cfa21bf658cc7b4da36c01cb3738"
+    },
+    {
+      "path": "src/backtest/stunde_null_offline_v1.py",
+      "before_sha256": null,
+      "sha256": "7ff929c0a649e47e06b648efdd5a219ac8cd89130e57c2bb4ac0b0870e0ba0d0"
+    },
+    {
+      "path": "src/backtest/stunde_null_ranked_v1.py",
+      "before_sha256": null,
+      "sha256": "bb145f5e50b6dbc633e599b364e9211d3afc9f50d6a0ac796ee5b6a4075d94af"
     },
     {
       "path": "src/capture_timestamp_v1.py",
@@ -8949,7 +8989,7 @@
     {
       "path": "src/trading/master_v2/integrated_vs_scenario_replay_full_system_parity_harness_v0.py",
       "before_sha256": "0526835913d62efa3c33a08cda7557f03ee8d7918311c9794611314fa90ba68c",
-      "sha256": "4d63799f7dd0d619bc760924a9efd2190bf01fd37c9065ddbc8a92324037a29b"
+      "sha256": "f00fc6fb95e805e83748f682a7f5aae41ec4a446754c69557a0de6fae4939315"
     },
     {
       "path": "src/trading/master_v2/layer_c_scope_event_distance_binding_v1.py",
@@ -9014,7 +9054,7 @@
     {
       "path": "tests/backtest/test_backtest_engine_position_feedback_v1.py",
       "before_sha256": "ed1da1a086ca28acbec44883b7c6284117edb6696c0fab47f512f4385ca7d1af",
-      "sha256": "335424d76e3dcc47bfd051bd26a200a5fa2fa2aac14dbe57c0d09526a9c4e64d"
+      "sha256": "b2d2f4ace0726793bd28f833f78bdc0d2960186d098fee661497fc9b355683e8"
     },
     {
       "path": "tests/backtest/test_canonical_chain_zero_trade_blocker_v1.py",
@@ -9030,6 +9070,31 @@
       "path": "tests/backtest/test_offline_evaluation_sizing_contract_v1.py",
       "before_sha256": "e4cb13ca5cd5fed77af38a7455de751fb5cc6739106b4742c27f8f3a167afbaa",
       "sha256": "0e401c2a238c0c95b57cbfe6b00004733579fde3220175ec83c4a8927f6a89bb"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_archive_v1.py",
+      "before_sha256": null,
+      "sha256": "300e46c91f10db7fe009572f03c332d6403d1c5819d4ed88e939790aff17f5c8"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "fcf4b9ebd0f1d11dfe270471f6d34b410bcb1ecb9f024e48afee09d40f49e67e"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_offline_v1.py",
+      "before_sha256": null,
+      "sha256": "928b9d64463c2fbe9aaeacac724abd865480d97511697e6485252680063b8b12"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_ranked_v1.py",
+      "before_sha256": null,
+      "sha256": "a296734b03c946b952b1b8d9467eb199b1f181e85d5d259bbd626b8956e5e82e"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_series_v1.py",
+      "before_sha256": null,
+      "sha256": "592e9586c0d40b40513436ca8fb64285370cfc2d50e0180592a88365ccef6b05"
     },
     {
       "path": "tests/ci/test_aiops_promptfoo_cost_gate_workflow_contract_v0.py",
@@ -10177,6 +10242,11 @@
       "sha256": "66429265195ba4a05d665b0d5c1f120a462c230f154664066701b33e49351ce9"
     },
     {
+      "path": "tests/learning/test_stunde_null_schedule_calendar_inspector_v1.py",
+      "before_sha256": null,
+      "sha256": "2cad131d02da09a234ee913882c22edd1a3709a30b84131b1fc310e75b8d43c7"
+    },
+    {
       "path": "tests/learning/test_stunde_null_schedule_calendar_v1.py",
       "before_sha256": null,
       "sha256": "099bbde6275c5990a47585e24d996f9294a019540702d3e23fef592ba60c79ff"
@@ -10300,6 +10370,11 @@
       "path": "tests/learning/test_stunde_null_schedule_planner_v1.py",
       "before_sha256": null,
       "sha256": "6eff86955577d30986b5a189d02d6ff6648afa33bb781df64205e5db816ec93d"
+    },
+    {
+      "path": "tests/learning/test_stunde_null_schedule_preflight_v1.py",
+      "before_sha256": null,
+      "sha256": "431c0a8e85ca2df2b068f1de58e84ed40a5939f8e5a09de158f2316d5d63d91d"
     },
     {
       "path": "tests/learning/test_stunde_null_schedule_preparation_v1.py",
@@ -10660,6 +10735,11 @@
       "path": "tests/ops/test_admit_slot_economics_v1.py",
       "before_sha256": null,
       "sha256": "6a53c1b2c2964f6257d7bb3fd5e88488628941362fb80f41851131198d4cef0a"
+    },
+    {
+      "path": "tests/ops/test_adverse_time_exit_consumer_semantics_v1.py",
+      "before_sha256": "17af689c269074da784459805d59c1756504835fceed14abbe5b9e37d98a14a4",
+      "sha256": "fb2e5a1c6809f077aa8608970deb09f113066ca80bdcdd15a9c98534f0b2bcb5"
     },
     {
       "path": "tests/ops/test_authenticated_net_reversal_booking_v1.py",
@@ -13187,6 +13267,11 @@
       "sha256": "5dba1c8daeb8cea33e7571027f5385342c79ce7e1e7acb11b15a1aa38ca26c42"
     },
     {
+      "path": "tests/research/test_adverse_exit_and_reversal_preparation_backtest_parity_narrow_rewire_v0.py",
+      "before_sha256": "ade52b53d828d74e522d2270138854113f84928cefed715549ba2d6e62779a32",
+      "sha256": "4307fcf11e3f78d91baf0361d292d23b5f90e855a0e99b560167265084b5a2c2"
+    },
+    {
       "path": "tests/research/test_canonical_volatility_numeric_max_age_additional_evidence_session_authorization_v2.py",
       "before_sha256": "a601b2be458a48b7d7b911517aa68b103d95890ec6ad01ac2c8ede8ec8543d0b",
       "sha256": "b247441d34ec6bfbaebb0a9f681a8ec967818e005fa7c5f6afe6c6063adf4f16"
@@ -13230,6 +13315,11 @@
       "path": "tests/research/test_offline_signal_orthogonality_diagnostics_correlation_replay.py",
       "before_sha256": null,
       "sha256": "c441e2ecd1761802b20d5cb4a07a46899dd827eed8ef9037c236f913ca6ff2e0"
+    },
+    {
+      "path": "tests/research/test_scope_adverse_exit_reversal_backtest_runtime_decision_parity_pass_assertion_surface_only_v0.py",
+      "before_sha256": "a12ae61b9a6ec27d5a444184a22bbbe35d7c5cc90c218af93589831320bcbccc",
+      "sha256": "b14c7a3d1dec48fdf070246f59701a7fc7c1c0e52c44ef279d7a9b1a8a187842"
     },
     {
       "path": "tests/scripts/test_generate_demo_patches_for_promotion.py",
@@ -13327,6 +13417,26 @@
       "sha256": "55386d14d02eb79ba935d0d5237584ec68568d0605cc3c101bf3d4484fe44482"
     },
     {
+      "path": "tests/test_backtest_ai_observability_feedback_boundary_wiring_v0.py",
+      "before_sha256": "3ad324bee565c05df78fd874ce004c07490eb91fd48209dd512b157f947a7cce",
+      "sha256": "56dddfc11ba7740ded950191a21f31b1296bb45062fc650ad6ec60a9055b19da"
+    },
+    {
+      "path": "tests/test_backtest_canonical_order_intent_wiring_v0.py",
+      "before_sha256": "a48135c11f1d7652695eafe3bd60f5b1387529c4aeaea6920021793039b3878e",
+      "sha256": "e67fb044f3f81313ef93792153cb0adf48b96eadb9f45814585f9940e9633d04"
+    },
+    {
+      "path": "tests/test_backtest_promotion_gate_boundary_wiring_v0.py",
+      "before_sha256": "49e1129c9bce42b80a1e9678a9e8048e4eb7189374a5df8c04a90160f26db65e",
+      "sha256": "f26319a147032ec5f0fb313b79c7398f643b4e1d03021639d975fcdbebd16bc2"
+    },
+    {
+      "path": "tests/test_backtest_safety_kernel_wiring_v0.py",
+      "before_sha256": "9fe0fccfa15cd0baca30e75d0bbfb68531575558fcd15870cfef2c9d0efbc75c",
+      "sha256": "064ce30c0c12d847810cf29c839be21dfa00157a0c3f5f7d4d15affad2e4db9f"
+    },
+    {
       "path": "tests/test_cap22_append_only_15m_pit_persistence_v1.py",
       "before_sha256": "ccbde7d39aeebe50eacd5f937d7c9f744cc158e74333cd2003f1677eedd33034",
       "sha256": "cacd66fa7703bc496858a61291276478d13d670ed9840c665f3f41db3e1a9d69"
@@ -13345,6 +13455,11 @@
       "path": "tests/test_forward_signals_smoke.py",
       "before_sha256": "807d4230d68632c59b6c9c062e0b535ba94d49f8972d915795737491f38bf59c",
       "sha256": "0a15f272665b53924627656de31d9a6d4dae5e08598313e191f8a08e8ba60964"
+    },
+    {
+      "path": "tests/test_full_canonical_system_backtest_parity_gap_assessment_v0.py",
+      "before_sha256": "016704a853fb55de682c45662c1460ff65e3bc867b7de779e7325257e6552a56",
+      "sha256": "3bf1ca6f411569865cdca483f7d6c7c7844de6b5ed9c77720f7f0aa2e980c77f"
     },
     {
       "path": "tests/test_live_ops_cli.py",

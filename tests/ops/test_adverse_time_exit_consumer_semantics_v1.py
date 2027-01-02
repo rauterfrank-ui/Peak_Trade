@@ -17,6 +17,9 @@ from src.ops.exit_policy_producer_binding_v1.simulated_accounting_entry_source_v
     create_position_episode_from_simulated_accounting_v1,
     recover_position_episode_from_simulated_accounting_v1,
 )
+from src.ops.full_core_live_path_composition_root_v1 import (
+    current_productive_master_v2_runtime_cycle_v1 as runtime_cycle,
+)
 from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestate_confirmation_cursor_v1 import (
     persist_current_productive_sidestate_confirmation_cursor_v1,
 )
@@ -158,6 +161,40 @@ def _scenario(tmp_path, direction):
 
 
 @pytest.mark.parametrize("direction", [1, -1])
+@pytest.mark.parametrize("metadata", [True, False])
+def test_full_scope_keeps_due_time_exit_on_adverse_move(tmp_path, direction, metadata):
+    context, accounting, recover, invoke = _scenario(tmp_path, direction)
+    obligation = context.binding.pending_exit_identity
+    assert obligation and context.binding.pending_exit_class == "time_exit"
+    restored = recover()
+    second = invoke(restored, 64, 800.0 if direction == 1 else 1250.0, metadata)
+    bundle = restored.binding.last_bundle
+    assert bundle["time_exit"]["triggered"]
+    assert not bundle["scope_adverse_exit"]["triggered"]
+    assert (
+        bundle["scope_adverse_exit"]["reason_code"] == "full_dynamic_scope_no_separate_adverse_exit"
+    )
+    replay = second.s7_invocation.cycle_result.replay
+    decision = replay.intermediate.entry_exit_decision
+    assert decision.exit_class.value == "time_exit"
+    assert decision.reduce_only and not decision.position_flip_allowed
+    cycle = second.governed_cycle_result
+    assert cycle.master_v2_decision == "exit"
+    handoff = second.position_management_quantity_handoff
+    if metadata:
+        assert handoff.status == "CANONICAL_CLOSE_INTENT_BOUND"
+        assert handoff.requested_quantity == Decimal("0.4")
+        assert cycle.terminal_class == "POSITION_MANAGEMENT_PRE_EXTERNAL_EFFECT"
+    else:
+        assert cycle.first_genuine_blocker == "POSITION_QUANTITY_METADATA_REQUIRED"
+        assert handoff.requested_quantity is None
+        assert cycle.final_order_envelope is None
+    assert not handoff.submission_authorized
+    assert accounting.position.qty == Decimal("0.4")
+    assert recover().binding.pending_exit_identity == obligation
+
+
+@pytest.mark.parametrize("direction", [1, -1])
 @pytest.mark.parametrize("metadata", [True, False, "rejected"])
 def test_due_time_exit_is_not_fulfilled_by_adverse_reduce(
     tmp_path, monkeypatch, direction, metadata
@@ -167,6 +204,15 @@ def test_due_time_exit_is_not_fulfilled_by_adverse_reduce(
     obligation = context.binding.pending_exit_identity
     assert obligation and context.binding.pending_exit_class == "time_exit"
     restored = recover()
+    # Replay the historical two-signal contract at the producer boundary only.
+    # The unmodified full-scope path above must never generate this extra signal.
+    producer = runtime_cycle.evaluate_host_exit_policy_producers_v1
+
+    def legacy_producer(*args, separate_scope_adverse_exit, **kwargs):
+        assert separate_scope_adverse_exit is False
+        return producer(*args, separate_scope_adverse_exit=True, **kwargs)
+
+    monkeypatch.setattr(runtime_cycle, "evaluate_host_exit_policy_producers_v1", legacy_producer)
     if metadata == "rejected":
         original = consumer.bind_position_management_quantity_handoff_v1
 
@@ -179,6 +225,7 @@ def test_due_time_exit_is_not_fulfilled_by_adverse_reduce(
         monkeypatch.setattr(consumer, "bind_position_management_quantity_handoff_v1", reject)
     second = invoke(restored, 64, 800.0 if direction == 1 else 1250.0, metadata)
     replay = second.s7_invocation.cycle_result.replay
+    assert restored.binding.last_bundle["scope_adverse_exit"]["triggered"]
     assert replay.intermediate.entry_exit_decision.exit_class.value == "adverse_scope_exit"
     assert second.governed_cycle_result.master_v2_decision == "reduce"
     assert second.governed_cycle_result.terminal_class == "POSITION_MANAGEMENT_ACTION_PENDING"

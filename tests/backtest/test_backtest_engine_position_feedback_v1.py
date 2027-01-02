@@ -491,3 +491,195 @@ def test_configured_stop_admits_exact_limit_on_both_sides(price, signal):
             assert trade.stop_price == price * (1 - signal * 0.02)
             assert abs(trade.size) * price <= 2500
             assert abs(trade.size) * price == pytest.approx(2500)
+
+
+def _exercise_exit(
+    monkeypatch, side, *, safety=False, age=True, seconds=3600, stop=False, **changes
+):
+    # Seed only the opening fill. All subsequent evidence, gates, signals and
+    # trades pass through the original replay and position feedback path.
+    bars = _bars(3)
+    start = bars.index[0]
+    now = start + pd.Timedelta(seconds=seconds)
+    bars.index = pd.DatetimeIndex([start, now, now + pd.Timedelta(minutes=1)])
+    bars.iloc[2] = bars.iloc[1]
+    if stop:
+        bars.loc[now, "low" if side == 1 else "high"] = 97.0 if side == 1 else 103.0
+    original = wiring.map_decision_evidence_to_position_signal_v1
+
+    def seed_entry(evidence):
+        return side if evidence.trading_epoch == 0 else original(evidence)
+
+    monkeypatch.setattr(wiring, "map_decision_evidence_to_position_signal_v1", seed_entry)
+    observed = []
+
+    def capture(**kwargs):
+        observed.append(kwargs["intermediate"])
+
+    observation = wiring.MV2BacktestExitObservationV1(
+        instrument_id=wiring.MV2_REQUIRED_INSTRUMENT_ID,
+        position_side=wiring.ExistingPositionSide.LONG
+        if side == 1
+        else wiring.ExistingPositionSide.SHORT,
+        entry_time=start,
+        killstate_active=safety,
+        position_age_exit_enabled=age,
+    )
+    result = _run_mv2_replay(
+        bars=bars,
+        offline_exit_observations={now: replace(observation, **changes)},
+        observational_bar_hook=capture,
+    )
+    return result, observed, now
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize(
+    ("safety", "seconds", "reason"),
+    [(False, 3600, "time_exit"), (True, 60, "safety_exit"), (True, 3600, "safety_exit")],
+)
+def test_replay_exit_closes_once_and_next_bar_observes_flat(
+    monkeypatch, side, safety, seconds, reason
+):
+    result, observed, now = _exercise_exit(monkeypatch, side, safety=safety, seconds=seconds)
+    decision = observed[1].entry_exit_decision
+    assert decision.exit_class.value == reason and decision.decision_outcome.value == "exit"
+    assert decision.reduce_only and not decision.position_flip_allowed
+    assert not decision.execution_eligible
+    assert result.bar_outcomes[1].replay_pass
+    assert result.bar_outcomes[1].position_signal == -side
+    assert list(result.mv2_replay_signals) == [side, -side, 0]
+    assert observed[2].entry_exit_decision.position_state.value == "flat_reconciled"
+    trades = result.backtest_result.trades
+    assert len(trades) == 1
+    trade = trades.iloc[0]
+    assert trade.exit_time == now and trade.exit_reason == reason
+    assert trade.exit_price == 101.0 and trade["size"] * side > 0
+    assert trade.fee_total > 0
+    assert result.backtest_result.equity_curve.iloc[-1] == pytest.approx(10000 + trade.pnl)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("safety", [True, False])
+def test_stop_precedes_replay_close_without_same_bar_reentry(monkeypatch, side, safety):
+    result, observed, now = _exercise_exit(monkeypatch, side, safety=safety, stop=True)
+    assert observed[1].entry_exit_decision.decision_outcome.value == "exit"
+    assert observed[2].entry_exit_decision.position_state.value == "flat_reconciled"
+    assert result.bar_outcomes[1].position_signal == 0
+    trades = result.backtest_result.trades
+    assert len(trades) == 1
+    assert trades.iloc[0].exit_reason == "stop_loss" and trades.iloc[0].exit_time == now
+    assert trades.iloc[0].exit_price == pytest.approx(100.0 - 2 * side)
+
+
+@pytest.mark.parametrize(("seconds", "age"), [(3599, True), (3601, False)])
+def test_no_early_or_disabled_time_exit(monkeypatch, seconds, age):
+    result, observed, _ = _exercise_exit(monkeypatch, 1, seconds=seconds, age=age)
+    assert result.bar_outcomes[1].position_signal == 0
+    assert observed[2].entry_exit_decision.position_state.value == "open_full"
+    assert result.backtest_result.trades.iloc[0].exit_reason == "end_of_data"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"instrument_id": "different"},
+        {"position_side": wiring.ExistingPositionSide.SHORT},
+        {"entry_time": pd.Timestamp("2026-05-01", tz="UTC")},
+        {"killstate_active": "false"},
+    ],
+)
+def test_wrong_exit_observation_rejected(monkeypatch, changes):
+    with pytest.raises(ValueError, match="backtest_exit_observation_position_mismatch"):
+        _exercise_exit(monkeypatch, 1, **changes)
+
+
+def test_replay_close_respects_gate_veto(monkeypatch):
+    # A configured boundary rejecting the second signal must still be effective.
+    seen = []
+
+    def veto(signal, **kwargs):
+        seen.append(signal)
+        return signal if len(seen) == 1 else 0
+
+    monkeypatch.setattr(
+        wiring, "_resolve_reconciliation_backtest_state_file_record_v1", lambda _: object()
+    )
+    monkeypatch.setattr(
+        wiring,
+        "bind_reconciliation_boundary_backtest_state_file_evidence_v0",
+        lambda *a, **k: object(),
+    )
+    monkeypatch.setattr(wiring, "apply_backtest_reconciliation_exposure_gate_v0", veto)
+    result, observed, _ = _exercise_exit(monkeypatch, 1)
+    assert seen[:2] == [1, -1]
+    assert observed[1].entry_exit_decision.exit_class.value == "time_exit"
+    assert result.bar_outcomes[1].position_signal == 0
+    assert observed[2].entry_exit_decision.position_state.value == "open_full"
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_close_only_never_opens_when_already_flat(side):
+    from src.backtest.cost_config_v0 import resolve_effective_backtest_cost_config
+
+    engine = BacktestEngine(use_execution_pipeline=False)
+    engine.config = _cfg()
+    state = init_legacy_realistic_bar_loop_state_v1(engine, strategy_params={"stop_pct": 0.02})
+    state = step_legacy_realistic_bar_v1(
+        engine,
+        state,
+        bar=_bars(1).iloc[0],
+        signal=side,
+        symbol="research-instrument",
+        effective_cost=resolve_effective_backtest_cost_config(engine.config),
+        honor_mapped_short_entry=True,
+        close_only=wiring.ExitClass.SAFETY_EXIT,
+    )
+    assert state.current_trade is None and not state.trades
+    assert state.last_bar_exit_reason is None
+
+
+def test_reduction_is_not_a_full_close(monkeypatch):
+    original = wiring.run_integrated_offline_trading_logic_replay_v1
+
+    def add_adverse_input(inp):
+        if inp.trading_epoch == 1:
+            inp = replace(
+                inp,
+                scope_adverse_exit_signal=wiring.PolicySignalV0(
+                    triggered=True, reason_code="adverse_scope_exit_matched"
+                ),
+            )
+        return original(inp)
+
+    monkeypatch.setattr(wiring, "run_integrated_offline_trading_logic_replay_v1", add_adverse_input)
+    result, observed, _ = _exercise_exit(monkeypatch, 1)
+    assert observed[1].entry_exit_decision.decision_outcome.value == "reduce"
+    assert result.bar_outcomes[1].position_signal == 0
+    assert observed[2].entry_exit_decision.position_state.value == "open_full"
+    assert result.backtest_result.trades.iloc[0].exit_reason == "end_of_data"
+
+
+def test_replay_rejects_stale_unreconciled_or_failed_close(monkeypatch):
+    original = wiring.run_integrated_offline_trading_logic_replay_v1
+
+    def verify(inp):
+        result = original(inp)
+        if inp.trading_epoch == 1:
+            assert wiring._position_close_signal(inp, result) == (-1, wiring.ExitClass.TIME_EXIT)
+            for stale in (
+                replace(inp, trading_epoch=inp.trading_epoch + 1),
+                replace(inp, instrument_id="different"),
+                replace(inp, venue_flat=True),
+                replace(inp, reconciliation_state=wiring.ReconciliationState.UNKNOWN),
+                replace(inp, existing_position_side=wiring.ExistingPositionSide.NONE),
+            ):
+                assert wiring._position_close_signal(stale, result) == (0, None)
+            assert wiring._position_close_signal(inp, replace(result, replay_pass=False)) == (
+                0,
+                None,
+            )
+        return result
+
+    monkeypatch.setattr(wiring, "run_integrated_offline_trading_logic_replay_v1", verify)
+    _exercise_exit(monkeypatch, 1)

@@ -105,9 +105,14 @@ def capture(*, scope, day, roots, expected, readers, veto):
 
 def observations(samples, approved, scope, cutoff, grant):
     """Reconstruct each sample from original registered receipts, never from supplied peaks."""
-    days = {r["open_ns"] for r in approved["days"]}
+    return sample_rows(samples, approved["days"], scope, cutoff, grant["known_ns"])
+
+
+def sample_rows(samples, calendar_days, scope, cutoff, opened_ns):
+    """Read measurements after either a real grant or an isolated meter opening."""
+    days = {r["open_ns"] for r in calendar_days}
     covered = set()
-    previous = grant["known_ns"]
+    previous = opened_ns
     result = []
     for packet in samples:
         check(type(packet) is dict and "sha256" in packet, "METER_RECEIPT")

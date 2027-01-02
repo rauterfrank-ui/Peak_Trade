@@ -274,7 +274,7 @@ def compile_day(template, snapshot, *, trusted, snapshot_pin):
     raw = deepcopy(s.read(template, trusted))
     plan, policy = raw["plan"], raw["policy"]
     key = str(plan["series"]["first_open_ns"])
-    spec, terms = plan["study"], plan["windows"][key]
+    spec = plan["study"]
     _preflight(raw)
     material = s.read(snapshot, snapshot_pin)
     options = spec["qualification"]["days"][key]
@@ -284,9 +284,18 @@ def compile_day(template, snapshot, *, trusted, snapshot_pin):
         and set(material["pages"]) == set(options),
         "FUNDING_UNIVERSE",
     )
+    return _compile_pages(raw, material["pages"])
+
+
+def _compile_pages(raw, pages):
+    """Compile a private, prevalidated template using its original wire pages."""
+    plan, policy = raw["plan"], raw["policy"]
+    key = str(plan["series"]["first_open_ns"])
+    spec, terms = plan["study"], plan["windows"][key]
+    options = spec["qualification"]["days"][key]
     for native, rule in options.items():
         check(rule["calendar"] is None, "FUNDING_REBOOK")
-        pair = material["pages"][native]
+        pair = pages[native]
         rule["calendar"] = dict(
             events=_events(native, pair, policy, spec["preparation"].get("freshness")), pair=pair
         )
