@@ -13427,19 +13427,9 @@
       "sha256": "e67fb044f3f81313ef93792153cb0adf48b96eadb9f45814585f9940e9633d04"
     },
     {
-      "path": "tests/test_backtest_killswitch_boundary_wiring_v0.py",
-      "before_sha256": "bf4df7a6ccb15770811ce0fd29175d9f63ac32d8756bcf070d6c6716df9174e1",
-      "sha256": "97874ec7f44547d1e0e33302e9a9b745cee7441aa7aa02f08d5841a506cdc8d8"
-    },
-    {
       "path": "tests/test_backtest_promotion_gate_boundary_wiring_v0.py",
       "before_sha256": "49e1129c9bce42b80a1e9678a9e8048e4eb7189374a5df8c04a90160f26db65e",
       "sha256": "f26319a147032ec5f0fb313b79c7398f643b4e1d03021639d975fcdbebd16bc2"
-    },
-    {
-      "path": "tests/test_backtest_reconciliation_unknown_outcome_wiring_v0.py",
-      "before_sha256": "3ef7b8528aca087eabd919834b5b4f6d48da6caac76bfc331f334e4ffcf4a86a",
-      "sha256": "87be00c5e1a06773ed5ae361d931205aeb58ee22b074f26329d8646366ec1c2d"
     },
     {
       "path": "tests/test_backtest_safety_kernel_wiring_v0.py",
@@ -13562,11 +13552,6 @@
       "sha256": "ca4b2a8b9a198dc570557f369887bae8c67316f4f1c33af91a53238bedce6213"
     },
     {
-      "path": "tests/trading/master_v2/test_killswitch_boundary_backtest_state_file_binding_contract_v0.py",
-      "before_sha256": "04d7b8e3e68afb487e386c0dfe28dad7ba36671c20f664afa69f3dfc74cd4b8a",
-      "sha256": "a99e5eebd736d05aad0071f5e323468b81e59c442fd4e092b58947e62815f094"
-    },
-    {
       "path": "tests/trading/master_v2/test_naked_mv2_dp_explicit_layered_core_s5_orchestrator_v1.py",
       "before_sha256": "b5189a65d963cc8407fe5db130aa8bc062f25c5d29c03ed65507b5da7f63f3a1",
       "sha256": "fd054be1d381848d5937cd64c6ba940d4ac109b00bbe019ed67f5478935002a9"
@@ -13575,16 +13560,6 @@
       "path": "tests/trading/master_v2/test_offline_master_v2_double_play_scenario_replay_binding_contract_v0.py",
       "before_sha256": "d30337c22111de110d4a29050a5b7a9d1154e24f6d92f88fd71687ff05708637",
       "sha256": "536cf2972b2633dec3871edbd3f251974f2409910b53969f136d3e7417c085ce"
-    },
-    {
-      "path": "tests/trading/master_v2/test_promotion_gate_boundary_backtest_state_file_binding_contract_v0.py",
-      "before_sha256": "762f35c6f71fb4fe9cd7a491299b37ef065f10078049ba29fc42ce99fead6c68",
-      "sha256": "f0bd90be27a06c8a182711b2dac7b92c84e8342260ef64465fa8dad6898ba01a"
-    },
-    {
-      "path": "tests/trading/master_v2/test_reconciliation_boundary_backtest_state_file_binding_contract_v0.py",
-      "before_sha256": "80e34036107f7b3c74ca1c15ea0904605d303afc58f9edf2190ad6b3e101d29d",
-      "sha256": "3a8e67d7b73acac08771b0b8f22fb03ef94fcf7d284ba17c6e12f30d6df81712"
     },
     {
       "path": "tests/trading/master_v2/test_scope_event_generator_scenario_replay_binding_parity_rewire_contract_v0.py",
