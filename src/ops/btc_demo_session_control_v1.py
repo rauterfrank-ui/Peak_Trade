@@ -193,9 +193,12 @@ def _resume_scheduled_clock_v1(owner, original, interruption, now_utc, expiry_ms
 
 
 def validate_session_control_v1(owner, record):
+    from src.ops.btc_demo_session_pending_v1 import ENDED_PENDING, validate_pending_end_v1
+
     if record is None:
         return None
     if type(record) is not dict or record.get("phase") not in {
+        ENDED_PENDING,
         "RUNNING",
         "CLOSING",
         "CLOSED",
@@ -204,6 +207,8 @@ def validate_session_control_v1(owner, record):
     }:
         raise ValueError("BTC_DEMO_SESSION_CONTROL_INVALID")
     keys = {"registration", "registration_digest", "phase"}
+    if record["phase"] == ENDED_PENDING:
+        keys.add("pending_end_receipt")
     if record["phase"] in {"CLOSING", "CLOSED"}:
         keys.add("close_plan")
     if record["phase"] == "COMPLETED_NO_ENTRY":
@@ -259,6 +264,8 @@ def validate_session_control_v1(owner, record):
         from src.ops.btc_demo_manual_close_v1 import validate_manual_close
 
         validate_manual_close(owner, record)
+    if record["phase"] == ENDED_PENDING:
+        validate_pending_end_v1(owner, registration, record["pending_end_receipt"])
     return registration
 
 

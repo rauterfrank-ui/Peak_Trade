@@ -24,14 +24,20 @@ from src.ops.btc_demo_unsent_entry_recovery_v1 import cancel_unsent_entry_v1
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
 
-def close_expired_unsent_v1(config, operator_start, *, clock=time.time):
+def close_expired_unsent_v1(config, operator_start, *, clock=time.time, end_pending=False):
     validate_btc_demo_host_config_v1(config)
     root = Path(config["testnet_root"])
     require_nonlive_write_paths_v1(root)
     journal = root / "testnet-state/budget-owner/owner/reservations.sqlite3"
     if not journal.is_file() or journal.resolve() != journal:
         raise ValueError("BTC_DEMO_ORIGINAL_JOURNAL_REQUIRED")
-    bound = demo.fixed_demo_pin_v1(config["fixed_pin"])
+    if type(end_pending) is not bool:
+        raise ValueError("BTC_DEMO_EXPLICIT_MODE_REQUIRED")
+    bound = (
+        demo.configured_demo_bound_v1(config)
+        if end_pending
+        else demo.fixed_demo_pin_v1(config["fixed_pin"])
+    )
     policy_path = Path(config["entry_budget_policy_path"])
     if (
         not policy_path.is_absolute()
@@ -43,10 +49,18 @@ def close_expired_unsent_v1(config, operator_start, *, clock=time.time):
         allowed_slot_ids=("LANE_3",),
         aggregate_reserved_notional_limit=Decimal(25),
     )
+    if end_pending and policy.require_xperp_liquidation_projection:
+        raise ValueError(
+            "BTC_DEMO_ADDITIONAL_LIQUIDATION_POLICY_REQUIRES_ITS_ORIGINAL_CUSTODY_BINDING"
+        )
     demo.require_btc_testnet_slot_scope_v1(policy, {"LANE_3": bound})
     with ExitStack() as stack:
         stack.enter_context(exclusive_v1(root / "bounded-host.lock"))
         progress_path = root / "bounded-host-progress.json"
+        if end_pending and (
+            not progress_path.is_file() or progress_path.resolve() != progress_path
+        ):
+            raise ValueError("BTC_DEMO_ORIGINAL_PROGRESS_REQUIRED")
         progress = json.loads(progress_path.read_bytes())
         owner = demo.BtcDemoBudgetOwnerV3(
             durable_root=journal.parent,
@@ -63,6 +77,15 @@ def close_expired_unsent_v1(config, operator_start, *, clock=time.time):
         operator_start.validate_v1(
             config=config, now_unix=clock(), existing_registration=registration
         )
+        if end_pending is True:
+            from src.ops.btc_demo_session_pending_v1 import end_pending_session_v1
+
+            return end_pending_session_v1(
+                owner,
+                registration,
+                progress,
+                now_utc=datetime.fromtimestamp(clock(), timezone.utc).isoformat(),
+            )
         if (
             progress["status"] not in {"CLOSE_UNCONFIRMED_HOLD_RETAINED", "CONFIRMED_NO_ENTRY"}
             or progress["session_id"] != registration.session_id

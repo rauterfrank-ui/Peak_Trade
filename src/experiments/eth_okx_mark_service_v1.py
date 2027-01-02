@@ -98,6 +98,25 @@ def stamp(text):
     return value.timestamp()
 
 
+def bind_observed_index_rows_v1(rows, index_records):
+    """Pure offline join of evidence from the same observation period.
+    Preserve both clocks. Never query, interpolate or backdate an index.
+    """
+    ordered = list(index_records)
+    times = [stamp(r["received"]) for r in ordered]
+    require(all(a < b for a, b in zip(times, times[1:])), "ambiguous index ordering")
+    result = []
+    pos = -1
+    for row in rows:
+        t = stamp(row["utc"])
+        require("index" not in row, "competing frame index")
+        while pos + 1 < len(ordered) and times[pos + 1] <= t:
+            pos += 1
+        require(pos >= 0, "no index known at mark")
+        result.append(dict(row, index=dict(ordered[pos])))
+    return result
+
+
 def verified_packet(root, plan, attempt):
     anchor = read_v1(root / "anchors" / (attempt + ".json"))
     capture = read_v1(root / "attempts" / attempt / "capture.json")
@@ -146,6 +165,15 @@ def verified_packet(root, plan, attempt):
     events = []
     previous = None
     require(len(capture["rows"]) == plan["count"], "incomplete sample")
+    with_index = any("index" in r for r in capture["rows"])
+    previous_index = None
+    if with_index:
+        from src.ops.full_core_live_path_composition_root_v1.current_productive_canonical_price_provenance_v1 import (
+            build_cmc_mark_provenance_from_okx_mark_price_payload_v1 as provenance,
+        )
+
+        initial = payloads["index"]["data"][0]
+        previous_index = (int(initial["ts"]), stamp(context["index"]["received"]), initial["idxPx"])
     for row in capture["rows"]:
         msg = json.loads(row["raw"])
         require(
@@ -156,6 +184,7 @@ def verified_packet(root, plan, attempt):
         require(
             data["instId"] == INSTRUMENT
             and data["instType"] == "SWAP"
+            and not isinstance(data["markPx"], bool)
             and 0 < float(data["markPx"]) < math.inf,
             "frame instrument or price",
         )
@@ -176,17 +205,66 @@ def verified_packet(root, plan, attempt):
                 "mark clock gap",
             )
         previous = clocks
+        index_rec, index_payload = context["index"], payloads["index"]
+        if with_index:
+            index_rec = row.get("index")
+            require(
+                isinstance(index_rec, dict)
+                and index_rec.get("url") == URLS["index"]
+                and stamp(context["index"]["received"]) <= stamp(index_rec["received"]) <= received,
+                "frame index source or acquisition",
+            )
+            index_payload = json.loads(index_rec["raw"])
+            require(
+                index_payload.get("code") == "0"
+                and len(index_payload["data"]) == 1
+                and index_payload["data"][0]["instId"] == "ETH-USDT"
+                and "idxPx" not in data,
+                "frame index instrument or competing source",
+            )
+            tick = index_payload["data"][0]
+            exchange = tick.get("ts")
+            require(
+                isinstance(exchange, str)
+                and exchange.isascii()
+                and exchange.isdecimal()
+                and 0 < int(exchange) <= round(stamp(index_rec["received"]) * 1000)
+                and not isinstance(tick.get("idxPx"), bool)
+                and 0 < float(tick["idxPx"]) < math.inf,
+                "frame index clock or price",
+            )
+            current = (int(exchange), stamp(index_rec["received"]), tick["idxPx"])
+            if previous_index is not None:
+                require(
+                    current[0] >= previous_index[0]
+                    and current[1] >= previous_index[1]
+                    and (current[0] != previous_index[0] or current[2] == previous_index[2]),
+                    "frame index regression or revision",
+                )
+            require(
+                current[1] != previous_index[1] or current == previous_index,
+                "ambiguous acquisition identity",
+            )
+            original = provenance(
+                mark_price_payload=dict(code="0", data=msg["data"]),
+                venue_native_id=INSTRUMENT,
+                index_from_index_tickers=index_payload,
+                mark_acquired_at_utc=row["utc"],
+                index_acquired_at_utc=index_rec["received"],
+            )
+            original.require_current_mark_clock_v1(observed_unix=received)
+            previous_index = current
         ticker = payloads["ticker"]["data"][0]
         events.append(
             dict(
                 cycle_id=digest_v1([anchor, len(events), row]),
                 mark_acquired_at_utc=row["utc"],
-                index_acquired_at_utc=context["index"]["received"],
+                index_acquired_at_utc=index_rec["received"],
                 observed_unix=received,
                 mark_price_payload=dict(code="0", data=msg["data"]),
                 candles_payload=payloads["candles"],
                 mark_candles_payload=payloads["marks"],
-                index_tickers_payload=payloads["index"],
+                index_tickers_payload=index_payload,
                 bid_px=float(ticker["bidPx"]),
                 ask_px=float(ticker["askPx"]),
                 volume=float(ticker["vol24h"]),
