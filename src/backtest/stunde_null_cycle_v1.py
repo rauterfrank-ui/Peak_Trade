@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from decimal import Decimal as D
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -241,17 +242,30 @@ def _continuation(root, bound, admission, producer, e, episode, prior, safety, f
     ), i
 
 
-def _fill(decision, e, position, order, unit, cost):
+def _fill(decision, e, position, order, unit, cost, *, lane=None):
     opening = position is None
     side = paper.FuturesSide(order.side.lower())
     buying = (side == paper.FuturesSide.LONG) == opening
     price = D(e["mark_price_payload"]["data"][0]["markPx"])
     qty = order.quantity if opening else position.qty
-    slip = D(cost["entry_bps" if opening else "exit_bps"]) / 10000
-    half = D(cost["half_spread_bps"]) / 10000
-    mark_value = paper.notional_value(mark_price=price, qty=qty, contract_size=unit)
-    executed = price * (1 + (half + slip) * (1 if buying else -1))
-    value = paper.notional_value(mark_price=executed, qty=qty, contract_size=unit)
+    if lane is not None:
+        _require(
+            int(e["book"]["ts"]) / 1000 > entry.stamp(decision["decision_time"]),
+            "book not after decision",
+        )
+        qty = lane.qty if opening else position.qty
+        executed, value, fx = lane.execution(e, buying, opening, qty)
+        # The entire signed difference to mark is already in the depth price.
+        displacement = (value - price * qty * unit) * (1 if buying else -1)
+        extra = dict(fx=str(fx), turnover=str(value))
+        spread = D(0)
+    else:
+        slip = D(cost["entry_bps" if opening else "exit_bps"]) / 10000
+        half = D(cost["half_spread_bps"]) / 10000
+        mark_value = paper.notional_value(mark_price=price, qty=qty, contract_size=unit)
+        executed = price * (1 + (half + slip) * (1 if buying else -1))
+        value = paper.notional_value(mark_price=executed, qty=qty, contract_size=unit)
+        spread, displacement, extra = half * mark_value, slip * mark_value, {}
     fee = paper.apply_fee_on_notional(notional=value, fee_bps=D(cost["fee_bps"]))
     if opening:
         position = paper.FuturesPosition(
@@ -277,8 +291,9 @@ def _fill(decision, e, position, order, unit, cost):
         quantity=str(qty),
         price=str(executed),
         fee=str(fee),
-        spread=str(half * mark_value),
-        slippage=str(slip * mark_value),
+        spread=str(spread),
+        slippage=str(displacement),
+        **extra,
         remaining=str(position.qty),
         source=digest_v1(e),
     )
@@ -302,6 +317,24 @@ def _summary(position, fills, unit, settlement, payment):
     )
     spread = sum(D(f["spread"]) for f in fills)
     slippage = sum(D(f["slippage"]) for f in fills)
+    if "turnover" in first:
+        # Use the sum of book levels for cash, including recurring VWAPs.
+        executed = (D(last["turnover"]) - D(first["turnover"])) * (
+            1 if first["side"] == "BUY" else -1
+        )
+        _require(gross - slippage == executed, "book turnover mismatch")
+        average_pnl = paper.realize_pnl_on_close(
+            side=position.side,
+            entry_price=D(first["price"]),
+            close_price=D(last["price"]),
+            close_qty=D(first["quantity"]),
+            contract_size=unit,
+        )
+        _require(
+            position.realized_pnl == -D(first["fee"]) + (average_pnl - D(last["fee"])),
+            "position accounting mismatch",
+        )
+        position = replace(position, realized_pnl=executed - position.fees_paid)
     _require(
         gross - spread - slippage - position.fees_paid == position.realized_pnl,
         "accounting mismatch",
@@ -326,11 +359,16 @@ def _summary(position, fills, unit, settlement, payment):
     )
 
 
-def _walk(root, packet, bound, admission, frames, settlement, safety_at, *, series=False):
+def _walk(
+    root, packet, bound, admission, frames, settlement, safety_at, *, series=False, lane=None
+):
     completed = []
     unit_spec = default_offline_replay_instrument_v0(bound.instrument_id)
-    unit = unit_spec.contract_multiplier
-    costs = _costs()
+    _require(
+        lane is None or (series and lane.c.instrument_id == bound.instrument_id), "lane identity"
+    )
+    unit = unit_spec.contract_multiplier if lane is None else lane.c.contract_size
+    costs = _costs() if lane is None else lane.costs
     fills = []
     steps = []
     position = None
@@ -391,7 +429,7 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at, *, seri
             if instant / 1000 <= entry.stamp(pending["decision_time"]):
                 row["wait"] = "EVENT_NOT_AFTER_DECISION"
                 continue
-            position, fill = _fill(pending, e, position, order, unit, costs)
+            position, fill = _fill(pending, e, position, order, unit, costs, lane=lane)
             file = root / f"fill-{len(fills)}.json"
             publish_v1(file, fill)
             _require(read_v1(file) == fill, "fill readback")
@@ -400,6 +438,8 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at, *, seri
             pending = None
             if not position.qty:
                 net = _summary(position, fills[-2:], unit, settlement, payment)
+                if lane is not None:
+                    lane.settle(net, fills[-2:])
                 status = "CLOSED"
                 row["position"] = "0"
                 continue
@@ -479,6 +519,11 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at, *, seri
                 and order.position_effect == "OPEN_OR_INCREASE",
                 "entry size or side",
             )
+            if lane is not None:
+                # The generic replay quantity is diagnostic only in a native lane.
+                if "simulated_quantity" in step:
+                    step["upstream_reference_contracts"] = step.pop("simulated_quantity")
+                step["native_sizing"] = lane.size(e, order, i)
             status = "ENTRY_PENDING"
             pending = step
         elif step["outcome"] not in ("observe", "no_action"):
@@ -531,6 +576,16 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at, *, seri
     )
     if series:
         body.update(schema="stunde_null_offline_series.v1", completed=completed)
+    if lane is not None:
+        body.update(
+            schema="stunde_null_ranked.v1",
+            simulation="NEXT_EVENT_DEPTH_VWAP",
+            contract_basis="ARCHIVED_NATIVE",
+            currency=lane.c.quote,
+            selection=lane.pick,
+            initial_usdc=str(lane.cap),
+            settled_usdc=str(lane.cash),
+        )
     return dict(body=body, sha256=digest_v1(body))
 
 
