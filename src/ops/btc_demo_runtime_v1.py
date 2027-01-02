@@ -431,7 +431,7 @@ class BtcDemoRuntimeV1:
                 dict(
                     instId=self.bound.venue_native_id,
                     bar="1m",
-                    limit="105" if retain_card_sources else "100",
+                    limit="105" if retain_card_sources else "101",
                 ),
             ),
             g17=(
@@ -573,11 +573,41 @@ class BtcDemoRuntimeV1:
                     raise ValueError("BTC_DEMO_G17_UNAVAILABLE:ESTIMATE_MISSING")
             self.first.g17 = producer
             self._g17_final_window = final_window
+        # Keep the original payload for evidence. Derive only the observation.
+        candles = rows["candles"].payload
+        if not retain_card_sources:
+            data = candles["data"]
+            if (
+                not isinstance(data, list)
+                or len(data) > 101
+                or any(
+                    not isinstance(row, list)
+                    or len(row) < 9
+                    or not isinstance(row[0], str)
+                    or not row[0].isascii()
+                    or not row[0].isdecimal()
+                    for row in data
+                )
+            ):
+                raise ValueError("SLOT3_CANDLE_WINDOW_SHAPE")
+            closed = data[1:] if data and data[0][8] == "0" else data
+            times = [int(row[0]) for row in closed]
+            if (
+                len(closed) < 100
+                or any(row[8] != "1" for row in closed)
+                or times[0] != int(rows["mark"].payload["data"][0]["ts"]) // 60000 * 60000 - 60000
+                or times[0] % 60000
+                or times[0] + 60000 > now * 1000
+                or any(a - b != 60000 for a, b in zip(times, times[1:]))
+                or (closed is not data and int(data[0][0]) != times[0] + 60000)
+            ):
+                raise ValueError("SLOT3_CANDLE_WINDOW_INCOMPLETE")
+            candles = dict(candles, data=closed[:100])
         obs = BtcDemoMarketObservationV1(
             "USD",
             acquisition,
             now,
-            rows["candles"].payload,
+            candles,
             rows["mark"].payload,
             rows["mark"].acquired_at_utc,
             bid,
@@ -1378,6 +1408,10 @@ class BtcDemoRuntimeV1:
 
     @after_step_v1
     def finish_v1(self):
+        from src.ops.btc_demo_session_pending_v1 import ENDED_PENDING, pending_session_result_v1
+
+        if (self.owner._bounded_demo_session_control or {}).get("phase") == ENDED_PENDING:
+            return pending_session_result_v1(self.owner)
         self._stop_advance_reads_v1()
         from src.ops.btc_demo_session_close_v1 import prepare_btc_demo_session_close_v1
         from src.ops.btc_demo_session_close_submit_v1 import execute_btc_demo_session_close_v1

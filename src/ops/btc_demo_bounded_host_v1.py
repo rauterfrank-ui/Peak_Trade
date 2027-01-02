@@ -298,6 +298,13 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
                 operator_start.digest_v1(),
             ):
                 raise ValueError("BTC_DEMO_BOUNDED_HOST_START_CHANGED")
+        from src.ops.btc_demo_session_pending_v1 import ENDED_PENDING, pending_session_result_v1
+
+        control = runtime.owner._bounded_demo_session_control
+        if control["phase"] == ENDED_PENDING:
+            if not receipt.is_file() or retained != control["pending_end_receipt"]["host_progress"]:
+                raise ValueError("BTC_DEMO_PENDING_END_RECEIPT_CHANGED")
+            return pending_session_result_v1(runtime.owner)
         if (
             config["schema"] == SLOT3_EVENT_CONFIG
             and re.fullmatch(r"slot3-demo-scheduled-[1-9][0-9]*", registration.session_id)

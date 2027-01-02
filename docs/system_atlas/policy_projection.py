@@ -2234,6 +2234,46 @@ SLOT3_DEMO_WS_PAUSE_DELTAS = {
 }
 
 
+SLOT3_PENDING_END_DELTAS = {
+    "scripts/ops/close_btc_demo_expired_unsent_v1.py": (
+        "7fe3af61346d5a863346aa158c2dc5983b1d2a8bb510ef93e646d18454adab81",
+        "9929e8008d946449f90b3bfa4d9e8d6cb6ab226e286b02d89ce3d3a8f950edb8",
+    ),
+    "scripts/ops/reconcile_slot3_manual_close_v1.py": (
+        "16efb386c4f4a58f79dcd5b7e93671e0fd4028b50b38603ff233b9587ffa2a42",
+        "461e9566d16ca1cb140d81dcb01a3f8ebd0b33adf3342bd99ddee09674725a80",
+    ),
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "692eec3910b8e983c6c7301e9925fda2c6a2e066f731ec9977935226a9a5b04c",
+        "8d4a71d0808416d3cc2d45528cb6d74fdf4d4bc347a33c9ed8a2ed885d30062c",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "6e477056fd80379259c198b8fd2bd3cc52a35a814e6320cfacb1036bdada6d69",
+        "b8e900e930fc5aa4632c45fc2ac4aba3547f4bf55cfac213a90acf8c585e9110",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "f034572b67d0126cd92472bb86e280d7b9cf1bde4733e581c906724908eaceaa",
+        "2730ce3f9ae1cfd624da8e8a24af5f0436cea58716e6e89c582e4f9d456a2823",
+    ),
+    "src/ops/btc_demo_session_pending_v1.py": (
+        None,
+        "039903c955dc23f1b3c4bc10f17891d145620e11220e5df474cb9f8625cecdf3",
+    ),
+    "tests/ops/test_fenster_s4.py": (
+        None,
+        "032960fb1957101911260ac5951f94494d19cba2b1e002cff4e0a9f77e7f93fb",
+    ),
+    "tests/ops/test_pending_ende_s4.py": (
+        None,
+        "237ea4651d9385129710b9c965ba34b9cb745263dbd0e4f7fef312757634a7ea",
+    ),
+    "tests/ops/test_rang_ende_s4.py": (
+        None,
+        "f66f6bbae05b01bfc9afae8f4d5c226035ac84845319993ca27d12f67e60c837",
+    ),
+}
+
+
 def _has_index_price_observation_delta(root: Path) -> bool:
     return any(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
@@ -2516,6 +2556,15 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT3_DEMO_WS_PAUSE_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_WS_PAUSE_DELTAS)
+    # Offline source binding only. A partial rollout must not select individual hashes.
+    if any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_PENDING_END_DELTAS.items()
+    ):
+        if full_inventory:
+            for path, (before, _) in SLOT3_PENDING_END_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT3_PENDING_END_DELTAS)
     return parent
 
 

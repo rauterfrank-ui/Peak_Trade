@@ -55,6 +55,9 @@ def reconcile(config, start, close_order_id):
         reg = demo.validate_session_control_v1(owner, control)
         need(reg is not None, "REGISTRATION_REQUIRED")
         start.validate_v1(config=config, now_unix=time.time(), existing_registration=reg)
+        from src.ops.btc_demo_session_pending_v1 import ENDED_PENDING
+
+        need(control["phase"] != ENDED_PENDING, "PENDING_END_REQUIRES_ORIGINAL_RECONCILIATION")
         handle = (
             None
             if control["phase"] == MANUAL_CLOSED

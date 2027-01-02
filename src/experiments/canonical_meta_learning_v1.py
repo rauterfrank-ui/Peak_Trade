@@ -13,6 +13,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
@@ -252,6 +253,8 @@ class CanonicalMetaLearningRequestV1:
     offline_pair_receipt: Mapping[str, Any] | None = None
     robustness_suite_version: str = ROBUSTNESS_SUITE_VERSION
     shadow_research_archive: object | None = None
+    eth_mark_archive: Path | None = None
+    eth_failure_evidence_root: Path | None = None
 
 
 _REPLICATION_QUESTION = "REPLICATE_UNRESOLVED_MODELED_PAIR"
@@ -512,6 +515,7 @@ def _compute_analysis(request):
     failure_records = _canonicalize_failure_records(
         request.failure_records, bound_units, created_at=created_at
     )
+    decision_links = _eth_failure_links(request, bound_units, failure_records)
     gap_records = _canonicalize_gap_records(
         request.reality_gap_records,
         bound_units,
@@ -539,10 +543,16 @@ def _compute_analysis(request):
     pair_results, cohorts = _partition_comparable_cohorts(
         eligible_units, request.compatibility_contract, created_at
     )
+    # A wrong directional forecast establishes no cause of rejection.
+    # Preserve the externally supplied label for replay, exclude it from
+    # recurrence counts and proposals until a gate owner substantiates it.
+    diagnostic_ids = {row["failure_record_id"] for row in decision_links}
     questions = _evaluate_questions(
         bound_units=eligible_units,
         cohorts=cohorts,
-        failure_records=failure_records,
+        failure_records=[
+            row for row in failure_records if row["failure_record_id"] not in diagnostic_ids
+        ],
         gap_records=gap_records,
         policy=policy,
     )
@@ -567,6 +577,9 @@ def _compute_analysis(request):
         "identity_digests": [item["identity_digest"] for item in bound_units],
         "reality_gap_record_ids": [item["reality_gap_record_id"] for item in gap_records],
     }
+    if decision_links:
+        input_lineage["eth_mark_failure_links"] = decision_links
+        input_lineage["eth_forecast_diagnostic_only"] = sorted(diagnostic_ids)
     opening_observations = [
         dict(
             experiment_id=item["experiment_id"],
@@ -675,19 +688,25 @@ def canonical_record_payload_v1(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def validate_canonical_meta_learning_v1(
-    record: Mapping[str, Any], *, shadow_research_archive=None
+    record: Mapping[str, Any],
+    *,
+    shadow_research_archive=None,
+    eth_mark_archive=None,
+    eth_failure_evidence_root=None,
 ) -> None:
     try:
         payload = _validate_envelope(record)
         if "analysis_inputs" in payload:
-            _replay_analysis(payload, shadow_research_archive)
+            _replay_analysis(
+                payload, shadow_research_archive, eth_mark_archive, eth_failure_evidence_root
+            )
         else:
             _require_neutral_archive(payload)
     except (TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
         raise MetaLearningValidationError("malformed meta evidence") from exc
 
 
-def _replay_analysis(payload, shadow_research_archive):
+def _replay_analysis(payload, shadow_research_archive, eth_mark_archive, eth_failure_evidence_root):
     inputs = payload["analysis_inputs"]
 
     def read_unit(row):
@@ -710,6 +729,8 @@ def _replay_analysis(payload, shadow_research_archive):
         compatibility_contract=contract,
         offline_pair_receipt=inputs["offline_pair_receipt"],
         shadow_research_archive=shadow_research_archive,
+        eth_mark_archive=eth_mark_archive,
+        eth_failure_evidence_root=eth_failure_evidence_root,
     )
     expected = _compute_analysis(request)
     if compute_content_sha256(expected) != compute_content_sha256(payload):
@@ -965,6 +986,46 @@ def _canonicalize_later_outcome(
         ),
         "value": _require_finite_number("later_outcome.value", outcome.value),
     }
+
+
+def _eth_failure_links(request, units, failures):
+    by_id = {unit["experiment_id"]: unit for unit in units}
+    links = []
+    seen = set()
+    for failure in failures:
+        unit = by_id[failure["experiment_id"]]
+        if (
+            unit["experiment_identity"]["strategy_identity"]
+            != "eth_mark_first_entry_decision_replay_v1"
+        ):
+            continue
+        if request.eth_mark_archive is None or request.eth_failure_evidence_root is None:
+            raise MetaLearningValidationError("ETH_FAILURE_ARCHIVE_REQUIRED")
+        from scripts.ops.eth_mark_pilot_units_v1 import verify_failure_binding
+
+        try:
+            link = verify_failure_binding(
+                request.eth_mark_archive, request.eth_failure_evidence_root, unit, failure
+            )
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+            OSError,
+            RuntimeError,
+            OverflowError,
+            AttributeError,
+        ) as exc:
+            raise MetaLearningValidationError(f"ETH_FAILURE_BINDING_INVALID: {exc}") from exc
+        key = (link["experiment_id"], link["decision_id"])
+        if key in seen:
+            raise MetaLearningValidationError("ETH_FAILURE_DUPLICATE_DECISION")
+        if _utc_order_key(failure["created_at"]) < _utc_order_key(unit["evidence_created_at"]):
+            raise MetaLearningValidationError("ETH_FAILURE_PRECEDES_EVIDENCE")
+        seen.add(key)
+        links.append(link)
+    return links
 
 
 def _canonicalize_failure_records(

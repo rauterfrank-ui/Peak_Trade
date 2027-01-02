@@ -18,7 +18,9 @@ def require(ok, message):
 
 
 def bind(base, window, revision):
+    base = base.absolute()
     root = base / digest(window)
+    require(root.resolve() == root, "ETH_FOREIGN_WINDOW")
     plan = read(root / "plan.json")
     expected = runner.feed.plan_for(window, revision, 32)
     expected["forecast_rule"] = dict(runner.forecasts.RULE)
@@ -26,6 +28,12 @@ def bind(base, window, revision):
         expected["opening_reference"] = plan["opening_reference"]
     require(expected == plan, "Fensterplan oder Regel weicht ab")
     attempt = read(root / "selected.json")["attempt"]
+    require(
+        isinstance(attempt, str)
+        and len(attempt) == 32
+        and all(ch in "0123456789abcdef" for ch in attempt),
+        "ETH_FOREIGN_ATTEMPT",
+    )
     packet = runner.feed.verified_packet(root, plan, attempt)
     receipt = read(root / "receipt.json")
     require(
@@ -74,7 +82,16 @@ def bind(base, window, revision):
                 and digest(body) == intake["opening_reference_digest"],
                 "foreign opening evidence",
             )
+    require(len(refs) == len(saved["artifacts"]), "ETH_DUPLICATE_ARTIFACT")
+    require(len(intake["evidence_refs"]) == len(refs) + 1, "ETH_DUPLICATE_INTAKE_REF")
     for name, sha in refs.items():
+        artifact = base / name
+        require(
+            artifact.resolve() == artifact
+            and artifact.is_relative_to(base.resolve())
+            and not name.startswith("/"),
+            "ETH_FOREIGN_ARTIFACT",
+        )
         require(digest(read(base / name)) == sha, "SL02-Artefakt weicht ab")
     require(
         refs.get(str((root / "receipt.json").relative_to(base))) == digest(receipt),
@@ -149,3 +166,119 @@ def allowed_rules(bound):
             gate._optional_time_horizon(b.time_horizon),
         ),
     ]
+
+
+def verify_failure_binding(base, evidence_root, unit, failure):
+    """Resolve the decision attachment against the sealed window, never its filename alone."""
+    eid = failure["experiment_id"]
+    refs = failure["evidence_refs"]
+    artifacts = [r for r in refs if r["kind"] == "STORE_RELATIVE"]
+    require(len(refs) == 2 and len(artifacts) == 1, "ETH_FAILURE_REFERENCE_COUNT")
+    ref = artifacts[0]
+    path = evidence_root / ref["ref"]
+    require(
+        base.is_absolute()
+        and base.is_dir()
+        and base.resolve() == base
+        and evidence_root.is_absolute()
+        and evidence_root.is_dir()
+        and evidence_root.resolve() == evidence_root
+        and not ref["ref"].startswith("/")
+        and path.resolve() == path
+        and path.is_relative_to(evidence_root)
+        and path.is_file(),
+        "ETH_FAILURE_PATH",
+    )
+    link = read(path)
+    require(isinstance(link, dict) and isinstance(link.get("forecast"), dict), "ETH_FAILURE_FORMAT")
+    require(
+        set(link)
+        == {
+            "window",
+            "experiment",
+            "forecast",
+            "decision",
+            "ordinal",
+            "decisions",
+            "intake_digest",
+            "core_ref",
+        }
+        and type(link["ordinal"]) is int
+        and type(link["decisions"]) is int
+        and 0 <= link["ordinal"] < link["decisions"],
+        "ETH_FAILURE_FORMAT",
+    )
+    require(digest(link) == ref["digest"] and link["experiment"] == eid, "ETH_FAILURE_EXPERIMENT")
+
+    identity = unit["experiment_identity"]
+    window = link["window"]
+    original, proof = bind(base, window, identity["git_sha"])
+    require(
+        proof["experiment_id"] == eid
+        and original.experiment_identity == identity
+        and original.hypothesis_id == unit["hypothesis_id"] == failure["hypothesis_id"]
+        and original.hypothesis_kind == unit["hypothesis_kind"]
+        and original.evidence_created_at == unit["evidence_created_at"]
+        and original.time_horizon == unit["time_horizon"]
+        and original.parameter_region == unit["parameter_region"] == failure["parameter_region"]
+        and original.strategy_family == unit["strategy_family"]
+        and original.regime == unit["regime"]
+        and original.search_space_id == unit["search_space_id"]
+        and list(original.market_universe) == unit["market_universe"]
+        and original.robustness_test_statuses == unit["robustness_test_statuses"]
+        and original.backtest_metrics == unit["backtest_metrics"]
+        and dict(kind="EXPERIMENT_RECORD", ref=eid, digest=proof["sl02"]) in refs
+        and proof["sl08"] == link["intake_digest"],
+        "ETH_FAILURE_LINEAGE",
+    )
+    forecasts = [
+        row for row in proof["forecasts"] if row["forecast_id"] == link["forecast"]["forecast_id"]
+    ]
+    require(len(forecasts) == 1, "ETH_FAILURE_FORECAST_ID")
+    forecast = forecasts[0]
+    ordinal = forecast["signal"]["ordinal"]
+    decision = forecast["core_decision_id"]
+    require(
+        decision
+        and forecast["status"] == "INCORRECT"
+        and digest(forecast) == digest(link["forecast"])
+        and link["decision"] == decision
+        and link["ordinal"] == ordinal,
+        "ETH_FAILURE_DECISION",
+    )
+    root = base / digest(window)
+    receipt = read(root / "receipt.json")
+    intake = read(base / "sl08" / eid / "intake.json")
+    require(
+        digest(intake) == proof["sl08"]
+        and intake["decisions"] == receipt["decisions"]
+        and len(receipt["decisions"]) == link["decisions"]
+        and len([r for r in receipt["decisions"] if r["decision_id"] == decision]) == 1,
+        "ETH_FAILURE_DECISION_SEQUENCE",
+    )
+    row = receipt["decisions"][ordinal]
+    core_path = runner.core_directory(root, receipt) / runner.core_filename(decision)
+    core = read(core_path)
+    expected = dict(
+        kind="STORE_RELATIVE", ref=core_path.relative_to(base).as_posix(), digest=digest(core)
+    )
+    require(
+        row["decision_id"] == decision
+        and expected["digest"] == row["core_digest"]
+        and expected == link["core_ref"]
+        and expected in intake["evidence_refs"],
+        "ETH_FAILURE_CORE",
+    )
+    packet = runner.feed.verified_packet(
+        root, read(root / "plan.json"), read(root / "selected.json")["attempt"]
+    )
+    require(digest(packet) == receipt["source_digest"], "ETH_FAILURE_PACKET")
+    runner.verify_core(core, row, packet["events"][ordinal], window, digest(packet), ordinal)
+    return dict(
+        experiment_id=eid,
+        forecast_id=forecast["forecast_id"],
+        decision_id=decision,
+        failure_record_id=failure["failure_record_id"],
+        evidence_digest=ref["digest"],
+        sl08_digest=proof["sl08"],
+    )
