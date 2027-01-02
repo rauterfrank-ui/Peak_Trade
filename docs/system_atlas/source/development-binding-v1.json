@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c79b1f24826fb3be4e24157c37de298bec9d1292aecb77c039d0023eb84342d1"
+      "sha256": "7cfbac15bd0c5b18de6b626d338dec033171caee4929a50adc385de4b0a30171"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4900,6 +4900,11 @@
       "path": "src/backtest/strategy_signal_suitability_agreement_adapter_v1.py",
       "before_sha256": "49a989fd033544aefaed39a0288283603148e3eb611b44bbc08f63d8f153ccac",
       "sha256": "bdcd05d92b5ab71ab91a82f8f4bbd07085c68117e44559b2b9b9244bd4c356b9"
+    },
+    {
+      "path": "src/backtest/stunde_null_offline_v1.py",
+      "before_sha256": null,
+      "sha256": "da059c28acee5c08de6786eb22824455fa9c578236f052d969c4837dc388ff49"
     },
     {
       "path": "src/capture_timestamp_v1.py",
@@ -9050,6 +9055,11 @@
       "path": "tests/backtest/test_offline_evaluation_sizing_contract_v1.py",
       "before_sha256": "e4cb13ca5cd5fed77af38a7455de751fb5cc6739106b4742c27f8f3a167afbaa",
       "sha256": "0e401c2a238c0c95b57cbfe6b00004733579fde3220175ec83c4a8927f6a89bb"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_offline_v1.py",
+      "before_sha256": null,
+      "sha256": "928b9d64463c2fbe9aaeacac724abd865480d97511697e6485252680063b8b12"
     },
     {
       "path": "tests/ci/test_aiops_promptfoo_cost_gate_workflow_contract_v0.py",
