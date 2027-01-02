@@ -10692,6 +10692,11 @@
       "sha256": "6a53c1b2c2964f6257d7bb3fd5e88488628941362fb80f41851131198d4cef0a"
     },
     {
+      "path": "tests/ops/test_adverse_time_exit_consumer_semantics_v1.py",
+      "before_sha256": "17af689c269074da784459805d59c1756504835fceed14abbe5b9e37d98a14a4",
+      "sha256": "fb2e5a1c6809f077aa8608970deb09f113066ca80bdcdd15a9c98534f0b2bcb5"
+    },
+    {
       "path": "tests/ops/test_authenticated_net_reversal_booking_v1.py",
       "before_sha256": null,
       "sha256": "3ff8807b89fce49cc14805704e4c3f263e2975996bf8343e9ee953c82d1c3216"
