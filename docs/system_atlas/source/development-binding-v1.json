@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8ae2b3b248539de4806fe8fe61d5efd0a0e5130617af4d647e254b79a47b2048"
+      "sha256": "f6d8a1b3e9e3b324898b8db011ec3f502ae81205a6bf17fd25c2109b0bd9f15e"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4904,12 +4904,12 @@
     {
       "path": "src/backtest/stunde_null_archive_v1.py",
       "before_sha256": null,
-      "sha256": "0e060d9c3f215ae649fbcab006f0dd35a3d2e2f848c6eac004731e70d44cf8a0"
+      "sha256": "bc48f482320e082aa78e5c3c58094673a758385278317672081d9510c1317cb6"
     },
     {
       "path": "src/backtest/stunde_null_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "f0366e4c34d48602f39b1916dbeaab1aaea27009c893b42dd65567a7ab18c85e"
+      "sha256": "e050501bb7f1313c74d401c026e585bd5bd55f386d9ba42cb4d8a9b33d70f0f2"
     },
     {
       "path": "src/backtest/stunde_null_offline_v1.py",
@@ -9080,6 +9080,11 @@
       "path": "tests/backtest/test_stunde_null_offline_v1.py",
       "before_sha256": null,
       "sha256": "928b9d64463c2fbe9aaeacac724abd865480d97511697e6485252680063b8b12"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_series_v1.py",
+      "before_sha256": null,
+      "sha256": "592e9586c0d40b40513436ca8fb64285370cfc2d50e0180592a88365ccef6b05"
     },
     {
       "path": "tests/ci/test_aiops_promptfoo_cost_gate_workflow_contract_v0.py",

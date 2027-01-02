@@ -238,7 +238,7 @@ def _continuation(root, bound, admission, producer, e, episode, prior, safety, f
         after=cursor.side_state.value,
         position_state=policy.position_state.value,
         observation_digest=digest_v1(e),
-    )
+    ), i
 
 
 def _fill(decision, e, position, order, unit, cost):
@@ -326,7 +326,8 @@ def _summary(position, fills, unit, settlement, payment):
     )
 
 
-def _walk(root, packet, bound, admission, frames, settlement, safety_at):
+def _walk(root, packet, bound, admission, frames, settlement, safety_at, *, series=False):
+    completed = []
     unit_spec = default_offline_replay_instrument_v0(bound.instrument_id)
     unit = unit_spec.contract_multiplier
     costs = _costs()
@@ -398,14 +399,15 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at):
             row["fill"] = len(fills)
             pending = None
             if not position.qty:
-                net = _summary(position, fills, unit, settlement, payment)
+                net = _summary(position, fills[-2:], unit, settlement, payment)
                 status = "CLOSED"
                 row["position"] = "0"
                 continue
             entry_time = entry.stamp(prior["event_time"])
-            episode = _open_episode(root, bound, packet["repository_sha"], order, fill)
+            episode_root = root / f"position-{len(completed) + 1}" if series else root
+            episode = _open_episode(episode_root, bound, packet["repository_sha"], order, fill)
         if position is not None and status != "CLOSED_FLAT_CONFIRMED":
-            step = _continuation(
+            step, i = _continuation(
                 root,
                 bound,
                 admission,
@@ -419,20 +421,31 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at):
             )
             row["position"] = str(position.qty)
             row["decision"] = prior = step
-            if net is not None:
+            if net is None:
+                if step["outcome"] == "exit":
+                    _require(step["reduce_only"] is True, "exit must reduce")
+                    pending = step
+                    status = "EXIT_PENDING"
+                elif step["outcome"] == "hold":
+                    status = "OPEN"
+                else:
+                    status = "UNRESOLVED_MANAGEMENT"
+                    break
+                continue
+            if not series:
                 status = "CLOSED_FLAT_CONFIRMED"
                 if step["outcome"] != "observe":
                     break
                 continue
-            if step["outcome"] == "exit":
-                _require(step["reduce_only"] is True, "exit must reduce")
-                pending = step
-                status = "EXIT_PENDING"
-            elif step["outcome"] == "hold":
-                status = "OPEN"
-            else:
-                status = "UNRESOLVED_MANAGEMENT"
-                break
+            # This same flat decision can already contain the next intent. Retain
+            # the cursor and the bar history, retire only this position's state.
+            completed.append(
+                dict(first_fill=len(fills) - 1, confirmed_at=number, result=net, payment=payment)
+            )
+            position = episode = order = payment = net = None
+            status = "END_FLAT"
+            entering = step["outcome"] in ("enter_long", "enter_short")
+            _require(entering == (i.canonical_order_intent is not None), "flat intent")
         else:
             result = entry._flat_step(root, bound, admission, producer, e)
             step = entry._decision(root, result, e, prior)
@@ -447,31 +460,38 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at):
                 if step["outcome"] == "observe":
                     continue
                 break
-            if result.status == "ENTRY_DECIDED":
-                order = i.canonical_order_intent
-                _require(
-                    order
-                    and order.decision_id == step["decision_id"]
-                    and order.instrument_id == bound.instrument_id
-                    and order.intent_action == step["outcome"].upper()
-                    and order.side == step["outcome"].split("_")[1].upper()
-                    and int(order.trading_epoch) == step["epoch"]
-                    and order.quantity_unit == "CONTRACTS"
-                    and order.quantity.is_finite()
-                    and order.quantity >= unit_spec.minimum_quantity
-                    and order.quantity % unit_spec.lot_size == 0
-                    and order.instrument_metadata_ref == "backtest_state_file_futures_metadata_v0"
-                    and not order.reduce_only
-                    and order.position_effect == "OPEN_OR_INCREASE",
-                    "entry size or side",
-                )
-                status = "ENTRY_PENDING"
-                pending = step
-            elif step["outcome"] not in ("observe", "no_action"):
-                status = "UNRESOLVED_ENTRY"
-                break
+            entering = result.status == "ENTRY_DECIDED"
+        if entering:
+            order = i.canonical_order_intent
+            _require(
+                order
+                and order.decision_id == step["decision_id"]
+                and order.instrument_id == bound.instrument_id
+                and order.intent_action == step["outcome"].upper()
+                and order.side == step["outcome"].split("_")[1].upper()
+                and int(order.trading_epoch) == step["epoch"]
+                and order.quantity_unit == "CONTRACTS"
+                and order.quantity.is_finite()
+                and order.quantity >= unit_spec.minimum_quantity
+                and order.quantity % unit_spec.lot_size == 0
+                and order.instrument_metadata_ref == "backtest_state_file_futures_metadata_v0"
+                and not order.reduce_only
+                and order.position_effect == "OPEN_OR_INCREASE",
+                "entry size or side",
+            )
+            status = "ENTRY_PENDING"
+            pending = step
+        elif step["outcome"] not in ("observe", "no_action"):
+            status = "UNRESOLVED_ENTRY"
+            break
     follow_up = None
-    if len(fills) == 2:
+    if series:
+        _require(
+            len(fills)
+            == 2 * len(completed) + (2 if net is not None else int(position is not None)),
+            "episode count",
+        )
+    elif len(fills) == 2:
         _require(net is not None and not position.qty and not pending, "unreconciled close")
     if net is not None and status == "CLOSED_FLAT_CONFIRMED":
         follow_up = dict(
@@ -509,6 +529,8 @@ def _walk(root, packet, bound, admission, frames, settlement, safety_at):
         payment=payment,
         result=net,
     )
+    if series:
+        body.update(schema="stunde_null_offline_series.v1", completed=completed)
     return dict(body=body, sha256=digest_v1(body))
 
 

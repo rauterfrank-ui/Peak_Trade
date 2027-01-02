@@ -95,18 +95,23 @@ class CollectorDisconnect(ValueError):
     """Stop the replay at the first feed break, retaining outstanding positions."""
 
 
-def _frames(files, start, pin, schedule, quotes):
+def _frames(files, start, pin, schedule, quotes, *, after=None):
     history = {k: _bars(files, start, k) for k in ("marks", "candles")}
     cache = {}
     previous = 0
     bars = {}
     window = None
+    origin = start if after is None else None
     for minute in range(75):
         lines = files[f"{minute:03}.txt"].decode("utf-8").splitlines()
         _check(lines, "empty minute")
-        for line in lines:
+        for line_no, line in enumerate(lines, 1):
+            if after is not None and (minute, line_no) <= after:
+                continue
             if not line:
-                raise CollectorDisconnect(f"collector disconnect at minute {minute}")
+                gap = CollectorDisconnect(f"collector disconnect at minute {minute}")
+                gap.location = (minute, line_no)
+                raise gap
             stamp, raw = line.split(" ", 1)
             _check(
                 re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z", stamp), "collector clock"
@@ -122,6 +127,11 @@ def _frames(files, start, pin, schedule, quotes):
             previous = ticks
             packet = json.loads(raw)
             channel = packet["arg"]["channel"]
+            if origin is None:
+                # A separate diagnostic segment, never carry quotes across a gap.
+                origin = (ticks + 9999) // 10000
+            if after is not None and packet.get("event") == "subscribe" and "data" not in packet:
+                continue
             (row,) = packet["data"]
             native = "ETH-USDT" if channel == "index-tickers" else NATIVE
             _check(
@@ -132,6 +142,8 @@ def _frames(files, start, pin, schedule, quotes):
             )
             event = int(row["ts"])
             _check(row.get("instType", "SWAP") == "SWAP", "market type")
+            if after is not None and event < origin and channel not in cache:
+                continue
             if channel in cache:
                 prior = cache[channel][0]
                 # OKX can finalize a settlement without a new rate timestamp.
@@ -146,13 +158,13 @@ def _frames(files, start, pin, schedule, quotes):
             if channel == "mark-price":
                 _check(D(row["markPx"]).is_finite() and D(row["markPx"]) > 0, "mark")
                 if "mark-price" not in cache:
-                    _check(event <= start + MINUTE, "missing initial marks")
+                    _check(event <= origin + MINUTE, "missing initial marks")
                 else:
                     _check(event - int(cache[channel][0]["ts"]) <= 2000, "mark gap")
             if channel == "open-interest":
                 _check(0 < D(row["oi"]) * UNIT == D(row["oiCcy"]), "contract interest")
             cache[channel] = row, stamp, ticks
-            if channel != "mark-price" or event < start + MINUTE:
+            if channel != "mark-price" or event < origin + MINUTE:
                 continue
             _check(len(cache) == 5, "incomplete warmup")
             idx, idx_at, _ = cache["index-tickers"]
@@ -210,7 +222,7 @@ def _frames(files, start, pin, schedule, quotes):
             yield e, int(quote["ts"]) / 1000, entry.stamp(got)
 
 
-def run_archive_v1(root: Path, *, day: str, pin: str, revision: str):
+def _prepare_archive(root, day, pin, revision):
     if (
         entry.current_capture_binding_v0() is not None
         or entry.SLOT3_TESTNET_L10_V1.get() is not None
@@ -236,6 +248,11 @@ def run_archive_v1(root: Path, *, day: str, pin: str, revision: str):
             bound_instrument_id=bound.instrument_id, session_id=session, repository_sha=revision
         )
     )
+    return start, files, packet, bound, admission
+
+
+def run_archive_v1(root: Path, *, day: str, pin: str, revision: str):
+    start, files, packet, bound, admission = _prepare_archive(root, day, pin, revision)
     with TemporaryDirectory(prefix="eth-archive-") as folder, cycle.accounting_decimal_context_v1():
         schedule = _schedule(files, start)
         quotes = {}
@@ -327,20 +344,118 @@ def _reprice(body, quotes, start):
     )
 
 
+def _series_segment(root, packet, bound, admission, files, start, schedule, after):
+    quotes = {}
+    gaps = []
+
+    def stream():
+        try:
+            yield from _frames(
+                files, start, packet["source_anchor"]["capture"], schedule, quotes, after=after
+            )
+        except CollectorDisconnect as exc:
+            gaps.append(exc.location)
+
+    replay = cycle._walk(root, packet, bound, admission, stream(), schedule, None, series=True)
+    b = replay["body"]
+    steps = b["steps"]
+    _check(steps or gaps or b["rejected"], "empty segment")
+    if not gaps and b["status"] in ("END_FLAT", "OPEN", "CLOSED", "ENTRY_PENDING", "EXIT_PENDING"):
+        _check(steps and 0 < start + 75 * MINUTE - steps[-1]["event_ms"] <= 2000, "truncated tail")
+    prices = []
+    for trade in b["completed"]:
+        first = trade["first_fill"] - 1
+        legs = b["fills"][first : first + 2]
+        prices.append(
+            _reprice(
+                dict(
+                    fills=legs,
+                    costs=b["costs"],
+                    funding_schedule=schedule,
+                    payment=trade["payment"],
+                    result=trade["result"],
+                ),
+                quotes,
+                start,
+            )
+        )
+    covered = all(model["net"] is not None for model in prices)
+    net = sum((D(m["net"]) for m in prices), D(0)) if covered and prices else None
+    clean = b["status"] == "END_FLAT" and not gaps and covered
+    return dict(
+        replay=replay,
+        quote_models=prices,
+        closed_net=str(net) if net is not None else None,
+        after_disconnect=after,
+        disconnect=gaps[0] if gaps else None,
+        first_event_ms=steps[0]["event_ms"] if steps else None,
+        last_event_ms=steps[-1]["event_ms"] if steps else None,
+        complete=clean,
+    )
+
+
+def run_series_v1(root: Path, *, day: str, pin: str, revision: str):
+    """Continue through flat confirmations. A reconnect always starts a separate trial."""
+    start, files, packet, bound, admission = _prepare_archive(root, day, pin, revision)
+    segments = []
+    with TemporaryDirectory(prefix="eth-series-") as folder, cycle.accounting_decimal_context_v1():
+        schedule = _schedule(files, start)
+        after = None
+        while True:
+            segment = _series_segment(
+                Path(folder) / str(len(segments)),
+                packet,
+                bound,
+                admission,
+                files,
+                start,
+                schedule,
+                after,
+            )
+            segments.append(segment)
+            after = segment["disconnect"]
+            if not after:
+                break
+    complete = len(segments) == 1 and segments[0]["complete"]
+    body = dict(
+        schema="stunde_null_archive_series.v1",
+        day=day,
+        day_sha256=pin,
+        segments=segments,
+        complete=complete,
+        window_net=segments[0]["closed_net"] if complete else None,
+        bar_time_assumption="FINAL_AT_MINUTE_END",
+        receipt_clock="TARDIS_COLLECTOR",
+        warmup_ms=MINUTE,
+        scope="MODEL_ONLY",
+        economic_evidence=False,
+        runtime_authorization_effect="NONE",
+        submission_effect="NONE",
+    )
+    return dict(body=body, sha256=digest_v1(body))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--day", required=True)
     parser.add_argument("--pin", required=True)
     parser.add_argument("--model-revision", required=True)
+    parser.add_argument("--series", action="store_true")
     args = parser.parse_args()
     try:
         result = entry._isolated(
-            run_archive_v1, args.archive, day=args.day, pin=args.pin, revision=args.model_revision
+            run_series_v1 if args.series else run_archive_v1,
+            args.archive,
+            day=args.day,
+            pin=args.pin,
+            revision=args.model_revision,
         )
     except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, OSError) as exc:
         parser.exit(1, f"Invalid archive: {exc}\n")
     print(json.dumps(result, sort_keys=True, allow_nan=False))
+    if args.series:
+        return 0 if result["body"]["complete"] else 2
     model = result["body"]["quote_model"]
     return 0 if model and model["net"] is not None else 2
 
