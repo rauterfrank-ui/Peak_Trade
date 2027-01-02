@@ -166,6 +166,8 @@ from trading.master_v2.double_play_entry_exit_scenario_binding_adapter_v0 import
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import (
     ENTRY_EXIT_POLICY_VERSION,
+    DecisionOutcome,
+    ExitClass,
     DoublePlayEntryExitPolicyV0,
     EntryExitDirectionState,
     ExistingPositionSide,
@@ -181,6 +183,7 @@ from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
     INTEGRATED_OFFLINE_TRADING_LOGIC_REPLAY_LAYER_VERSION,
     IntegratedOfflineReplayInputV1,
     IntegratedOfflineReplayIntermediateV1,
+    IntegratedOfflineReplayResultV1,
     IntegratedOfflineReplayPoliciesV1,
     build_integrated_offline_replay_input_v1,
     run_integrated_offline_trading_logic_replay_v1,
@@ -308,6 +311,17 @@ class StressClassBindingStatus(str, Enum):
     ADAPTER_REQUIRED_AND_IMPLEMENTED = "ADAPTER_REQUIRED_AND_IMPLEMENTED"
     DEFERRED_EXPLICIT = "DEFERRED_EXPLICIT"
     UNSUPPORTED_BLOCKING = "UNSUPPORTED_BLOCKING"
+
+
+@dataclass(frozen=True)
+class MV2BacktestExitObservationV1:
+    """Offline observation for a particular open trade at a historical bar close."""
+
+    instrument_id: str
+    entry_time: pd.Timestamp
+    position_side: ExistingPositionSide
+    killstate_active: bool
+    position_age_exit_enabled: bool
 
 
 @dataclass(frozen=True)
@@ -1112,6 +1126,97 @@ def map_decision_evidence_to_position_signal_v1(
     if outcome in {"enter_short"}:
         return -1
     return 0
+
+
+def _bind_exit_observation(
+    observation: MV2BacktestExitObservationV1,
+    state: LegacyRealisticBarLoopStateV1 | None,
+    sequence: MV2IntegratedReplayBarSequenceStateV1,
+    context: CanonicalMarketContextV1,
+) -> MV2IntegratedReplayBarSequenceStateV1:
+    """Use only the original safety and time producers, with the simulated fill as anchor."""
+    from src.ops.exit_policy_producer_binding_v1.constants_v1 import (
+        CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS,
+    )
+    from src.ops.exit_policy_producer_binding_v1.producers_v1 import (
+        bundle_to_policy_signals_v1,
+        evaluate_exit_policy_producers_v1,
+    )
+
+    trade = state.current_trade if state is not None else None
+    now = pd.Timestamp(context.market_event_time)
+    if (
+        trade is None
+        or observation.instrument_id != context.instrument_id
+        or not isinstance(observation.entry_time, pd.Timestamp)
+        or observation.entry_time != trade.entry_time
+        or observation.entry_time >= now
+        or not isinstance(observation.position_side, ExistingPositionSide)
+        or observation.position_side != sequence.existing_position_side
+        or type(observation.killstate_active) is not bool
+        or type(observation.position_age_exit_enabled) is not bool
+        or sequence.venue_flat
+        or sequence.reconciliation_state != ReconciliationState.RECONCILED
+    ):
+        raise ValueError("backtest_exit_observation_position_mismatch")
+    bundle = evaluate_exit_policy_producers_v1(
+        has_open_position=True,
+        existing_position_side=sequence.existing_position_side.value,
+        entry_price=trade.entry_price,
+        mark_price=float(context.mark_price),
+        entry_event_time=pd.Timestamp(trade.entry_time).timestamp(),
+        current_event_time=now.timestamp(),
+        max_hold_seconds=CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS
+        if observation.position_age_exit_enabled
+        else None,
+        killstate_active=observation.killstate_active,
+        scope_adverse_disabled_reason="full_dynamic_scope_no_separate_adverse_exit",
+    )
+    signals = bundle_to_policy_signals_v1(bundle)
+    return replace(
+        sequence,
+        safety_exit_signal=sequence.safety_exit_signal
+        if sequence.safety_exit_signal.triggered
+        else signals["safety_exit_signal"],
+        time_exit_signal=sequence.time_exit_signal
+        if sequence.time_exit_signal.triggered
+        else signals["time_exit_signal"],
+    )
+
+
+def _position_close_signal(
+    replay_input: IntegratedOfflineReplayInputV1,
+    result: IntegratedOfflineReplayResultV1,
+) -> tuple[int, ExitClass | None]:
+    """Bind the simulated close to this bar's reconciled position, never the selected entry side."""
+    if not result.replay_pass or result.intermediate is None:
+        return 0, None
+    decision = result.intermediate.entry_exit_decision
+    evidence = result.evidence
+    if not (
+        evidence.decision_outcome == DecisionOutcome.EXIT.value
+        and decision.decision_outcome == DecisionOutcome.EXIT
+        and decision.exit_class in (ExitClass.SAFETY_EXIT, ExitClass.TIME_EXIT)
+        and decision.reduce_only is True
+        and decision.position_flip_allowed is False
+        and decision.policy_decision_id
+        and decision.policy_decision_id
+        == evidence.entry_exit_policy_ref
+        == evidence.entry_or_exit_policy_ref
+        and decision.instrument_id == evidence.instrument_id == replay_input.instrument_id
+        and decision.trading_epoch == evidence.trading_epoch == replay_input.trading_epoch
+        and decision.reconciliation_state
+        == replay_input.reconciliation_state
+        == ReconciliationState.RECONCILED
+        and decision.position_state == replay_input.position_state == PositionState.OPEN_FULL
+        and replay_input.venue_flat is False
+    ):
+        return 0, None
+    if replay_input.existing_position_side == ExistingPositionSide.LONG:
+        return -1, decision.exit_class
+    if replay_input.existing_position_side == ExistingPositionSide.SHORT:
+        return 1, decision.exit_class
+    return 0, None
 
 
 def bind_walk_forward_windows_v1(
@@ -2393,6 +2498,7 @@ def run_mv2_research_backtest_wiring_v1(
     expected_mv2_replay_signal_digest: Optional[str] = None,
     allow_legacy_raw_signal_research_engine_source: bool = False,
     system_economic_evidence_requested: bool | None = None,
+    offline_exit_observations: Mapping[pd.Timestamp, MV2BacktestExitObservationV1] | None = None,
     observational_bar_hook: Callable[..., None] | None = None,
     observational_panel_member_instrument_id: str | None = None,
     step29l_instrument_admission_mode: str = (
@@ -2550,6 +2656,9 @@ def run_mv2_research_backtest_wiring_v1(
     engine_signal_series = strategy_binding.signals
 
     position_feedback_bound = resolved_engine_signal_source == ENGINE_SIGNAL_SOURCE_MV2_REPLAY
+    exit_observations = dict(offline_exit_observations or {})
+    if exit_observations and (not position_feedback_bound or not bars.index.is_unique):
+        raise ValueError("backtest_exit_observations_require_unique_replay_bars")
     engine_cfg = dict(cfg)
     sizing_provenance: dict[str, Any] = {}
     strategy_params = {
@@ -2803,6 +2912,21 @@ def run_mv2_research_backtest_wiring_v1(
                 "observed_l1_used": observed_l1_used,
             }
         )
+        # Bind only the current observation. Future bars cannot alter this input.
+        if row.name in exit_observations:
+            observation = exit_observations.pop(row.name)
+            sequence_state = _bind_exit_observation(
+                observation, bar_loop_state, sequence_state, context
+            )
+            input_digest = _stable_digest(
+                {
+                    "input": input_digest,
+                    "entry_time": observation.entry_time.isoformat(),
+                    "position_side": observation.position_side.value,
+                    "killstate_active": observation.killstate_active,
+                    "position_age_exit_enabled": observation.position_age_exit_enabled,
+                }
+            )
         try:
             agreement_material = normalize_strategy_signal_to_suitability_agreement_material_v1(
                 strategy_binding,
@@ -2894,6 +3018,14 @@ def run_mv2_research_backtest_wiring_v1(
             last_observation_acceptance_result=observation_step.result,
         )
         signal = map_decision_evidence_to_position_signal_v1(replay_result.evidence)
+        close_only = None
+        if (
+            position_feedback_bound
+            and replay_result.evidence.decision_outcome == DecisionOutcome.EXIT.value
+        ):
+            # Apply the same boundary gates as for other signed signals. Preserve
+            # close-only intent separately through the stop-first execution step.
+            signal, close_only = _position_close_signal(replay_input, replay_result)
         killswitch_evidence: KillSwitchBoundaryBacktestStateFileEvidenceV0 | None = None
         if killswitch_state_file_record is not None:
             killswitch_evidence = bind_killswitch_boundary_backtest_state_file_evidence_v0(
@@ -3032,7 +3164,10 @@ def run_mv2_research_backtest_wiring_v1(
                 symbol=instrument_id,
                 effective_cost=effective_cost,
                 honor_mapped_short_entry=True,
+                close_only=close_only,
             )
+            if close_only is not None and bar_loop_state.last_bar_exit_reason != close_only.value:
+                signal = 0
         outcomes.append(
             MV2ReplayBarOutcomeV1(
                 trading_epoch=i,
@@ -3069,6 +3204,8 @@ def run_mv2_research_backtest_wiring_v1(
             fail_reasons=tuple(replay_result.fail_reasons),
         )
 
+    if exit_observations:
+        raise ValueError("unused_backtest_exit_observation")
     # Preserve the canonical bars.index identity (dtype/unit, tz, name, order).
     # Rebuilding via pd.DatetimeIndex([pd.Timestamp(...), ...]) can promote
     # datetime64[us, UTC] -> datetime64[ns, UTC] and fail Index.equals.

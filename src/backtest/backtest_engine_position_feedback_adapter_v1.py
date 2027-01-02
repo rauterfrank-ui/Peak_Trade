@@ -27,6 +27,7 @@ from src.risk import PositionRequest
 from src.trading.master_v2.double_play_composition_matrix_v1 import PositionManagementContext
 from src.trading.master_v2.double_play_entry_exit_policy_v0 import (
     ExistingPositionSide,
+    ExitClass,
     PositionState,
     ReconciliationState,
     EntryExitDirectionState,
@@ -289,13 +290,19 @@ def step_legacy_realistic_bar_v1(
     symbol: str,
     effective_cost: EffectiveBacktestCostConfigV0,
     honor_mapped_short_entry: bool = False,
+    close_only: ExitClass | None = None,
 ) -> LegacyRealisticBarLoopStateV1:
     """Execute exactly one legacy realistic bar using canonical BacktestEngine helpers.
 
     When ``honor_mapped_short_entry`` is True (MV2 mapped-signal path only), ``signal==-1``
     while flat opens a short (negative size). Default False preserves classic long-only
-    semantics where flat ``-1`` is a no-op.
+    semantics where flat ``-1`` is a no-op. A policy close can never open a
+    position, including when a stop has already closed it on this bar.
     """
+    if close_only is not None:
+        close_only = ExitClass(close_only)
+        if close_only not in (ExitClass.SAFETY_EXIT, ExitClass.TIME_EXIT):
+            raise ValueError("unsupported_backtest_close_class")
     trade_dt = bar.name
     current_trade = state.current_trade
     equity = state.equity
@@ -327,7 +334,10 @@ def step_legacy_realistic_bar_v1(
             last_bar_exit_reason = "stop_loss"
             current_trade = None
 
-    if signal == 1 and current_trade is None:
+    # A stop may have cleared the position just above. A close-only signal
+    # never enters either opening branch, even on an already flat bar.
+    can_open = current_trade is None and close_only is None
+    if signal == 1 and can_open:
         entry_price = float(bar["close"])
         stop_price = entry_price * (1 - state.stop_pct)
         opened, blocked_inc = _try_open_position(
@@ -345,7 +355,7 @@ def step_legacy_realistic_bar_v1(
         blocked_trades += blocked_inc
         if opened is not None:
             current_trade = opened
-    elif honor_mapped_short_entry and signal == -1 and current_trade is None:
+    elif honor_mapped_short_entry and signal == -1 and can_open:
         entry_price = float(bar["close"])
         stop_price = entry_price * (1 + state.stop_pct)
         opened, blocked_inc = _try_open_position(
@@ -363,37 +373,21 @@ def step_legacy_realistic_bar_v1(
         blocked_trades += blocked_inc
         if opened is not None:
             current_trade = opened
-    elif signal == -1 and current_trade is not None and current_trade.size > 0:
-        _close_current_trade(
-            current_trade,
-            trade_dt=trade_dt,
-            exit_price=float(bar["close"]),
-            exit_reason="signal",
-            effective_cost=effective_cost,
-        )
-        equity += current_trade.pnl or 0.0
-        trades.append(current_trade)
-        engine._register_trade_pnl(trade_dt, current_trade.pnl_pct or 0.0)
-        last_bar_exit_reason = "signal"
-        current_trade = None
-    elif (
-        honor_mapped_short_entry
-        and signal == 1
-        and current_trade is not None
-        and current_trade.size < 0
+    elif current_trade is not None and (
+        (signal == -1 and current_trade.size > 0)
+        or (honor_mapped_short_entry and signal == 1 and current_trade.size < 0)
     ):
-        # Cover short on opposite mapped signal (+1), matching pipeline flip/exit semantics.
+        last_bar_exit_reason = close_only.value if close_only is not None else "signal"
         _close_current_trade(
             current_trade,
             trade_dt=trade_dt,
             exit_price=float(bar["close"]),
-            exit_reason="signal",
+            exit_reason=last_bar_exit_reason,
             effective_cost=effective_cost,
         )
         equity += current_trade.pnl or 0.0
         trades.append(current_trade)
         engine._register_trade_pnl(trade_dt, current_trade.pnl_pct or 0.0)
-        last_bar_exit_reason = "signal"
         current_trade = None
 
     equity_curve = list(state.equity_curve)

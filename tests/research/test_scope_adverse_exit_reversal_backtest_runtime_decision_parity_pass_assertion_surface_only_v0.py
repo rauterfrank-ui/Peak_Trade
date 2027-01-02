@@ -163,12 +163,12 @@ def test_implementation_digests_match_origin_main_baseline() -> None:
     )
     data = load_contract()
     assert data["origin_main"] == "58b5e42e8ca4c5d41f4c3b3d8a2973ca9437a28d"
-    # Independently pin every current consumer and owner to main 2e07d2ad7.
+    # Pin the close-only backtest consumer and the unchanged owners from 2e07d2ad7.
     current = {
         INTEGRATED_REPLAY_PATH: "16428288516bcff6395cd542a9cf33770080f543d3d224d83e82efaef5fb131c",
         SCOPE_ADAPTER_PATH: "e557f73eb289ff594ea33474376c66be8cc671b70d666473a1fb57ba81296a30",
         REVERSAL_ADAPTER_PATH: "929dc8072ca58e20fbe12b517072b987a672351ec05b9534f1d6b01c63d73dc3",
-        BACKTEST_CONSUMER: "2e1c7eb2185bdc2540bf59a31a66772fcc8b65868bf6fc85db26e9835e4edcc3",
+        BACKTEST_CONSUMER: "368dd9bffdc74838679a9650181807c28a087f628fde96b5b1fedaf69972d7d8",
         "src/trading/master_v2/deterministic_scope_event_generator_v1.py": "9ad4fc09e61e38375c635042c5f8e0fc238e257ee8eb945714553f359b20e81c",
     }
     assert current.keys() == data["implementation_digests"].keys()
