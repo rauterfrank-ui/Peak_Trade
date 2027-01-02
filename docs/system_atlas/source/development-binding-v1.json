@@ -13422,6 +13422,11 @@
       "sha256": "0a15f272665b53924627656de31d9a6d4dae5e08598313e191f8a08e8ba60964"
     },
     {
+      "path": "tests/test_full_canonical_system_backtest_parity_gap_assessment_v0.py",
+      "before_sha256": "016704a853fb55de682c45662c1460ff65e3bc867b7de779e7325257e6552a56",
+      "sha256": "3bf1ca6f411569865cdca483f7d6c7c7844de6b5ed9c77720f7f0aa2e980c77f"
+    },
+    {
       "path": "tests/test_live_ops_cli.py",
       "before_sha256": "1547fef2ae11cea85b22dd9899b745ef478388718d4b8dd05f3b7040485c5e8f",
       "sha256": "ca1ec4375228cbe2c821c1aedfbe3ef0c1b2c85d3be923b311343e24ecc41f48"
