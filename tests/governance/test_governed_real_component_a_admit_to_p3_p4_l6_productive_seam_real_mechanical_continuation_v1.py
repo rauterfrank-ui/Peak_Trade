@@ -42,6 +42,7 @@ from src.governance.master_v2_double_play_evidence_input_plane_p3_input_creator_
 from tests.governance.governed_runtime_primary_to_offline_observation_projection_v1_fixtures import (
     build_mode_bundle,
     cleanup_durable_archive_roots,
+    offline_observation_scope,
     projection_request,
 )
 from tests.governance.test_master_v2_double_play_evidence_input_plane_p3_input_creator_binder_runtime_v1 import (
@@ -74,12 +75,13 @@ def _cleanup_archives():
 def test_observation_archive_cannot_reach_p3_or_p4(tmp_path: Path, mode) -> None:
     root = build_mode_bundle(tmp_path, mode)
     req = projection_request(source_mode=mode, primary_root=root)
-    result = run_real_runtime_to_p3_p4_l6_productive_seam_continuation_v1(
-        RealP3P4ProductiveSeamContinuationRequestV1(
-            projection_request=req,
-            repo_root=REPO_ROOT,
+    with offline_observation_scope(req.source_mode):
+        result = run_real_runtime_to_p3_p4_l6_productive_seam_continuation_v1(
+            RealP3P4ProductiveSeamContinuationRequestV1(
+                projection_request=req,
+                repo_root=REPO_ROOT,
+            )
         )
-    )
     assert result.status == "REJECTED"
     assert result.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
     assert result.ddo_fixture_state_used is False

@@ -27,6 +27,7 @@ from src.governance.governed_runtime_primary_to_offline_observation_projection_v
 from tests.governance.governed_runtime_primary_to_offline_observation_projection_v1_fixtures import (
     build_mode_bundle,
     cleanup_durable_archive_roots,
+    offline_observation_scope,
     projection_request,
 )
 
@@ -43,6 +44,21 @@ def _cleanup_archives():
     cleanup_durable_archive_roots()
 
 
+@pytest.mark.parametrize("mode", list(RuntimePrimarySourceModeV1))
+def test_archive_rejected_outside_offline_scope(tmp_path: Path, mode) -> None:
+    root = build_mode_bundle(tmp_path, mode)
+    req = projection_request(source_mode=mode, primary_root=root)
+    result = run_g2_runtime_to_m4_m8_evidence_return_continuation_v1(
+        G2RuntimeM4M8ContinuationRequestV1(projection_request=req)
+    )
+    assert result.status == "REJECTED"
+    assert result.decision_code == "G2_PROJECTION_NOT_PROJECTED"
+    assert "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING" in result.blocking_reasons
+    assert result.g2_real_source_used is False
+    assert result.learning_evidence is None
+    assert result.m4_m8_loop is None
+
+
 @pytest.mark.parametrize(
     "mode",
     [
@@ -54,9 +70,10 @@ def _cleanup_archives():
 def test_runtime_observation_without_outcome_stops_before_m4_m8(tmp_path: Path, mode) -> None:
     root = build_mode_bundle(tmp_path, mode)
     req = projection_request(source_mode=mode, primary_root=root)
-    result = run_g2_runtime_to_m4_m8_evidence_return_continuation_v1(
-        G2RuntimeM4M8ContinuationRequestV1(projection_request=req)
-    )
+    with offline_observation_scope(req.source_mode):
+        result = run_g2_runtime_to_m4_m8_evidence_return_continuation_v1(
+            G2RuntimeM4M8ContinuationRequestV1(projection_request=req)
+        )
     assert result.status == "REJECTED"
     assert result.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
     assert result.g2_real_source_used is True
@@ -119,12 +136,13 @@ def test_non_runtime_learning_evidence_rejected_at_plane_build(tmp_path: Path) -
 def test_observation_archive_cannot_reach_p5_bridge(tmp_path: Path) -> None:
     root = build_mode_bundle(tmp_path, RuntimePrimarySourceModeV1.PAPER)
     req = projection_request(source_mode=RuntimePrimarySourceModeV1.PAPER, primary_root=root)
-    result = run_g2_runtime_to_m4_m8_evidence_return_continuation_v1(
-        G2RuntimeM4M8ContinuationRequestV1(
-            projection_request=req,
-            requested_p5_producer_bridge=True,
+    with offline_observation_scope(req.source_mode):
+        result = run_g2_runtime_to_m4_m8_evidence_return_continuation_v1(
+            G2RuntimeM4M8ContinuationRequestV1(
+                projection_request=req,
+                requested_p5_producer_bridge=True,
+            )
         )
-    )
     assert result.status == "REJECTED"
     assert result.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
     assert result.m4_m8_loop is None

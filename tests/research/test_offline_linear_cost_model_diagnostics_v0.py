@@ -88,6 +88,34 @@ def test_feature_matrix_blocks_random_validation_split() -> None:
         )
 
 
+def test_feature_matrix_orders_decisions_by_instant_without_changing_receipts() -> None:
+    stamps = (
+        "2025-12-31T23:00:00-02:00",  # 01:00 UTC
+        "2026-01-01T00:00:00.000000001Z",
+        "2026-01-01T01:00:00+01:00",  # 00:00 UTC
+    )
+    receipts = tuple(
+        {
+            "decision_time": stamp,
+            "spread_bps": 1.0,
+            "volatility_estimate": 0.02,
+            "order_notional": 1000.0,
+            TARGET_NAME: target,
+        }
+        for stamp, target in zip(stamps, (3.0, 2.0, 1.0), strict=True)
+    )
+    rows = _DIAGNOSTICS_CLI._materializer_rows_to_feature_rows(receipts)
+    _, y, binding = build_feature_matrix_binding(
+        rows, feature_names=("order_notional",), target_name=TARGET_NAME
+    )
+    assert y.tolist() == [1.0, 2.0, 3.0]
+    assert binding.time_range == {
+        "start": "2026-01-01T00:00:00+00:00",
+        "end": "2026-01-01T01:00:00+00:00",
+    }
+    assert tuple(row["decision_time"] for row in receipts) == stamps
+
+
 def test_ols_evidence_is_authority_neutral() -> None:
     rows = [
         {

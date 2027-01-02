@@ -347,13 +347,69 @@ def test_go_token_required_for_entry_point(tmp_path: Path) -> None:
     assert "GO_TOKEN_REQUIRED" in result.stdout
 
 
-def test_rolling_linear_drift_cli_writes_manifestable_report(tmp_path: Path) -> None:
+@pytest.fixture
+def drift_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Build only test manifests, without relying on or writing to the operator archive."""
+    from scripts.ops.primary_evidence_retention_v0 import write_manifest_sha256
+    from scripts.research.offline_rolling_linear_drift_diagnostics_v0 import (
+        DEFAULT_SOURCE_EVIDENCE_REFS,
+    )
+    from src.research.longer_chronological_pit_acquisition_v1.archive_root import (
+        located_runtime_evidence_20260520,
+    )
+
+    base = located_runtime_evidence_20260520()
+    root = tmp_path / "archive"
+    target = located_runtime_evidence_20260520(explicit=root)
+    files = []
+    for label, ref in DEFAULT_SOURCE_EVIDENCE_REFS.items():
+        bundle = target / Path(ref).relative_to(base)
+        bundle.mkdir(parents=True)
+        source = bundle / "fixture.txt"
+        source.write_text(f"TEST ONLY {label}", encoding="utf-8")
+        write_manifest_sha256(bundle)
+        files.append(source)
+    monkeypatch.setenv("PEAK_TRADE_DATA_ARCHIVE_ROOT", str(root))
+    return files
+
+
+@pytest.mark.parametrize("fault", ["absent", "changed"])
+def test_fixture_sources_fail_closed(tmp_path: Path, drift_archive: list[Path], fault: str) -> None:
+    source = drift_archive[0]
+    if fault == "absent":
+        (source.parent / "MANIFEST.sha256").unlink()
+    else:
+        source.write_text("changed", encoding="utf-8")
+    out = tmp_path / "report"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ENTRY_POINT),
+            "--fixture",
+            "--go-token",
+            GO_TOKEN_REQUIRED,
+            "--out",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "FAIL_CLOSED_EVIDENCE_MANIFEST_VERIFICATION_FAILED" in result.stdout
+    assert not out.exists()
+
+
+def test_rolling_linear_drift_cli_writes_manifestable_report(
+    tmp_path: Path, drift_archive: list[Path]
+) -> None:
+    out = tmp_path / "report"
     result = subprocess.run(
         [
             sys.executable,
             str(ENTRY_POINT),
             "--out",
-            str(tmp_path),
+            str(out),
             "--fixture",
             "--go-token",
             GO_TOKEN_REQUIRED,
@@ -367,9 +423,11 @@ def test_rolling_linear_drift_cli_writes_manifestable_report(tmp_path: Path) -> 
     )
 
     assert result.returncode == 0, result.stderr
-    report_path = tmp_path / "rolling_linear_drift_diagnostics_v0.json"
+    report_path = out / "rolling_linear_drift_diagnostics_v0.json"
     assert report_path.exists()
     report = json.loads(report_path.read_text())
+    assert report["INPUT_MODE"] == "FIXTURE_SCAFFOLD"
+    assert set(report["source_evidence_refs"].values()) == {str(f.parent) for f in drift_archive}
     assert report["evidence_type"] == "rolling_linear_drift"
     assert report["authority_effect"] == "NONE"
     assert report["runtime_effect"] == "NONE"
@@ -378,10 +436,10 @@ def test_rolling_linear_drift_cli_writes_manifestable_report(tmp_path: Path) -> 
     assert report["runtime_rewire_admissible"] is False
     assert report["drift_score"] > 0.5
     assert report["verdict"] == "FAIL"
-    assert (tmp_path / "MANIFEST.sha256").exists()
-    assert (tmp_path / "coefficient_drift_summary.json").exists()
-    assert (tmp_path / "rolling_window_fits.jsonl").exists()
-    assert (tmp_path / "source_manifest_verification.txt").exists()
+    assert (out / "MANIFEST.sha256").exists()
+    assert (out / "coefficient_drift_summary.json").exists()
+    assert (out / "rolling_window_fits.jsonl").exists()
+    assert (out / "source_manifest_verification.txt").exists()
 
 
 def test_focused_test_suite_runs() -> None:

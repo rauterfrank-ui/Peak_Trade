@@ -71,7 +71,23 @@ def test_slot2_switch_on_settlement_packet_after_readback(
     assert resumed.last_funding == receipt
     execution = complete
     if expired:
-        denied = apply(resumed, complete, delay=6)
+        # A stale price at the decision must not even advance the occupied scope.
+        early = apply(resumed, complete, delay=6)
+        assert early["status"] == "BLOCKED"
+        assert early["reason"] == "PAPER_PRICE_EXPIRED_AT_CONTINUATION"
+        assert read_occupied_scope_mark_snapshot_v1(resumed.cursor_root) == before
+        assert len(resumed.fills) == len(resumed.accounting.funding_events) == 1
+        resumed = readback()
+        assert resumed.last_funding == receipt
+
+        # Advance time only once the original switch has been persisted. Funding
+        # and index checks still see a fresh packet, the simulated fill does not.
+        def expire_at_fill():
+            scope = read_occupied_scope_mark_snapshot_v1(resumed.cursor_root)
+            pending_id = scope["mark"].get("pending_reversal_episode_id")
+            return complete.observed_unix + (6 if pending_id == first["episode_id"] else 0.01)
+
+        denied = resumed.step_v1(complete, clock=expire_at_fill)
         assert denied["status"] == "REVERSAL_BLOCKED"
         assert "ZKP_PAPER_MARKET_EXPIRED_AT_FILL" in denied["reason_codes"]
         assert len(resumed.fills) == 1

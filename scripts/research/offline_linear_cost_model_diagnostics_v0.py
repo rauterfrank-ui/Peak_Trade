@@ -50,6 +50,7 @@ from src.research.linear_evidence.fitters import fit_ols_lstsq
 from src.research.offline_linear_cost_diagnostic_row_materializer_v0 import (
     MaterializationStatus,
     TARGET_NAME,
+    cost_instant_utc_v0,
     materialize_offline_linear_cost_diagnostic_rows_v0,
 )
 
@@ -149,9 +150,12 @@ def _materializer_rows_to_feature_rows(
 ) -> list[dict[str, object]]:
     feature_rows: list[dict[str, object]] = []
     for row in materialized_rows:
+        decision_time = cost_instant_utc_v0(row["decision_time"])
+        if decision_time is None:
+            raise ValueError("MISSING_ENTRY_TIME")
         feature_rows.append(
             {
-                "decision_time": row["decision_time"],
+                "decision_time": decision_time,
                 "spread_bps": row["spread_bps"],
                 "volatility_estimate": row["volatility_estimate"],
                 "order_notional": row["order_notional"],

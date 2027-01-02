@@ -34,20 +34,17 @@ def _context(history, event, contract, previous_exit, prefix):
         )
         mids.append(float((book.bids[0][0] + book.asks[0][0]) / 2))
     features = compute_feature_regime_from_mid_prices_v1(mids)
-    regime = scope.switch.NakedRegimeV1(side)
+    regime = scope.NakedRegimeV1(side)
     initial = number(previous_exit["mark"])
     exact = D(str(float(initial))) == initial
-    ref = scope.switch.RunningReferenceStateV1(contract.symbol, float(initial))
+    ref = float(initial)
     for raw in history:
         if raw["sequence"] > previous_exit["sequence"]:
-            exact &= D(str(float(number(raw["mark"])))) == number(raw["mark"])
-            ref = scope.switch.apply_l8_running_reference_step_v1(
-                scope.switch.RunningReferenceStepInputV1(regime, float(number(raw["mark"])), ref)
-            ).state
+            observed = number(raw["mark"])
+            exact &= D(str(float(observed))) == observed
+            ref = scope.replay_extreme(regime, ref, float(observed))
     mark, distance = number(current["mark"]), number(event["distance"])
-    check = scope.mechanical(
-        contract.symbol, side, ref.reference_price_r_t, float(mark), float(distance)
-    )
+    check = scope.mechanical(contract.symbol, side, ref, float(mark), float(distance))
     # A delayed trigger has no dedicated trigger book in this packet.
     # Do not silently substitute the later execution quote for the original.
     if ns(event["trigger"]) != cutoff:
@@ -63,7 +60,7 @@ def _context(history, event, contract, previous_exit, prefix):
     return dict(
         observed_ns=cutoff,
         pre=side,
-        reference=ref.reference_price_r_t,
+        reference=ref,
         distance_origin="SUPPLIED",
         trigger_ns=ns(event["trigger"]),
         claimed_counter=event["counter"],

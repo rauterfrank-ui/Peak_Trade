@@ -41,6 +41,7 @@ from tests.experiments.test_canonical_optimization_universe_experiment_plane_v1 
 from tests.governance.governed_runtime_primary_to_offline_observation_projection_v1_fixtures import (
     build_mode_bundle,
     cleanup_durable_archive_roots,
+    offline_observation_scope,
     projection_request,
 )
 from tests.learning.test_learning_evidence_export_v1 import _learning_state
@@ -94,9 +95,10 @@ def offline_lineage_fixture(tmp_path):
 def test_observation_archive_cannot_reach_meta_or_feedback(tmp_path: Path, mode) -> None:
     root = build_mode_bundle(tmp_path, mode)
     req = projection_request(source_mode=mode, primary_root=root)
-    result = run_real_runtime_g2_to_meta_learning_optimization_feedback_continuation_v1(
-        M4M8MetaOptimizationFeedbackContinuationRequestV1(projection_request=req)
-    )
+    with offline_observation_scope(req.source_mode):
+        result = run_real_runtime_g2_to_meta_learning_optimization_feedback_continuation_v1(
+            M4M8MetaOptimizationFeedbackContinuationRequestV1(projection_request=req)
+        )
     assert result.status == "REJECTED"
     assert result.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
     assert result.ddo_fixture_learning_state_used is False
