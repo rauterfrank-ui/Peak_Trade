@@ -13437,11 +13437,6 @@
       "sha256": "ca4b2a8b9a198dc570557f369887bae8c67316f4f1c33af91a53238bedce6213"
     },
     {
-      "path": "tests/trading/master_v2/test_killswitch_boundary_backtest_state_file_binding_contract_v0.py",
-      "before_sha256": "04d7b8e3e68afb487e386c0dfe28dad7ba36671c20f664afa69f3dfc74cd4b8a",
-      "sha256": "a99e5eebd736d05aad0071f5e323468b81e59c442fd4e092b58947e62815f094"
-    },
-    {
       "path": "tests/trading/master_v2/test_naked_mv2_dp_explicit_layered_core_s5_orchestrator_v1.py",
       "before_sha256": "b5189a65d963cc8407fe5db130aa8bc062f25c5d29c03ed65507b5da7f63f3a1",
       "sha256": "fd054be1d381848d5937cd64c6ba940d4ac109b00bbe019ed67f5478935002a9"
