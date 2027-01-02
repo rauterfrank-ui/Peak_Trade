@@ -311,6 +311,70 @@ class Operations:
         self._guard()
         return result
 
+    def inspect_dormant_calendar(self, *, request, frozen, reference, start_ns, known_ns, occupied):
+        """Run the system comparison in an isolated child. No custody or approval input."""
+        import os
+        import subprocess
+
+        self._guard()
+        check(
+            self.custody is None and type(frozen) is bytes and s.pin(reference), "INSPECTION_SCOPE"
+        )
+        packet = self.poll(calendar_request=request)
+        source = s.dg(request)
+        self.read_calendar_review(packet, request=request, source_pin=source)
+        message = dict(
+            offer=packet,
+            source=source,
+            request=request,
+            frozen=frozen.decode("utf-8"),
+            reference=reference,
+            start_ns=start_ns,
+            known_ns=known_ns,
+            occupied=occupied,
+        )
+        payload = json.dumps(
+            message, allow_nan=False, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+        check(len(payload) <= 40 * 2**20, "INSPECTION_SIZE")
+        root = Path(__file__).resolve().parents[2]
+        self._guard()
+        result = subprocess.run(
+            [
+                str(root / "scripts/pt"),
+                "-I",
+                "-S",
+                "-B",
+                "scripts/ops/offline_schedule_calendar_inspector_v1.py",
+            ],
+            cwd=root,
+            input=payload,
+            capture_output=True,
+            timeout=60,
+            check=False,
+            env=dict(
+                PATH="/usr/bin:/bin:/usr/sbin:/sbin",
+                HOME=os.path.expanduser("~"),
+                PYTHONDONTWRITEBYTECODE="1",
+                UV_OFFLINE="1",
+            ),
+        )
+        self._guard()
+        check(result.returncode == 0 and s.dg(request) == source, "INSPECTION_REJECTED")
+        comparison = json.loads(result.stdout)
+        check(
+            type(comparison) is dict
+            and comparison.get("schema") == "s4.schedule.calendar.inspection.v1"
+            and comparison.get("authority") == "NONE"
+            and comparison.get("status") == "BLOCKED"
+            and comparison.get("revision") == request["terms"]["revision"]
+            and comparison.get("model_consistent") is True
+            and comparison.get("missing")
+            and "calendar_pin" not in comparison,
+            "INSPECTION_RESULT",
+        )
+        return comparison
+
     def receive(self, packet, *, trusted, targets, expected, history=None):
         """12a side: external readback of the frozen plan before any acquisition."""
         body = s.read(packet, trusted)
