@@ -149,10 +149,7 @@ def _rejection(e, native, quoted, received):
     return None
 
 
-def _decision(root, result, event, prior):
-    cycle = result.cycle
-    if result.status not in {"EVALUATED", "ENTRY_DECIDED"} or not cycle or not cycle.replay:
-        raise ValueError(f"offline cycle rejected: {result.status}")
+def _checked_replay(cycle):
     replay = cycle.replay
     ev, i = replay.evidence, replay.intermediate
     if not replay.replay_pass or not ev or not i or not cycle.outgoing_cursor:
@@ -176,6 +173,14 @@ def _decision(root, result, event, prior):
         )
     ):
         raise ValueError("offline authority violation")
+    return ev, i, order, policy
+
+
+def _decision(root, result, event, prior):
+    cycle = result.cycle
+    if result.status not in {"EVALUATED", "ENTRY_DECIDED"} or not cycle or not cycle.replay:
+        raise ValueError(f"offline cycle rejected: {result.status}")
+    ev, i, order, policy = _checked_replay(cycle)
     saved = load_current_productive_sidestate_confirmation_cursor_v1(
         root / ENTRY_MARK_STATE_DIRECTORY / LANE_ID
     )
@@ -232,8 +237,7 @@ def _decision(root, result, event, prior):
     )
 
 
-def run_stunde_null_backtest_v1(archive: Path, *, capture_sha256: str) -> dict:
-    """Replay the contiguous admissible prefix. A partial window is always explicit."""
+def _prepare(archive, capture_sha256):
     if current_capture_binding_v0() is not None or SLOT3_TESTNET_L10_V1.get() is not None:
         raise ValueError("ambient capture or testnet binding")
     packet, quoted, received = _archive(archive, capture_sha256)
@@ -244,22 +248,55 @@ def run_stunde_null_backtest_v1(archive: Path, *, capture_sha256: str) -> dict:
         session_id=packet["experiment_id"],
         repository_sha=packet["repository_sha"],
     )
+    return packet, quoted, received, bound, admission
+
+
+def _history(root, bound, first):
+    # verified_packet binds one history snapshot to the whole attempt.
+
+    join = prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1(
+        evidence_store_root=root / "g17",
+        bound_instrument=bound,
+        mark_candles_payload=first["mark_candles_payload"],
+        receive_or_capture_timestamp=str(round(first["observed_unix"] * 1000)),
+    )
+    if join.fail_closed or join.producer is None:
+        raise ValueError(f"mark history rejected: {join.reason_code}")
+    return join.producer
+
+
+def _flat_step(root, bound, admission, producer, event):
+    return run_first_entry_mark_cycle_v2(
+        offline_state_root=root,
+        bound=bound,
+        reconciliation=admission,
+        g17_producer=producer,
+        venue_flat=True,
+        cycle_id=event["cycle_id"],
+        observed_unix=event["observed_unix"],
+        mark_acquired_at_utc=event["mark_acquired_at_utc"],
+        index_acquired_at_utc=event["index_acquired_at_utc"],
+        mark_price_payload=event["mark_price_payload"],
+        candles_payload=event["candles_payload"],
+        index_tickers_payload=event["index_tickers_payload"],
+        bid_px=event["bid_px"],
+        ask_px=event["ask_px"],
+        volume=event["volume"],
+        open_interest=event["open_interest"],
+        funding_rate=event["funding_rate"],
+    )
+
+
+def run_stunde_null_backtest_v1(archive: Path, *, capture_sha256: str) -> dict:
+    """Replay the contiguous admissible prefix. A partial window is always explicit."""
+    packet, quoted, received, bound, admission = _prepare(archive, capture_sha256)
     events = packet["events"]
     decisions = []
     stop = "END_OF_WINDOW"
     rejected = None
     with TemporaryDirectory(prefix="stunde-null-") as folder:
         root = Path(folder)
-        # verified_packet binds one history snapshot to the whole attempt.
-        first = events[0]
-        join = prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1(
-            evidence_store_root=root / "g17",
-            bound_instrument=bound,
-            mark_candles_payload=first["mark_candles_payload"],
-            receive_or_capture_timestamp=str(round(first["observed_unix"] * 1000)),
-        )
-        if join.fail_closed or join.producer is None:
-            raise ValueError(f"mark history rejected: {join.reason_code}")
+        producer = _history(root, bound, events[0])
         for event in events:
             reason = _rejection(event, bound.venue_native_id, quoted, received)
             if reason:
@@ -268,25 +305,7 @@ def run_stunde_null_backtest_v1(archive: Path, *, capture_sha256: str) -> dict:
                     ordinal=len(decisions) + 1, reason=reason, observation_digest=digest_v1(event)
                 )
                 break
-            result = run_first_entry_mark_cycle_v2(
-                offline_state_root=root,
-                bound=bound,
-                reconciliation=admission,
-                g17_producer=join.producer,
-                venue_flat=True,
-                cycle_id=event["cycle_id"],
-                observed_unix=event["observed_unix"],
-                mark_acquired_at_utc=event["mark_acquired_at_utc"],
-                index_acquired_at_utc=event["index_acquired_at_utc"],
-                mark_price_payload=event["mark_price_payload"],
-                candles_payload=event["candles_payload"],
-                index_tickers_payload=event["index_tickers_payload"],
-                bid_px=event["bid_px"],
-                ask_px=event["ask_px"],
-                volume=event["volume"],
-                open_interest=event["open_interest"],
-                funding_rate=event["funding_rate"],
-            )
+            result = _flat_step(root, bound, admission, producer, event)
             previous = decisions[-1] if decisions else None
             decisions.append(_decision(root, result, event, previous))
             if result.status == "ENTRY_DECIDED":
@@ -330,6 +349,10 @@ def main():
 
 
 def _standalone(archive, pin):
+    return _isolated(run_stunde_null_backtest_v1, archive, capture_sha256=pin)
+
+
+def _isolated(run, *args, **kwargs):
     # Apply the OS sandbox only to this standalone invocation, never to an importing caller.
     import sys
     import tempfile
@@ -348,8 +371,8 @@ def _standalone(archive, pin):
             if lib.sandbox_init(profile.encode(), 0, ctypes.byref(error)):
                 raise RuntimeError("offline isolation failed")
             tempfile.tempdir = str(workspace)
-            return run_stunde_null_backtest_v1(archive, capture_sha256=pin)
-    return run_stunde_null_backtest_v1(archive, capture_sha256=pin)
+            return run(*args, **kwargs)
+    return run(*args, **kwargs)
 
 
 if __name__ == "__main__":

@@ -1989,7 +1989,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7cfbac15bd0c5b18de6b626d338dec033171caee4929a50adc385de4b0a30171"
+      "sha256": "1644f43df0c730787949806b7e82cd605de2e11f5ef26eddbe874f33a6989045"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4902,9 +4902,14 @@
       "sha256": "bdcd05d92b5ab71ab91a82f8f4bbd07085c68117e44559b2b9b9244bd4c356b9"
     },
     {
+      "path": "src/backtest/stunde_null_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "f0366e4c34d48602f39b1916dbeaab1aaea27009c893b42dd65567a7ab18c85e"
+    },
+    {
       "path": "src/backtest/stunde_null_offline_v1.py",
       "before_sha256": null,
-      "sha256": "da059c28acee5c08de6786eb22824455fa9c578236f052d969c4837dc388ff49"
+      "sha256": "7ff929c0a649e47e06b648efdd5a219ac8cd89130e57c2bb4ac0b0870e0ba0d0"
     },
     {
       "path": "src/capture_timestamp_v1.py",
@@ -9055,6 +9060,11 @@
       "path": "tests/backtest/test_offline_evaluation_sizing_contract_v1.py",
       "before_sha256": "e4cb13ca5cd5fed77af38a7455de751fb5cc6739106b4742c27f8f3a167afbaa",
       "sha256": "0e401c2a238c0c95b57cbfe6b00004733579fde3220175ec83c4a8927f6a89bb"
+    },
+    {
+      "path": "tests/backtest/test_stunde_null_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "fcf4b9ebd0f1d11dfe270471f6d34b410bcb1ecb9f024e48afee09d40f49e67e"
     },
     {
       "path": "tests/backtest/test_stunde_null_offline_v1.py",
